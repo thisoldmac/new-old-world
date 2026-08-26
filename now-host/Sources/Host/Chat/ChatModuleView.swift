@@ -1,6 +1,40 @@
 import AppKit
 import SwiftUI
 
+struct ChatScrollState: Equatable {
+    enum Mode: Equatable { case hydrating, following, browsing }
+
+    var mode: Mode = .hydrating
+    var appendedCount = 0
+    var shouldFollow: Bool { mode == .following }
+
+    mutating func hydrated(atBottom: Bool) {
+        mode = atBottom ? .following : .browsing
+    }
+
+    mutating func userMoved(atBottom: Bool) {
+        if atBottom {
+            mode = .following
+            appendedCount = 0
+        } else if mode != .hydrating {
+            mode = .browsing
+        }
+    }
+
+    mutating func appended(rows: Int) {
+        guard rows > 0, mode == .browsing else { return }
+        appendedCount += rows
+    }
+
+    mutating func sentPrompt() { resumeFollowing() }
+    mutating func showLatest() { resumeFollowing() }
+
+    private mutating func resumeFollowing() {
+        mode = .following
+        appendedCount = 0
+    }
+}
+
 /* The Chat page, fourth pass — the shape a modern harness has settled
    on, in this Mac's own materials.
 
@@ -25,9 +59,9 @@ struct ChatModuleView: View {
     @State private var settingsShown = false
     /// Saved chats visible, or the page given over to the conversation.
     @AppStorage("chat.sidebarShown") private var sidebarShown = true
-    @State private var draft = ""
-    /// Following the tail, as opposed to reading further up.
-    @State private var pinnedToBottom = true
+    @State private var scrollState = ChatScrollState()
+    @State private var transcriptCount = 0
+    @State private var focusGeneration = 0
 
     private static let column: CGFloat = 720
 
@@ -48,6 +82,14 @@ struct ChatModuleView: View {
         .sheet(isPresented: $settingsShown) {
             ChatProvidersSheet(model: model)
         }
+        .onChange(of: settingsShown) { shown in
+            if !shown { focusGeneration += 1 }
+        }
+        .onChange(of: model.selectedChatID) { _ in
+            scrollState = ChatScrollState()
+            transcriptCount = model.transcript.count
+            focusGeneration += 1
+        }
     }
 
     private var conversation: some View {
@@ -56,18 +98,38 @@ struct ChatModuleView: View {
             Divider()
             transcript
             Divider()
+            if !model.queuedPrompts.isEmpty {
+                queuedPrompts
+                Divider()
+            }
             ChatComposer(
-                draft: $draft, state: composerState,
+                draft: Binding(get: { model.draft },
+                               set: { model.draft = $0 }),
+                state: composerState,
                 placeholder: model.models.isEmpty
                     ? "No provider configured"
                     : "Ask about the connected machine…",
-                send: submit, stop: model.cancel)
+                send: submit,
+                recallQueued: model.recallNewestQueuedPrompt,
+                cancelTransient: { false },
+                focusGeneration: focusGeneration)
+            if model.isStreaming {
+                HStack {
+                    Spacer()
+                    Button("Stop", systemImage: "stop.fill",
+                           action: model.cancel)
+                        .keyboardShortcut(".", modifiers: .command)
+                        .help("Stop the current answer (Command-period)")
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
         }
     }
 
     private var composerState: ChatComposerState {
         ChatComposerState.state(
-            draft: draft, isStreaming: model.isStreaming,
+            draft: model.draft, isStreaming: model.isStreaming,
             hasModels: !model.models.isEmpty,
             hasSelection: !model.selectedWireModelID.isEmpty)
     }
@@ -137,29 +199,49 @@ struct ChatModuleView: View {
                                 .id(row.id)
                         }
                         if waitingForFirstText {
-                            waitingRow.id("waiting")
+                            statusTail.id("chat-status-tail")
+                        } else if model.isStreaming {
+                            statusTail.id("chat-status-tail")
                         }
                         tailSensor(viewport: outer.size.height)
+                            .id("chat-tail")
                     }
                     .frame(maxWidth: Self.column)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 18)
                 }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 2).onChanged { value in
+                        // A downward content drag is the person's explicit
+                        // move toward earlier transcript. Content growth alone
+                        // must never disengage following.
+                        if value.translation.height > 2 {
+                            scrollState.userMoved(atBottom: false)
+                        }
+                    })
                 .coordinateSpace(name: Self.scrollSpace)
                 .onPreferenceChange(TailOffsetKey.self) { slack in
-                    pinnedToBottom = slack < 80
+                    if scrollState.mode == .hydrating {
+                        scrollState.hydrated(atBottom: slack < 80)
+                    } else if slack < 80 {
+                        scrollState.userMoved(atBottom: slack < 80)
+                    }
                 }
                 .background(Color(nsColor: .textBackgroundColor))
                 .overlay(alignment: .bottom) {
-                    if !pinnedToBottom && !model.transcript.isEmpty {
+                    if scrollState.mode == .browsing &&
+                        !model.transcript.isEmpty {
                         jumpToLatest(proxy)
                     }
                 }
                 .onChange(of: model.transcript.last?.text) { _ in
+                    scrollState.appended(rows: 1)
                     follow(proxy)
                 }
-                .onChange(of: model.transcript.count) { _ in
+                .onChange(of: model.transcript.count) { count in
+                    scrollState.appended(rows: max(0, count - transcriptCount))
+                    transcriptCount = count
                     follow(proxy)
                 }
             }
@@ -181,18 +263,16 @@ struct ChatModuleView: View {
     }
 
     private func follow(_ proxy: ScrollViewProxy) {
-        guard pinnedToBottom, let last = model.transcript.last else { return }
-        withAnimation(.easeOut(duration: 0.12)) {
-            proxy.scrollTo(last.id, anchor: .bottom)
-        }
+        guard scrollState.shouldFollow else { return }
+        proxy.scrollTo("chat-tail", anchor: .bottom)
     }
 
     private func jumpToLatest(_ proxy: ScrollViewProxy) -> some View {
         Button {
-            pinnedToBottom = true
+            scrollState.showLatest()
             follow(proxy)
         } label: {
-            Label("Jump to Latest", systemImage: "arrow.down")
+            Label(latestLabel, systemImage: "arrow.down")
                 .font(.caption)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
@@ -206,6 +286,11 @@ struct ChatModuleView: View {
         .padding(.bottom, 10)
     }
 
+    private var latestLabel: String {
+        guard scrollState.appendedCount > 0 else { return "Latest" }
+        return "Latest (\(scrollState.appendedCount))"
+    }
+
     /// The model accepted the turn and has said nothing yet — the
     /// stretch that read as "fails silently" on metal.
     private var waitingForFirstText: Bool {
@@ -214,13 +299,16 @@ struct ChatModuleView: View {
         return true
     }
 
-    private var waitingRow: some View {
-        HStack(spacing: 6) {
-            ProgressView().controlSize(.small)
-            Text("Waiting for \(currentModelName)…")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
+    private var statusTail: some View {
+        ChatStatusTail(state: model.sessionState,
+                       modelName: currentModelName,
+                       toolName: currentToolName)
+    }
+
+    private var currentToolName: String? {
+        guard case .tool(let name, _, _) = model.transcript.last?.kind
+        else { return nil }
+        return ChatToolTitle.of(name)
     }
 
     private var currentModelName: String {
@@ -259,7 +347,7 @@ struct ChatModuleView: View {
                 ForEach(Self.openers, id: \.self) { opener in
                     Divider()
                     Button {
-                        draft = opener
+                        model.draft = opener
                         submit()
                     } label: {
                         HStack {
@@ -280,10 +368,41 @@ struct ChatModuleView: View {
     }
 
     private func submit() {
-        guard case .send = composerState else { return }
-        model.send(draft)
-        draft = ""
-        pinnedToBottom = true
+        guard composerState == .send || composerState == .queue else { return }
+        let text = model.draft
+        model.send(text)
+        model.draft = ""
+        scrollState.sentPrompt()
+        focusGeneration += 1
+    }
+
+
+    private var queuedPrompts: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Queued")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(model.queuedPrompts, id: \.id) { prompt in
+                HStack {
+                    TextField("Queued message", text: Binding(
+                        get: {
+                            model.queuedPrompts.first(where: {
+                                $0.id == prompt.id
+                            })?.text ?? prompt.text
+                        },
+                        set: { model.editQueuedPrompt(prompt.id, text: $0) }))
+                    Button {
+                        model.cancelQueuedPrompt(prompt.id)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove from queue")
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 }
 
@@ -293,6 +412,43 @@ private struct TailOffsetKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+private struct ChatStatusTail: View {
+    let state: ChatSessionState
+    let modelName: String
+    let toolName: String?
+    @State private var visible = false
+
+    var body: some View {
+        Group {
+            if visible {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(label)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .task(id: state) {
+            visible = false
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            visible = true
+        }
+    }
+
+    private var label: String {
+        switch state {
+        case .starting: return "Starting \(modelName)…"
+        case .streaming: return "\(modelName) is responding…"
+        case .runningTool: return (toolName ?? "Using a tool") + "…"
+        case .stopping: return "Stopping…"
+        case .idle, .queued, .failed, .interrupted: return ""
+        }
     }
 }
 

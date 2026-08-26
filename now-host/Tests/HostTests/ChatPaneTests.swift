@@ -138,12 +138,12 @@ final class ChatComposerStateTests: XCTestCase {
         XCTAssertEqual(state(), .send)
     }
 
-    /// Stop outranks every block: a turn started before the provider
-    /// was removed must still be stoppable.
-    func testStreamingAlwaysOffersStop() {
+    /// A busy pane queues instead of stealing the send control for Stop.
+    func testStreamingOffersQueue() {
         XCTAssertEqual(
             state(draft: "", isStreaming: true, hasModels: false,
-                  hasSelection: false), .stop)
+                  hasSelection: false), .blocked(.emptyDraft))
+        XCTAssertEqual(state(isStreaming: true), .queue)
     }
 
     func testBlocksNameWhatIsMissing() {
@@ -244,12 +244,17 @@ final class ChatModelMenuTests: XCTestCase {
 final class ChatRewindTests: XCTestCase {
     private func transcript() -> [ChatDisplayRow] {
         [
-            ChatDisplayRow(kind: .person, text: "first question"),
-            ChatDisplayRow(kind: .model, text: "first answer"),
-            ChatDisplayRow(kind: .person, text: "second question"),
-            ChatDisplayRow(kind: .tool(name: "now_machine_facts", ok: true),
-                           text: "now_machine_facts"),
-            ChatDisplayRow(kind: .model, text: "second answer"),
+            ChatDisplayRow(id: "prompt-1", kind: .person,
+                           text: "first question"),
+            ChatDisplayRow(id: "answer-1", kind: .model,
+                           text: "first answer"),
+            ChatDisplayRow(id: "prompt-2", kind: .person,
+                           text: "second question"),
+            ChatDisplayRow(id: "call-1", kind: .tool(
+                name: "now_machine_facts", state: .completed,
+                providerReported: false), text: "now_machine_facts"),
+            ChatDisplayRow(id: "answer-2", kind: .model,
+                           text: "second answer"),
         ]
     }
 
@@ -294,7 +299,7 @@ final class ChatRewindTests: XCTestCase {
         XCTAssertNil(ChatRewind.toPrompt(
             id: rows[1].id, rows: rows, turns: turns()))
         XCTAssertNil(ChatRewind.toPrompt(
-            id: UUID(), rows: rows, turns: turns()))
+            id: "missing", rows: rows, turns: turns()))
     }
 
     func testAnEmptyTranscriptHasNothingToRetry() {
@@ -305,7 +310,8 @@ final class ChatRewindTests: XCTestCase {
     /// anchor counts PROMPTS, so an extra one cannot shift the cut.
     func testNotesAndToolRowsDoNotShiftTheAnchor() {
         var rows = transcript()
-        rows.insert(ChatDisplayRow(kind: .note, text: "rate limited"),
+        rows.insert(ChatDisplayRow(id: "note-1", kind: .note,
+                                   text: "rate limited"),
                     at: 2)
         let out = ChatRewind.toLastPrompt(rows: rows, turns: turns())
         XCTAssertEqual(out?.prompt, "second question")
@@ -316,7 +322,45 @@ final class ChatRewindTests: XCTestCase {
 final class ChatToolTitleTests: XCTestCase {
     func testToolNamesReadAsSentences() {
         XCTAssertEqual(ChatToolTitle.of("now_capture_screen"),
-                       "Capture screen")
+                       "Capturing the screen")
         XCTAssertEqual(ChatToolTitle.of("health"), "Health")
+    }
+
+    func testNOWVerbsUseQuietHumanLabels() {
+        XCTAssertEqual(ChatToolTitle.of("now_machine_facts"),
+                       "Reading machine details")
+        XCTAssertEqual(ChatToolTitle.of("now_capture_screen"),
+                       "Capturing the screen")
+        XCTAssertEqual(ChatToolTitle.of("third_party_action"),
+                       "Third party action")
+    }
+}
+
+final class ChatScrollStateTests: XCTestCase {
+    func testHydrationThenBottomStartsFollowing() {
+        var state = ChatScrollState()
+        state.hydrated(atBottom: true)
+        XCTAssertEqual(state.mode, .following)
+        XCTAssertEqual(state.appendedCount, 0)
+    }
+
+    func testReadingUpCountsNewRowsWithoutFollowing() {
+        var state = ChatScrollState(mode: .following)
+        state.userMoved(atBottom: false)
+        state.appended(rows: 2)
+        state.appended(rows: 1)
+        XCTAssertEqual(state.mode, .browsing)
+        XCTAssertEqual(state.appendedCount, 3)
+        XCTAssertFalse(state.shouldFollow)
+    }
+
+    func testSendAndLatestResumeFollowing() {
+        var state = ChatScrollState(mode: .browsing, appendedCount: 4)
+        state.sentPrompt()
+        XCTAssertEqual(state, ChatScrollState(mode: .following))
+        state.userMoved(atBottom: false)
+        state.appended(rows: 1)
+        state.showLatest()
+        XCTAssertEqual(state, ChatScrollState(mode: .following))
     }
 }

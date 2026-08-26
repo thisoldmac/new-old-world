@@ -103,6 +103,7 @@ struct ChatProjectedRow: Equatable, Sendable {
     var kind: Kind
     var text: String
     var activityState: ChatActivityState?
+    var providerReported = false
 }
 
 struct ChatQueuedPrompt: Equatable, Sendable {
@@ -117,6 +118,7 @@ struct ChatQueuedPrompt: Equatable, Sendable {
 struct ChatSessionProjection: Equatable, Sendable {
     private(set) var settledRows: [ChatProjectedRow] = []
     private(set) var liveTail: String?
+    private(set) var liveTailID: String?
     private(set) var state: ChatSessionState = .idle
     private(set) var queuedPrompts: [ChatQueuedPrompt] = []
     private(set) var providerTurns: [ChatTurn] = []
@@ -171,10 +173,12 @@ struct ChatSessionProjection: Equatable, Sendable {
 
         case .assistantDelta(let text):
             liveTail = (liveTail ?? "") + text
+            liveTailID = event.turnID.rawValue
             state = .streaming
 
         case .assistantFinal(let text):
             liveTail = nil
+            liveTailID = nil
             settledRows.append(ChatProjectedRow(
                 id: event.id.rawValue, kind: .model, text: text,
                 activityState: nil))
@@ -183,12 +187,20 @@ struct ChatSessionProjection: Equatable, Sendable {
 
         case .toolStarted(let callID, let name, let argumentsJSON):
             liveTail = nil
-            settledRows.append(ChatProjectedRow(
-                id: callID.rawValue, kind: .tool(name: name), text: name,
-                activityState: .running))
-            appendAssistantContent(.toolCall(ChatToolCall(
-                id: callID.rawValue, name: name,
-                argumentsJSON: argumentsJSON)))
+            if let index = settledRows.lastIndex(where: {
+                $0.id == callID.rawValue
+            }) {
+                settledRows[index].kind = .tool(name: name)
+                settledRows[index].text = name
+                settledRows[index].activityState = .running
+            } else {
+                settledRows.append(ChatProjectedRow(
+                    id: callID.rawValue, kind: .tool(name: name), text: name,
+                    activityState: .running))
+                appendAssistantContent(.toolCall(ChatToolCall(
+                    id: callID.rawValue, name: name,
+                    argumentsJSON: argumentsJSON)))
+            }
             state = .runningTool
 
         case .toolFinished(let callID, let text, let imagePNG, let isError):
@@ -206,7 +218,7 @@ struct ChatSessionProjection: Equatable, Sendable {
         case .providerActivity(let text):
             settledRows.append(ChatProjectedRow(
                 id: event.id.rawValue, kind: .tool(name: text), text: text,
-                activityState: .pending))
+                activityState: .pending, providerReported: true))
 
         case .skillLoaded(let name):
             settledRows.append(ChatProjectedRow(
@@ -235,6 +247,7 @@ struct ChatSessionProjection: Equatable, Sendable {
 
         case .turnFinished:
             liveTail = nil
+            liveTailID = nil
             state = queuedPrompts.isEmpty ? .idle : .queued
         }
     }
@@ -288,6 +301,7 @@ struct ChatSessionProjection: Equatable, Sendable {
             activityState: activityState))
         providerTurns.append(ChatTurn(role: .assistant, content: [.text(text)]))
         liveTail = nil
+        liveTailID = nil
     }
 
     var storedTranscript: StoredChatTranscript {

@@ -35,7 +35,7 @@ enum ChatRewind {
     /// A row that is not a prompt answers nil rather than guessing at
     /// a nearby one.
     static func toPrompt(
-        id: UUID, rows: [ChatDisplayRow], turns: [ChatTurn]
+        id: String, rows: [ChatDisplayRow], turns: [ChatTurn]
     ) -> Result? {
         guard let index = rows.firstIndex(where: { $0.id == id }),
             rows[index].kind == .person

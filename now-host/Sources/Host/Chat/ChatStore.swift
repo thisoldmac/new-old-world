@@ -114,9 +114,9 @@ struct ChatProjectRecord: Codable, Equatable, Sendable, Identifiable {
     var intendedHome: ProjectHome?
 }
 
-/// One transcript row as persisted. The live `ChatDisplayRow` mints a
-/// fresh UUID per row for SwiftUI's identity; that identity is a
-/// property of one running window, so it is not written down.
+/// One legacy transcript row as persisted. Event-backed chats derive their
+/// visible identity from event and call IDs; this shape remains the lazy
+/// compatibility reader for schema 1 transcripts.
 struct StoredChatRow: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
         case person, model, tool, note

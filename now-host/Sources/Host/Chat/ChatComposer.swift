@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/* The composer: one growing text view, one button that is either send
-   or stop, and a keyboard model people already have in their fingers —
+/* The composer: one growing text view, a stable send-or-queue control,
+   and a separate Stop control while work is active —
    Return sends, Shift-Return breaks the line.
 
    It is an NSTextView and not a SwiftUI TextField because of exactly
@@ -37,15 +37,16 @@ enum ChatComposerState: Equatable {
     }
 
     case send
-    case stop
+    case queue
     case blocked(Block)
 
     static func state(
         draft: String, isStreaming: Bool, hasModels: Bool, hasSelection: Bool
     ) -> ChatComposerState {
-        // Stop outranks everything: a turn in flight can always be
-        // stopped, including one started before a provider was removed.
-        if isStreaming { return .stop }
+        if isStreaming {
+            return draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? .blocked(.emptyDraft) : .queue
+        }
         if !hasModels { return .blocked(.noProvider) }
         if !hasSelection { return .blocked(.noModel) }
         if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -66,7 +67,9 @@ struct ChatComposer: View {
     let state: ChatComposerState
     let placeholder: String
     let send: () -> Void
-    let stop: () -> Void
+    let recallQueued: () -> Void
+    let cancelTransient: () -> Bool
+    let focusGeneration: Int
 
     @State private var height: CGFloat = ChatComposerField.minHeight
 
@@ -99,7 +102,12 @@ struct ChatComposer: View {
         ZStack(alignment: .topLeading) {
             ChatComposerField(
                 text: $draft, height: $height, isEnabled: isEnabled,
-                submit: { if case .send = state { send() } })
+                focusGeneration: focusGeneration,
+                submit: {
+                    if case .send = state { send() }
+                    if case .queue = state { send() }
+                }, recallQueued: recallQueued,
+                cancelTransient: cancelTransient)
                 .frame(height: height)
             if draft.isEmpty {
                 Text(placeholder)
@@ -114,8 +122,9 @@ struct ChatComposer: View {
     @ViewBuilder
     private var button: some View {
         switch state {
-        case .stop:
-            action("stop.fill", .red, "Stop the answer", stop)
+        case .queue:
+            action("text.badge.plus", Color.accentColor,
+                   "Queue message", send)
         case .send:
             action("arrow.up", Color.accentColor, "Send", send)
         case .blocked(let block):
@@ -148,7 +157,10 @@ struct ChatComposerField: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     var isEnabled: Bool
+    var focusGeneration: Int
     var submit: () -> Void
+    var recallQueued: () -> Void
+    var cancelTransient: () -> Bool
 
     static let minHeight: CGFloat = 22
     /// Roughly eight lines; past that the field scrolls rather than
@@ -166,6 +178,10 @@ struct ChatComposerField: NSViewRepresentable {
         let view = KeyTextView()
         view.delegate = context.coordinator
         view.onSubmit = { context.coordinator.parent.submit() }
+        view.onRecallQueued = { context.coordinator.parent.recallQueued() }
+        view.onCancelTransient = {
+            context.coordinator.parent.cancelTransient()
+        }
         view.isRichText = false
         view.allowsUndo = true
         view.drawsBackground = false
@@ -186,11 +202,19 @@ struct ChatComposerField: NSViewRepresentable {
         view.isEditable = isEnabled
         view.isSelectable = true
         context.coordinator.reportHeight(of: view)
+        if context.coordinator.lastFocusGeneration != focusGeneration {
+            context.coordinator.lastFocusGeneration = focusGeneration
+            DispatchQueue.main.async { [weak view] in
+                guard let view, view.window != nil else { return }
+                view.window?.makeFirstResponder(view)
+            }
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ChatComposerField
+        var lastFocusGeneration: Int?
 
         init(_ parent: ChatComposerField) { self.parent = parent }
 
@@ -220,16 +244,26 @@ struct ChatComposerField: NSViewRepresentable {
     /// muscle memory reaches for) inserts a line break.
     final class KeyTextView: NSTextView {
         var onSubmit: () -> Void = {}
+        var onRecallQueued: () -> Void = {}
+        var onCancelTransient: () -> Bool = { false }
 
         override func doCommand(by selector: Selector) {
             guard selector == #selector(insertNewline(_:)) else {
+                if selector == #selector(moveUp(_:)), string.isEmpty {
+                    onRecallQueued()
+                    return
+                }
+                if selector == #selector(cancelOperation(_:)),
+                   onCancelTransient() {
+                    return
+                }
                 super.doCommand(by: selector)
                 return
             }
             let flags = NSApp.currentEvent?.modifierFlags ?? []
             if flags.contains(.shift) || flags.contains(.option) {
                 insertNewlineIgnoringFieldEditor(nil)
-            } else {
+            } else if !hasMarkedText() {
                 onSubmit()
             }
         }

@@ -134,6 +134,7 @@ final class ChatSessionRuntimeTests: XCTestCase {
         let row = try XCTUnwrap(runtime.projection.settledRows.last)
         XCTAssertEqual(row.kind, .tool(name: "Reading prefs.c"))
         XCTAssertEqual(row.activityState, .pending)
+        XCTAssertTrue(row.providerReported)
         XCTAssertNil(runtime.projection.storedTranscript.rows.last?.toolOK)
     }
 }

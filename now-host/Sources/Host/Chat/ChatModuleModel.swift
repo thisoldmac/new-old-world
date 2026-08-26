@@ -14,10 +14,11 @@ struct ChatDisplayRow: Identifiable, Equatable {
     enum Kind: Equatable {
         case person
         case model
-        case tool(name: String, ok: Bool?)
+        case tool(name: String, state: ChatActivityState,
+                  providerReported: Bool)
         case note
     }
-    let id = UUID()
+    let id: String
     var kind: Kind
     var text: String
 }
@@ -34,20 +35,15 @@ extension StoredChatRow {
             self.init(kind: .model, text: row.text)
         case .note:
             self.init(kind: .note, text: row.text)
-        case .tool(let name, let ok):
+        case .tool(let name, let state, _):
+            let ok: Bool?
+            switch state {
+            case .completed: ok = true
+            case .failed, .denied, .interrupted: ok = false
+            case .pending, .running: ok = nil
+            }
             self.init(kind: .tool, text: row.text,
                       toolName: name, toolOK: ok)
-        }
-    }
-
-    var displayRow: ChatDisplayRow {
-        switch kind {
-        case .person: return ChatDisplayRow(kind: .person, text: text)
-        case .model: return ChatDisplayRow(kind: .model, text: text)
-        case .note: return ChatDisplayRow(kind: .note, text: text)
-        case .tool:
-            return ChatDisplayRow(
-                kind: .tool(name: toolName ?? text, ok: toolOK), text: text)
         }
     }
 }
@@ -159,6 +155,7 @@ final class ChatModuleModel: ObservableObject {
     private let codexClient: CodexAppServerClient
     private let defaults: UserDefaults
     private let sessionRuntime: ChatSessionRuntime
+    private var deltaPublishTask: Task<Void, Never>?
     private var conversation: [ChatTurn] = []
     private static let modelKey = "chat.selectedModel"
 
@@ -406,7 +403,8 @@ final class ChatModuleModel: ObservableObject {
 
     private func appendSessionNote(_ text: String) {
         guard sessionRuntime.sessionID != nil else {
-            transcript.append(ChatDisplayRow(kind: .note, text: text))
+            transcript.append(ChatDisplayRow(
+                id: "transient-note", kind: .note, text: text))
             return
         }
         do {
@@ -715,6 +713,12 @@ final class ChatModuleModel: ObservableObject {
         } catch { note(error) }
     }
 
+    func recallNewestQueuedPrompt() {
+        guard draft.isEmpty, let prompt = queuedPrompts.last else { return }
+        cancelQueuedPrompt(prompt.id)
+        draft = prompt.text
+    }
+
     /// "Answer that again." The last prompt is asked afresh with
     /// everything it produced removed from both halves — a retry that
     /// left the failed answer in context asked a different question
@@ -732,7 +736,7 @@ final class ChatModuleModel: ObservableObject {
 
     /// "Let me put that differently." Everything after the edited
     /// prompt goes, including the answers a person is replacing.
-    func resend(promptID: UUID, as text: String) {
+    func resend(promptID: String, as text: String) {
         guard !isStreaming,
             let rewound = ChatRewind.toPrompt(
                 id: promptID, rows: transcript, turns: conversation)
@@ -989,9 +993,23 @@ final class ChatModuleModel: ObservableObject {
 
     private func syncFromRuntime() {
         let projection = sessionRuntime.projection
-        var rows = projection.storedTranscript.rows.map(\.displayRow)
+        var rows = projection.settledRows.map { row in
+            let kind: ChatDisplayRow.Kind
+            switch row.kind {
+            case .person: kind = .person
+            case .model: kind = .model
+            case .note: kind = .note
+            case .tool(let name):
+                kind = .tool(
+                    name: name, state: row.activityState ?? .pending,
+                    providerReported: row.providerReported)
+            }
+            return ChatDisplayRow(id: row.id, kind: kind, text: row.text)
+        }
         if let live = projection.liveTail, !live.isEmpty {
-            rows.append(ChatDisplayRow(kind: .model, text: live))
+            rows.append(ChatDisplayRow(
+                id: projection.liveTailID ?? "live-tail",
+                kind: .model, text: live))
         }
         transcript = rows
         conversation = projection.providerTurns
@@ -1000,10 +1018,19 @@ final class ChatModuleModel: ObservableObject {
     }
 
     private func handle(_ event: ChatHarnessEvent) {
+        if case .delta = event {
+            // Providers may deliver hundreds of fragments a second. The
+            // reducer receives every one immediately; observation is coalesced
+            // to one frame so markdown/layout work cannot throttle the stream.
+        } else {
+            deltaPublishTask?.cancel()
+            deltaPublishTask = nil
+            syncFromRuntime()
+        }
         switch event {
         case .delta(let part):
             sessionRuntime.receiveDelta(part)
-            syncFromRuntime()
+            scheduleDeltaPublish()
         case .activity(let line):
             /* A workspace provider's own tool, shown the same way a
                registry tool is — but with no ok/failed half, because
@@ -1036,6 +1063,16 @@ final class ChatModuleModel: ObservableObject {
                 syncFromRuntime()
                 startTurn(next.text, queuedTurnID: next.turnID)
             }
+        }
+    }
+
+    private func scheduleDeltaPublish() {
+        guard deltaPublishTask == nil else { return }
+        deltaPublishTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(33))
+            guard !Task.isCancelled, let self else { return }
+            self.deltaPublishTask = nil
+            self.syncFromRuntime()
         }
     }
 }

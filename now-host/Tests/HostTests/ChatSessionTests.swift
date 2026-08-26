@@ -152,6 +152,19 @@ final class ChatSessionTests: XCTestCase {
                                          text: "inspect the desktop")])
     }
 
+    func testEmptyComposerRecallsNewestQueuedPrompt() throws {
+        let store = try store()
+        let model = makeModel(store: store)
+        model.bootstrapChats()
+        _ = model.queuePrompt("first")
+        _ = model.queuePrompt("newest")
+
+        model.recallNewestQueuedPrompt()
+
+        XCTAssertEqual(model.draft, "newest")
+        XCTAssertEqual(model.queuedPrompts.map(\.text), ["first"])
+    }
+
     func testDeletingTheOpenChatMovesToAnother() throws {
         let store = try store()
         let model = makeModel(store: store)

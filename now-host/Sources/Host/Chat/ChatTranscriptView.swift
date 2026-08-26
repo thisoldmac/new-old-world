@@ -52,12 +52,10 @@ struct ChatMessageRow: View {
                     .frame(maxWidth: 520, alignment: .trailing)
             }
         case .model:
-            HStack(alignment: .bottom, spacing: 4) {
-                ChatMarkdownText(source: row.text)
-                if isLast && isStreaming { ChatStreamingCaret() }
-            }
-        case .tool(let name, let ok):
-            toolCapsule(name: name, ok: ok)
+            ChatMarkdownText(source: row.text)
+        case .tool(let name, let state, let providerReported):
+            activityRow(name: name, state: state,
+                        providerReported: providerReported)
         case .note:
             Label(row.text, systemImage: "exclamationmark.triangle")
                 .font(.callout)
@@ -132,6 +130,7 @@ struct ChatMessageRow: View {
                         .strokeBorder(.quaternary))
             HStack(spacing: 8) {
                 Button("Cancel") { editing = nil }
+                    .keyboardShortcut(.cancelAction)
                 Button("Ask Again") {
                     let text = editing ?? draft
                     editing = nil
@@ -147,19 +146,32 @@ struct ChatMessageRow: View {
 
     // MARK: - Tool use
 
-    private func toolCapsule(name: String, ok: Bool?) -> some View {
+    private func activityRow(
+        name: String, state: ChatActivityState, providerReported: Bool
+    ) -> some View {
         HStack(spacing: 5) {
-            switch ok {
-            case .none:
+            switch state {
+            case .pending, .running:
                 ProgressView().controlSize(.mini)
-            case .some(true):
+            case .completed:
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-            case .some(false):
-                Image(systemName: "minus.circle.fill")
+            case .failed:
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+            case .denied:
+                Image(systemName: "hand.raised.circle.fill")
+                    .foregroundStyle(.orange)
+            case .interrupted:
+                Image(systemName: "stop.circle.fill")
                     .foregroundStyle(.orange)
             }
             Text(ChatToolTitle.of(name)).font(.caption)
+            if providerReported {
+                Text("Provider reported")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
@@ -173,28 +185,18 @@ struct ChatMessageRow: View {
 /// in the tooltip.
 enum ChatToolTitle {
     static func of(_ name: String) -> String {
+        let labels = [
+            "now_machine_facts": "Reading machine details",
+            "now_capture_screen": "Capturing the screen",
+            "now_list_files": "Reading files",
+            "now_read_file": "Reading a file",
+            "now_list_processes": "Reading running processes",
+            "now_run_command": "Running a command",
+        ]
+        if let label = labels[name] { return label }
         let stripped = name.hasPrefix("now_")
             ? String(name.dropFirst(4)) : name
         let words = stripped.split(separator: "_").joined(separator: " ")
         return words.prefix(1).uppercased() + words.dropFirst()
-    }
-}
-
-/// The block that says text is still arriving. It sits after the last
-/// word rather than in a corner, because the question it answers is
-/// "is it still going" and the eye is already at the last word.
-struct ChatStreamingCaret: View {
-    @State private var dim = false
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 1)
-            .fill(Color.accentColor)
-            .frame(width: 7, height: 15)
-            .opacity(dim ? 0.2 : 1)
-            .onAppear {
-                withAnimation(
-                    .easeInOut(duration: 0.55).repeatForever()
-                ) { dim = true }
-            }
     }
 }

@@ -77,6 +77,22 @@ final class ChatSessionProjectionTests: XCTestCase {
         XCTAssertTrue(projection.queuedPrompts.isEmpty)
         XCTAssertEqual(projection.state, .idle)
     }
+
+    func testRepeatedToolStartUpdatesOneStableCallRow() {
+        let call = ChatCallID("call-1")
+        let projection = ChatSessionProjection(events: [
+            event(1, .userSubmitted(text: "inspect")),
+            event(2, .toolStarted(callID: call, name: "now_read_file",
+                                  argumentsJSON: "{}")),
+            event(3, .toolStarted(callID: call, name: "now_read_file",
+                                  argumentsJSON: "{\"path\":\"prefs.c\"}")),
+        ])
+
+        XCTAssertEqual(projection.settledRows.filter {
+            $0.id == call.rawValue
+        }.count, 1)
+        XCTAssertEqual(projection.settledRows.last?.activityState, .running)
+    }
 }
 
 final class ChatEventStoreTests: XCTestCase {
