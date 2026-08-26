@@ -144,6 +144,7 @@ enum ChatStoreError: Error, Equatable, LocalizedError {
     case chatNotFound
     case projectNotFound
     case invalidTitle(String)
+    case invalidEventLog(String)
     case unavailable(String)
 
     var errorDescription: String? {
@@ -151,6 +152,7 @@ enum ChatStoreError: Error, Equatable, LocalizedError {
         case .chatNotFound: return "That chat is no longer on disk."
         case .projectNotFound: return "That chat project is no longer on disk."
         case .invalidTitle(let why): return why
+        case .invalidEventLog(let why): return why
         case .unavailable(let why): return why
         }
     }
@@ -160,6 +162,7 @@ enum ChatStoreError: Error, Equatable, LocalizedError {
 /// layout on disk is this type's business alone.
 final class ChatStore {
     static let transcriptSchema = "now.chat-transcript/1"
+    static let eventSchema = "now.chat-events/2"
     static let catalogSchema = "now.chat-record/1"
 
     let root: URL
@@ -175,6 +178,15 @@ final class ChatStore {
     private struct ProjectFile: Codable {
         var schema: String = "now.chat-project/1"
         var record: ChatProjectRecord
+    }
+
+    private struct EventFile: Codable {
+        var schema: String = ChatStore.eventSchema
+        var events: [ChatSessionEvent]
+    }
+
+    private struct TranscriptEnvelope: Decodable {
+        let schema: String
     }
 
     /// Where saved chats live, ISOLATED BY `NOW_PREFS_SUFFIX` like the
@@ -343,6 +355,12 @@ final class ChatStore {
             return StoredChatTranscript()
         }
         let data = try Data(contentsOf: transcriptURL(id))
+        if try decoder.decode(TranscriptEnvelope.self, from: data).schema ==
+            Self.eventSchema {
+            let events = try decoder.decode(EventFile.self, from: data).events
+            return ChatSessionProjection(
+                events: events, recoveringAfterRestart: true).storedTranscript
+        }
         return try decoder.decode(StoredChatTranscript.self, from: data)
     }
 
@@ -357,6 +375,50 @@ final class ChatStore {
         try encoder.encode(transcript).write(
             to: transcriptURL(id), options: .atomic)
         summary.turnCount = transcript.turns.count
+        summary.updatedAt = now
+        try write(summary)
+        return summary
+    }
+
+    /// Load the durable event source for one selected chat. Version-one
+    /// transcripts are converted in memory; selection never rewrites a
+    /// person's library behind their back.
+    func loadEvents(_ id: ChatID) throws -> [ChatSessionEvent] {
+        guard fileManager.fileExists(atPath: chatURL(id).path) else {
+            throw ChatStoreError.chatNotFound
+        }
+        guard fileManager.fileExists(atPath: transcriptURL(id).path) else {
+            return []
+        }
+        let data = try Data(contentsOf: transcriptURL(id))
+        let schema = try decoder.decode(TranscriptEnvelope.self, from: data).schema
+        if schema == Self.eventSchema {
+            return try decoder.decode(EventFile.self, from: data).events
+        }
+        let legacy = try decoder.decode(StoredChatTranscript.self, from: data)
+        return ChatSessionEvent.migrating(legacy, sessionID: id)
+    }
+
+    /// One atomic replacement is the persistence boundary. Callers append to
+    /// their in-memory log, then hand the complete ordered value to the store;
+    /// a crash can expose either the old file or the new one, never half JSON.
+    @discardableResult
+    func saveEvents(_ events: [ChatSessionEvent], for id: ChatID,
+                    now: Date = Date()) throws -> ChatSummary {
+        var summary = try summary(id)
+        guard events.allSatisfy({ $0.sessionID == id }) else {
+            throw ChatStoreError.invalidEventLog(
+                "Every event must belong to the chat being saved.")
+        }
+        let ordered = events.sorted {
+            $0.sequence == $1.sequence
+                ? $0.id.rawValue < $1.id.rawValue
+                : $0.sequence < $1.sequence
+        }
+        try encoder.encode(EventFile(events: ordered)).write(
+            to: transcriptURL(id), options: .atomic)
+        let projection = ChatSessionProjection(events: ordered)
+        summary.turnCount = projection.providerTurns.count
         summary.updatedAt = now
         try write(summary)
         return summary

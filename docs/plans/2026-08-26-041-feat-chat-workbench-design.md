@@ -7,6 +7,15 @@ artifact_readiness: design-grounded
 execution: code
 ---
 
+## Implementation status
+
+- [x] Replayable host event core and deterministic scenario fixtures
+- [ ] Host transcript, activity, scroll, and composer
+- [ ] Durable cross-machine queue and typed activity contract
+- [ ] Platinum guest shell and bounded queue projection
+- [ ] MLTE experiment and fallback adjudication
+- [ ] Evaluation corpus, documentation, and integrated verification
+
 <!-- now-doc-provenance: generated reviewed=false -->
 
 # Make Chat a native agent workbench on both Macs

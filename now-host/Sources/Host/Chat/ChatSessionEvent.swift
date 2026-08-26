@@ -1,0 +1,386 @@
+import Foundation
+
+/* The durable vocabulary below belongs to NOW, not to any provider.
+   Providers can fragment text and tool calls however they need to; the
+   adapter gives this layer stable identity and this reducer gives every
+   consumer the same answer after a live run or a replay. */
+
+protocol ChatStableID: RawRepresentable, Codable, Hashable, Sendable
+where RawValue == String {
+    init(_ rawValue: String)
+}
+
+extension ChatStableID {
+    init(rawValue: String) { self.init(rawValue) }
+
+    init(from decoder: Decoder) throws {
+        self.init(try decoder.singleValueContainer().decode(String.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+struct ChatTurnID: ChatStableID {
+    let rawValue: String
+    init(_ rawValue: String) { self.rawValue = rawValue }
+}
+
+struct ChatEventID: ChatStableID {
+    let rawValue: String
+    init(_ rawValue: String) { self.rawValue = rawValue }
+}
+
+struct ChatCallID: ChatStableID {
+    let rawValue: String
+    init(_ rawValue: String) { self.rawValue = rawValue }
+}
+
+struct ChatPromptID: ChatStableID {
+    let rawValue: String
+    init(_ rawValue: String) { self.rawValue = rawValue }
+}
+
+struct ChatSessionEvent: Codable, Equatable, Sendable {
+    enum Kind: Codable, Equatable, Sendable {
+        case userSubmitted(text: String)
+        case promptQueued(promptID: ChatPromptID, text: String)
+        case promptEdited(promptID: ChatPromptID, text: String)
+        case promptCancelled(promptID: ChatPromptID)
+        case assistantDelta(text: String)
+        case assistantFinal(text: String)
+        case toolStarted(callID: ChatCallID, name: String,
+                         argumentsJSON: String)
+        case toolFinished(callID: ChatCallID, text: String,
+                          imagePNG: Data?, isError: Bool)
+        case skillLoaded(name: String)
+        case stopRequested
+        case interrupted(reason: String?)
+        case failed(message: String)
+        case note(text: String)
+        case turnFinished
+    }
+
+    let sessionID: ChatID
+    let turnID: ChatTurnID
+    let id: ChatEventID
+    let sequence: UInt64
+    let kind: Kind
+}
+
+enum ChatSessionState: Equatable, Sendable {
+    case idle
+    case queued
+    case starting
+    case streaming
+    case runningTool
+    case stopping
+    case failed
+    case interrupted
+}
+
+enum ChatActivityState: Equatable, Sendable {
+    case pending
+    case running
+    case completed
+    case failed
+    case denied
+    case interrupted
+}
+
+struct ChatProjectedRow: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case person
+        case model
+        case tool(name: String)
+        case note
+    }
+
+    let id: String
+    var kind: Kind
+    var text: String
+    var activityState: ChatActivityState?
+}
+
+struct ChatQueuedPrompt: Equatable, Sendable {
+    let id: ChatPromptID
+    var text: String
+}
+
+/// A value projection: constructing it has no I/O and replaying the same
+/// events always produces the same result. Sequence is the delivery
+/// identity. Once a sequence has been reduced, a duplicate is ignored even
+/// when a faulty sender gives it a different event id.
+struct ChatSessionProjection: Equatable, Sendable {
+    private(set) var settledRows: [ChatProjectedRow] = []
+    private(set) var liveTail: String?
+    private(set) var state: ChatSessionState = .idle
+    private(set) var queuedPrompts: [ChatQueuedPrompt] = []
+    private(set) var providerTurns: [ChatTurn] = []
+
+    init(events: [ChatSessionEvent], recoveringAfterRestart: Bool = false) {
+        var seenSequences = Set<UInt64>()
+        for event in events.sorted(by: Self.ordered) {
+            guard seenSequences.insert(event.sequence).inserted else { continue }
+            reduce(event)
+        }
+        if recoveringAfterRestart {
+            let lastID = events.max(by: { $0.sequence < $1.sequence })?.id
+                .rawValue ?? "empty"
+            settleInterruptedWork(
+                interruptionID: ChatEventID("restart-\(lastID)-interrupted"))
+        }
+    }
+
+    private static func ordered(_ left: ChatSessionEvent,
+                                _ right: ChatSessionEvent) -> Bool {
+        if left.sequence != right.sequence {
+            return left.sequence < right.sequence
+        }
+        return left.id.rawValue < right.id.rawValue
+    }
+
+    private mutating func reduce(_ event: ChatSessionEvent) {
+        switch event.kind {
+        case .userSubmitted(let text):
+            settledRows.append(ChatProjectedRow(
+                id: event.id.rawValue, kind: .person, text: text,
+                activityState: nil))
+            providerTurns.append(.user(text))
+            state = .starting
+
+        case .promptQueued(let id, let text):
+            if let index = queuedPrompts.firstIndex(where: { $0.id == id }) {
+                queuedPrompts[index].text = text
+            } else {
+                queuedPrompts.append(ChatQueuedPrompt(id: id, text: text))
+            }
+            state = .queued
+
+        case .promptEdited(let id, let text):
+            guard let index = queuedPrompts.firstIndex(where: { $0.id == id })
+            else { break }
+            queuedPrompts[index].text = text
+
+        case .promptCancelled(let id):
+            queuedPrompts.removeAll { $0.id == id }
+            if queuedPrompts.isEmpty, state == .queued { state = .idle }
+
+        case .assistantDelta(let text):
+            liveTail = (liveTail ?? "") + text
+            state = .streaming
+
+        case .assistantFinal(let text):
+            liveTail = nil
+            settledRows.append(ChatProjectedRow(
+                id: event.id.rawValue, kind: .model, text: text,
+                activityState: nil))
+            appendAssistantContent(.text(text))
+            state = .streaming
+
+        case .toolStarted(let callID, let name, let argumentsJSON):
+            liveTail = nil
+            settledRows.append(ChatProjectedRow(
+                id: callID.rawValue, kind: .tool(name: name), text: name,
+                activityState: .running))
+            appendAssistantContent(.toolCall(ChatToolCall(
+                id: callID.rawValue, name: name,
+                argumentsJSON: argumentsJSON)))
+            state = .runningTool
+
+        case .toolFinished(let callID, let text, let imagePNG, let isError):
+            if let index = settledRows.lastIndex(where: {
+                $0.id == callID.rawValue
+            }) {
+                settledRows[index].activityState = isError ? .failed : .completed
+            }
+            providerTurns.append(ChatTurn(
+                role: .tool,
+                content: [.toolResult(id: callID.rawValue, text: text,
+                                      imagePNG: imagePNG, isError: isError)]))
+            state = isError ? .failed : .starting
+
+        case .skillLoaded(let name):
+            settledRows.append(ChatProjectedRow(
+                id: event.id.rawValue, kind: .note,
+                text: "Loaded skill \(name)", activityState: .completed))
+
+        case .stopRequested:
+            state = .stopping
+
+        case .interrupted(let reason):
+            settleInterruptedWork(interruptionID: event.id, reason: reason)
+
+        case .failed(let message):
+            settleLiveTail(
+                eventID: ChatEventID("\(event.id.rawValue)-tail"),
+                activityState: .failed)
+            settledRows.append(ChatProjectedRow(
+                id: event.id.rawValue, kind: .note, text: message,
+                activityState: .failed))
+            state = .failed
+
+        case .note(let text):
+            settledRows.append(ChatProjectedRow(
+                id: event.id.rawValue, kind: .note, text: text,
+                activityState: nil))
+
+        case .turnFinished:
+            liveTail = nil
+            state = queuedPrompts.isEmpty ? .idle : .queued
+        }
+    }
+
+    private mutating func settleInterruptedWork(
+        interruptionID: ChatEventID, reason: String? = nil
+    ) {
+        guard state != .idle && state != .queued && state != .failed &&
+                state != .interrupted else { return }
+        let priorRowCount = settledRows.count
+        settleLiveTail(eventID: ChatEventID(
+            "\(interruptionID.rawValue)-tail"),
+                       activityState: .interrupted)
+        var markedActivity = false
+        for index in settledRows.indices where
+            settledRows[index].activityState == .running {
+            settledRows[index].activityState = .interrupted
+            markedActivity = true
+        }
+        if let reason, !reason.isEmpty {
+            settledRows.append(ChatProjectedRow(
+                id: interruptionID.rawValue, kind: .note, text: reason,
+                activityState: .interrupted))
+        } else if settledRows.count == priorRowCount && !markedActivity {
+            settledRows.append(ChatProjectedRow(
+                id: interruptionID.rawValue, kind: .note,
+                text: "Turn interrupted",
+                activityState: .interrupted))
+        }
+        state = .interrupted
+    }
+
+    private mutating func appendAssistantContent(_ content: ChatContent) {
+        if let last = providerTurns.last, last.role == .assistant {
+            providerTurns[providerTurns.count - 1] = ChatTurn(
+                role: .assistant, content: last.content + [content])
+        } else {
+            providerTurns.append(ChatTurn(
+                role: .assistant, content: [content]))
+        }
+    }
+
+    private mutating func settleLiveTail(eventID: ChatEventID,
+                                         activityState: ChatActivityState) {
+        guard let text = liveTail, !text.isEmpty else {
+            liveTail = nil
+            return
+        }
+        settledRows.append(ChatProjectedRow(
+            id: eventID.rawValue, kind: .model, text: text,
+            activityState: activityState))
+        providerTurns.append(ChatTurn(role: .assistant, content: [.text(text)]))
+        liveTail = nil
+    }
+
+    var storedTranscript: StoredChatTranscript {
+        StoredChatTranscript(
+            rows: settledRows.map { row in
+                switch row.kind {
+                case .person:
+                    return StoredChatRow(kind: .person, text: row.text)
+                case .model:
+                    return StoredChatRow(kind: .model, text: row.text)
+                case .note:
+                    return StoredChatRow(kind: .note, text: row.text)
+                case .tool(let name):
+                    let ok: Bool?
+                    switch row.activityState {
+                    case .completed: ok = true
+                    case .failed, .denied, .interrupted: ok = false
+                    default: ok = nil
+                    }
+                    return StoredChatRow(kind: .tool, text: row.text,
+                                         toolName: name, toolOK: ok)
+                }
+            },
+            turns: providerTurns)
+    }
+}
+
+extension ChatSessionEvent {
+    /// Deterministic IDs make a legacy file replay identically each time it is
+    /// selected. This conversion stays in memory until `saveEvents` is called.
+    static func migrating(_ transcript: StoredChatTranscript,
+                          sessionID: ChatID) -> [ChatSessionEvent] {
+        let turnID = ChatTurnID("legacy-turn-1")
+        var sequence: UInt64 = 0
+        var events: [ChatSessionEvent] = []
+
+        func append(_ kind: Kind) {
+            sequence += 1
+            events.append(ChatSessionEvent(
+                sessionID: sessionID, turnID: turnID,
+                id: ChatEventID("legacy-event-\(sequence)"),
+                sequence: sequence, kind: kind))
+        }
+
+        if transcript.turns.isEmpty {
+            for (index, row) in transcript.rows.enumerated() {
+                switch row.kind {
+                case .person:
+                    append(.userSubmitted(text: row.text))
+                case .model:
+                    append(.assistantFinal(text: row.text))
+                case .note:
+                    append(.note(text: row.text))
+                case .tool:
+                    let callID = ChatCallID("legacy-call-\(index + 1)")
+                    append(.toolStarted(
+                        callID: callID, name: row.toolName ?? row.text,
+                        argumentsJSON: "{}"))
+                    if let ok = row.toolOK {
+                        append(.toolFinished(
+                            callID: callID, text: row.text, imagePNG: nil,
+                            isError: !ok))
+                    }
+                }
+            }
+        } else {
+            for turn in transcript.turns {
+                switch turn.role {
+                case .user:
+                    for case .text(let text) in turn.content {
+                        append(.userSubmitted(text: text))
+                    }
+                case .assistant:
+                    for content in turn.content {
+                        switch content {
+                        case .text(let text):
+                            append(.assistantFinal(text: text))
+                        case .toolCall(let call):
+                            append(.toolStarted(
+                                callID: ChatCallID(call.id), name: call.name,
+                                argumentsJSON: call.argumentsJSON))
+                        case .toolResult:
+                            break
+                        }
+                    }
+                case .tool:
+                    for case .toolResult(let id, let text, let image,
+                                         let isError) in turn.content {
+                        append(.toolFinished(
+                            callID: ChatCallID(id), text: text,
+                            imagePNG: image, isError: isError))
+                    }
+                }
+            }
+            for row in transcript.rows where row.kind == .note {
+                append(.note(text: row.text))
+            }
+        }
+        if !events.isEmpty { append(.turnFinished) }
+        return events
+    }
+}
