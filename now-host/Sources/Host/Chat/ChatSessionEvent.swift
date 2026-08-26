@@ -55,6 +55,7 @@ struct ChatSessionEvent: Codable, Equatable, Sendable {
                          argumentsJSON: String)
         case toolFinished(callID: ChatCallID, text: String,
                           imagePNG: Data?, isError: Bool)
+        case providerActivity(text: String)
         case skillLoaded(name: String)
         case stopRequested
         case interrupted(reason: String?)
@@ -157,7 +158,7 @@ struct ChatSessionProjection: Equatable, Sendable {
             } else {
                 queuedPrompts.append(ChatQueuedPrompt(id: id, text: text))
             }
-            state = .queued
+            if state == .idle || state == .queued { state = .queued }
 
         case .promptEdited(let id, let text):
             guard let index = queuedPrompts.firstIndex(where: { $0.id == id })
@@ -201,6 +202,11 @@ struct ChatSessionProjection: Equatable, Sendable {
                 content: [.toolResult(id: callID.rawValue, text: text,
                                       imagePNG: imagePNG, isError: isError)]))
             state = isError ? .failed : .starting
+
+        case .providerActivity(let text):
+            settledRows.append(ChatProjectedRow(
+                id: event.id.rawValue, kind: .tool(name: text), text: text,
+                activityState: .pending))
 
         case .skillLoaded(let name):
             settledRows.append(ChatProjectedRow(
@@ -306,6 +312,225 @@ struct ChatSessionProjection: Equatable, Sendable {
                 }
             },
             turns: providerTurns)
+    }
+}
+
+struct ChatDequeuedPrompt: Equatable, Sendable {
+    let id: ChatPromptID
+    let turnID: ChatTurnID
+    let text: String
+}
+
+/// The host pane's session authority. It owns the event log and derives every
+/// other piece of lifecycle state from that log. Deltas join the in-memory log
+/// immediately so the pane stays live, but disk writes happen only at semantic
+/// boundaries: submit, queue mutation, tool transition, and turn completion.
+final class ChatSessionRuntime {
+    private let store: ChatStore?
+    private let defaults: UserDefaults
+    private(set) var sessionID: ChatID?
+    private(set) var events: [ChatSessionEvent] = []
+    private(set) var projection = ChatSessionProjection(events: [])
+    private var activeTurnID: ChatTurnID?
+    private var bufferedAssistantText = ""
+
+    init(store: ChatStore?, defaults: UserDefaults) {
+        self.store = store
+        self.defaults = defaults
+    }
+
+    var draft: String {
+        get {
+            guard let sessionID else { return "" }
+            return defaults.string(forKey: draftKey(sessionID)) ?? ""
+        }
+        set {
+            guard let sessionID else { return }
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: draftKey(sessionID))
+            } else {
+                defaults.set(newValue, forKey: draftKey(sessionID))
+            }
+        }
+    }
+
+    func restore(_ id: ChatID) throws {
+        sessionID = id
+        events = try store?.loadEvents(id) ?? []
+        projection = ChatSessionProjection(events: events)
+        bufferedAssistantText = projection.liveTail ?? ""
+        activeTurnID = unfinishedTurnID()
+        guard activeTurnID != nil, projection.state != .idle,
+              projection.state != .queued, projection.state != .failed,
+              projection.state != .interrupted else { return }
+        append(.interrupted(reason: nil))
+        try persist()
+        activeTurnID = nil
+        bufferedAssistantText = ""
+    }
+
+    @discardableResult
+    func beginTurn(prompt: String,
+                   turnID supplied: ChatTurnID? = nil) throws -> ChatTurnID {
+        let turnID = supplied ?? ChatTurnID("turn-\(UUID().uuidString.lowercased())")
+        activeTurnID = turnID
+        bufferedAssistantText = ""
+        append(.userSubmitted(text: prompt), turnID: turnID)
+        try persist()
+        return turnID
+    }
+
+    func receiveDelta(_ text: String) {
+        guard !text.isEmpty, activeTurnID != nil else { return }
+        bufferedAssistantText += text
+        append(.assistantDelta(text: text))
+    }
+
+    func beginTool(callID: ChatCallID, name: String,
+                   argumentsJSON: String) throws {
+        flushAssistantFinal()
+        append(.toolStarted(callID: callID, name: name,
+                            argumentsJSON: argumentsJSON))
+        try persist()
+    }
+
+    func finishTool(callID: ChatCallID, text: String, imagePNG: Data?,
+                    isError: Bool) throws {
+        append(.toolFinished(callID: callID, text: text, imagePNG: imagePNG,
+                             isError: isError))
+        try persist()
+    }
+
+    func loadSkill(_ name: String) throws {
+        append(.skillLoaded(name: name))
+        try persist()
+    }
+
+    func reportProviderActivity(_ text: String) throws {
+        append(.providerActivity(text: text))
+        try persist()
+    }
+
+    func requestStop() throws {
+        append(.stopRequested)
+        try persist()
+    }
+
+    func finish(ok: Bool, code: String?, message: String?) throws {
+        flushAssistantFinal()
+        if ok {
+            append(.turnFinished)
+        } else if code == "cancelled" {
+            append(.interrupted(reason: message))
+        } else {
+            let detail = [code, message].compactMap { $0 }
+                .joined(separator: " - ")
+            append(.failed(message: detail.isEmpty ? "provider-error" : detail))
+        }
+        try persist()
+        activeTurnID = nil
+        bufferedAssistantText = ""
+    }
+
+    @discardableResult
+    func queue(_ text: String) throws -> ChatQueuedPrompt {
+        let prompt = ChatQueuedPrompt(
+            id: ChatPromptID("prompt-\(UUID().uuidString.lowercased())"),
+            text: text)
+        append(.promptQueued(promptID: prompt.id, text: text),
+               turnID: ChatTurnID("queued-\(prompt.id.rawValue)"))
+        try persist()
+        return prompt
+    }
+
+    func editQueuedPrompt(_ id: ChatPromptID, text: String) throws {
+        guard projection.queuedPrompts.contains(where: { $0.id == id })
+        else { return }
+        append(.promptEdited(promptID: id, text: text),
+               turnID: ChatTurnID("queued-\(id.rawValue)"))
+        try persist()
+    }
+
+    func cancelQueuedPrompt(_ id: ChatPromptID) throws {
+        guard projection.queuedPrompts.contains(where: { $0.id == id })
+        else { return }
+        append(.promptCancelled(promptID: id),
+               turnID: ChatTurnID("queued-\(id.rawValue)"))
+        try persist()
+    }
+
+    func takeNextQueuedPrompt() throws -> ChatDequeuedPrompt? {
+        guard let prompt = projection.queuedPrompts.first else { return nil }
+        let turnID = ChatTurnID("queued-\(prompt.id.rawValue)")
+        append(.promptCancelled(promptID: prompt.id), turnID: turnID)
+        activeTurnID = turnID
+        bufferedAssistantText = ""
+        append(.userSubmitted(text: prompt.text), turnID: turnID)
+        try persist()
+        return ChatDequeuedPrompt(id: prompt.id, turnID: turnID,
+                                  text: prompt.text)
+    }
+
+    func persistBoundary() throws {
+        try persist()
+    }
+
+    func addNote(_ text: String) throws {
+        append(.note(text: text))
+        try persist()
+    }
+
+    func replace(with transcript: StoredChatTranscript) throws {
+        guard let sessionID else { return }
+        events = ChatSessionEvent.migrating(transcript, sessionID: sessionID)
+        projection = ChatSessionProjection(events: events)
+        activeTurnID = nil
+        bufferedAssistantText = ""
+        try persist()
+    }
+
+    private func append(_ kind: ChatSessionEvent.Kind,
+                        turnID explicitTurnID: ChatTurnID? = nil) {
+        guard let sessionID else { return }
+        let turnID = explicitTurnID ?? activeTurnID
+            ?? ChatTurnID("session-\(sessionID.rawValue)")
+        let sequence = (events.map(\.sequence).max() ?? 0) + 1
+        events.append(ChatSessionEvent(
+            sessionID: sessionID, turnID: turnID,
+            id: ChatEventID("event-\(UUID().uuidString.lowercased())"),
+            sequence: sequence, kind: kind))
+        projection = ChatSessionProjection(events: events)
+    }
+
+    private func persist() throws {
+        guard let store, let sessionID else { return }
+        try store.saveEvents(events, for: sessionID)
+    }
+
+    private func flushAssistantFinal() {
+        guard !bufferedAssistantText.isEmpty else { return }
+        let text = bufferedAssistantText
+        bufferedAssistantText = ""
+        append(.assistantFinal(text: text))
+    }
+
+    private func unfinishedTurnID() -> ChatTurnID? {
+        var unfinished: ChatTurnID?
+        for event in events {
+            switch event.kind {
+            case .userSubmitted:
+                unfinished = event.turnID
+            case .turnFinished, .failed, .interrupted:
+                if unfinished == event.turnID { unfinished = nil }
+            default:
+                break
+            }
+        }
+        return unfinished
+    }
+
+    private func draftKey(_ id: ChatID) -> String {
+        "chat.draft.\(id.rawValue)"
     }
 }
 

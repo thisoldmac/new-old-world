@@ -131,7 +131,14 @@ final class ChatModuleModel: ObservableObject {
         models.filter { $0.providerID == provider }
     }
     @Published private(set) var transcript: [ChatDisplayRow] = []
-    @Published private(set) var isStreaming = false
+    @Published private(set) var sessionState: ChatSessionState = .idle
+    @Published private(set) var queuedPrompts: [ChatQueuedPrompt] = []
+    var isStreaming: Bool {
+        switch sessionState {
+        case .starting, .streaming, .runningTool, .stopping: return true
+        case .idle, .queued, .failed, .interrupted: return false
+        }
+    }
     @Published private(set) var hasAnthropicKey = false
     @Published private(set) var hasOpenAIKey = false
     @Published private(set) var codexAccount: CodexAccount?
@@ -151,9 +158,9 @@ final class ChatModuleModel: ObservableObject {
     private let runtimeProviders: [ChatProvider]
     private let codexClient: CodexAppServerClient
     private let defaults: UserDefaults
+    private let sessionRuntime: ChatSessionRuntime
     private var conversation: [ChatTurn] = []
     private static let modelKey = "chat.selectedModel"
-    private static let paneConversation = "host-pane"
 
     /* Saved chats. The store is optional because a machine whose
        Application Support cannot be written is a machine where chat
@@ -205,6 +212,8 @@ final class ChatModuleModel: ObservableObject {
         self.transport = transport
         self.defaults = defaults
         self.chatStore = chatStore
+        self.sessionRuntime = ChatSessionRuntime(
+            store: chatStore, defaults: defaults)
         self.mintLinkedProject = { name, home, toolchain in
             await agentIntegration.mintChatLinkedProject(
                 name: name, home: home, toolchain: toolchain)
@@ -249,6 +258,9 @@ final class ChatModuleModel: ObservableObject {
                defaults must not compose prompts from the desk's real
                standing instructions. */
             instructions: { laneStore.instructions() })
+        if chatStore == nil {
+            try? sessionRuntime.restore(.mint())
+        }
         /* NO Keychain read here, deliberately. This init runs on the
            main actor inside HostAppState — including in every test that
            builds one — and a Keychain item created by a differently-
@@ -359,12 +371,12 @@ final class ChatModuleModel: ObservableObject {
     /// A slash command at this screen: answered as a note, never as a
     /// turn, and never added to the conversation the model is re-sent.
     func runSlash(_ command: ChatSlashCommand) {
+        var noteText: String?
         switch command {
         case .list:
             let skills = skillLibrary.skills
             guard !skills.isEmpty else {
-                transcript.append(ChatDisplayRow(
-                    kind: .note, text: "No skills are installed."))
+                appendSessionNote("No skills are installed.")
                 return
             }
             var lines = ["Available skills:"]
@@ -375,23 +387,32 @@ final class ChatModuleModel: ObservableObject {
                 lines.append("Loaded now: "
                     + loadedSkills.map { "/" + $0 }.joined(separator: " "))
             }
-            transcript.append(ChatDisplayRow(
-                kind: .note, text: lines.joined(separator: "\n")))
+            noteText = lines.joined(separator: "\n")
         case .unknown(let name):
-            transcript.append(ChatDisplayRow(
-                kind: .note,
-                text: "No skill called /\(name). Type /skills for the list."))
+            noteText = "No skill called /\(name). Type /skills for the list."
         case .load(let name, let rest):
             if !loadedSkills.contains(name) {
                 loadedSkills.append(name)
             }
-            transcript.append(ChatDisplayRow(
-                kind: .note,
-                text: "Loaded /\(name). Applies from the next message."))
+            noteText = "Loaded /\(name). Applies from the next message."
+            if let noteText { appendSessionNote(noteText) }
             if !rest.isEmpty {
                 send(rest)
             }
+            return
         }
+        if let noteText { appendSessionNote(noteText) }
+    }
+
+    private func appendSessionNote(_ text: String) {
+        guard sessionRuntime.sessionID != nil else {
+            transcript.append(ChatDisplayRow(kind: .note, text: text))
+            return
+        }
+        do {
+            try sessionRuntime.addNote(text)
+            syncFromRuntime()
+        } catch { note(error) }
     }
 
     private(set) lazy var wireService = ChatWireService(
@@ -581,9 +602,39 @@ final class ChatModuleModel: ObservableObject {
 
     var skillLibrary: ChatSkillLibrary { harness.skills }
 
+    var draft: String {
+        get { sessionRuntime.draft }
+        set {
+            objectWillChange.send()
+            sessionRuntime.draft = newValue
+        }
+    }
+
+    var sessionConversationID: String? {
+        sessionRuntime.sessionID?.rawValue
+    }
+
+    @discardableResult
+    func queuePrompt(_ text: String) -> ChatPromptID? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            let prompt = try sessionRuntime.queue(trimmed)
+            syncFromRuntime()
+            return prompt.id
+        } catch {
+            note(error)
+            return nil
+        }
+    }
+
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isStreaming else { return }
+        guard !trimmed.isEmpty else { return }
+        if isStreaming {
+            _ = queuePrompt(trimmed)
+            return
+        }
         /* The same slash vocabulary the wire serves, so a person who
            learned it at one screen has not learned a local dialect. */
         if let command = ChatSlashCommand.parse(
@@ -592,16 +643,23 @@ final class ChatModuleModel: ObservableObject {
             return
         }
         guard !selectedWireModelID.isEmpty else {
-            transcript.append(ChatDisplayRow(
-                kind: .note, text: "Pick a model first"))
+            appendSessionNote("Pick a model first")
             return
         }
-        transcript.append(ChatDisplayRow(kind: .person, text: trimmed))
-        conversation.append(.user(trimmed))
-        /* Saved before the answer, not after: a prompt lost to a crash
-           mid-answer is the one a person minds most. */
-        persistCurrentChat()
-        isStreaming = true
+        startTurn(trimmed)
+    }
+
+    private func startTurn(_ prompt: String,
+                           queuedTurnID: ChatTurnID? = nil) {
+        do {
+            if queuedTurnID == nil {
+                _ = try sessionRuntime.beginTurn(prompt: prompt)
+            }
+            syncFromRuntime()
+        } catch {
+            note(error)
+            return
+        }
         let turns = conversation
         let model = selectedWireModelID
         let skills = loadedSkills
@@ -619,8 +677,10 @@ final class ChatModuleModel: ObservableObject {
         let projectContext = project
         Task { [weak self] in
             guard let self else { return }
+            guard let conversationID = self.sessionRuntime.sessionID?.rawValue
+            else { return }
             let started = await self.harness.run(
-                conversation: Self.paneConversation,
+                conversation: conversationID,
                 wireModelID: model,
                 transcript: turns,
                 addressing: nil,
@@ -633,11 +693,26 @@ final class ChatModuleModel: ObservableObject {
                 }
             }
             if !started {
-                self.isStreaming = false
-                self.transcript.append(ChatDisplayRow(
-                    kind: .note, text: "A turn is already running"))
+                try? self.sessionRuntime.finish(
+                    ok: false, code: "busy",
+                    message: "A turn is already running")
+                self.syncFromRuntime()
             }
         }
+    }
+
+    func editQueuedPrompt(_ id: ChatPromptID, text: String) {
+        do {
+            try sessionRuntime.editQueuedPrompt(id, text: text)
+            syncFromRuntime()
+        } catch { note(error) }
+    }
+
+    func cancelQueuedPrompt(_ id: ChatPromptID) {
+        do {
+            try sessionRuntime.cancelQueuedPrompt(id)
+            syncFromRuntime()
+        } catch { note(error) }
     }
 
     /// "Answer that again." The last prompt is asked afresh with
@@ -651,6 +726,7 @@ final class ChatModuleModel: ObservableObject {
         else { return }
         transcript = rewound.rows
         conversation = rewound.turns
+        try? sessionRuntime.replace(with: storedTranscript())
         send(rewound.prompt)
     }
 
@@ -663,13 +739,18 @@ final class ChatModuleModel: ObservableObject {
         else { return }
         transcript = rewound.rows
         conversation = rewound.turns
+        try? sessionRuntime.replace(with: storedTranscript())
         send(text)
     }
 
     func cancel() {
         Task { [weak self] in
-            _ = await self?.harness.cancel(
-                conversation: Self.paneConversation)
+            guard let self,
+                  let conversationID = self.sessionRuntime.sessionID?.rawValue
+            else { return }
+            try? self.sessionRuntime.requestStop()
+            self.syncFromRuntime()
+            _ = await self.harness.cancel(conversation: conversationID)
         }
     }
 
@@ -682,6 +763,8 @@ final class ChatModuleModel: ObservableObject {
         do {
             let created = try chatStore.createChat(in: projectID)
             selectedChatID = created.id
+            try sessionRuntime.restore(created.id)
+            syncFromRuntime()
             reloadChatCatalog()
         } catch {
             note(error)
@@ -713,9 +796,8 @@ final class ChatModuleModel: ObservableObject {
             /* Nothing on screen: draw the chat we landed on. Something
                on screen: it IS that chat now, and re-reading would
                only replace it with what was just written. */
-            if live.isEmpty {
-                apply(try chatStore.loadTranscript(adopted.id))
-            }
+            try sessionRuntime.restore(adopted.id)
+            syncFromRuntime()
         } catch {
             note(error)
         }
@@ -724,12 +806,14 @@ final class ChatModuleModel: ObservableObject {
     /// Switch chats: the outgoing one is written, the incoming one is
     /// read — the only place a transcript file is opened.
     func selectChat(_ id: ChatID) {
-        guard let chatStore, id != selectedChatID, !isStreaming else { return }
+        guard chatStore != nil, id != selectedChatID, !isStreaming else {
+            return
+        }
         persistCurrentChat()
         do {
-            let loaded = try chatStore.loadTranscript(id)
             selectedChatID = id
-            apply(loaded)
+            try sessionRuntime.restore(id)
+            syncFromRuntime()
             storageNotice = nil
         } catch {
             note(error)
@@ -757,6 +841,8 @@ final class ChatModuleModel: ObservableObject {
             selectedChatID = nil
             conversation = []
             transcript = []
+            sessionState = .idle
+            queuedPrompts = []
             if let next = chats.first {
                 selectChat(next.id)
             } else {
@@ -865,7 +951,13 @@ final class ChatModuleModel: ObservableObject {
         let stored = storedTranscript()
         guard !stored.isEmpty else { return }
         do {
-            try chatStore.saveTranscript(stored, for: id)
+            if sessionRuntime.sessionID == id,
+               sessionRuntime.projection.storedTranscript == stored {
+                try sessionRuntime.persistBoundary()
+            } else {
+                try sessionRuntime.restore(id)
+                try sessionRuntime.replace(with: stored)
+            }
             if let summary = try? chatStore.summary(id),
                 summary.title == ChatStore.untitled {
                 try chatStore.rename(id, to: ChatStore.title(for: stored))
@@ -895,52 +987,55 @@ final class ChatModuleModel: ObservableObject {
             turns: conversation)
     }
 
-    private func apply(_ stored: StoredChatTranscript) {
-        transcript = stored.rows.map(\.displayRow)
-        conversation = stored.turns
+    private func syncFromRuntime() {
+        let projection = sessionRuntime.projection
+        var rows = projection.storedTranscript.rows.map(\.displayRow)
+        if let live = projection.liveTail, !live.isEmpty {
+            rows.append(ChatDisplayRow(kind: .model, text: live))
+        }
+        transcript = rows
+        conversation = projection.providerTurns
+        sessionState = projection.state
+        queuedPrompts = projection.queuedPrompts
     }
 
     private func handle(_ event: ChatHarnessEvent) {
         switch event {
         case .delta(let part):
-            if case .model = transcript.last?.kind {
-                transcript[transcript.count - 1].text += part
-            } else {
-                transcript.append(ChatDisplayRow(kind: .model, text: part))
-            }
+            sessionRuntime.receiveDelta(part)
+            syncFromRuntime()
         case .activity(let line):
             /* A workspace provider's own tool, shown the same way a
                registry tool is — but with no ok/failed half, because
                this side did not run it and the provider does not report
                one. `ok: true` would be a claim; nil is the truth. */
-            transcript.append(ChatDisplayRow(
-                kind: .tool(name: line, ok: nil), text: line))
-        case .toolStarted(let name):
-            transcript.append(ChatDisplayRow(
-                kind: .tool(name: name, ok: nil), text: name))
-        case .toolFinished(let name, let ok):
-            if let index = transcript.lastIndex(where: {
-                if case .tool(let n, nil) = $0.kind { return n == name }
-                return false
-            }) {
-                transcript[index].kind = .tool(name: name, ok: ok)
-            }
+            try? sessionRuntime.reportProviderActivity(line)
+            syncFromRuntime()
+        case .toolStarted(let callID, let name, let argumentsJSON):
+            try? sessionRuntime.beginTool(
+                callID: ChatCallID(callID), name: name,
+                argumentsJSON: argumentsJSON)
+            syncFromRuntime()
+        case .toolFinished(let callID, let text, let imagePNG, let isError):
+            try? sessionRuntime.finishTool(
+                callID: ChatCallID(callID), text: text,
+                imagePNG: imagePNG, isError: isError)
+            syncFromRuntime()
         case .skillLoaded(let name):
             if !loadedSkills.contains(name) {
                 loadedSkills.append(name)
             }
-            transcript.append(ChatDisplayRow(
-                kind: .note, text: "Loaded /\(name) (the model's own ask)."))
+            try? sessionRuntime.loadSkill(name)
+            syncFromRuntime()
         case .finished(let outcome):
-            isStreaming = false
-            conversation.append(contentsOf: outcome.appended)
-            if !outcome.ok {
-                let code = outcome.code ?? "provider-error"
-                let message = outcome.message.map { " - \($0)" } ?? ""
-                transcript.append(ChatDisplayRow(
-                    kind: .note, text: "\(code)\(message)"))
-            }
+            try? sessionRuntime.finish(
+                ok: outcome.ok, code: outcome.code, message: outcome.message)
+            syncFromRuntime()
             persistCurrentChat()
+            if let next = try? sessionRuntime.takeNextQueuedPrompt() {
+                syncFromRuntime()
+                startTurn(next.text, queuedTurnID: next.turnID)
+            }
         }
     }
 }

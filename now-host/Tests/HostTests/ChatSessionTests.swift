@@ -9,10 +9,12 @@ import XCTest
    about which transcript is on screen, not about answering. */
 @MainActor
 final class ChatSessionTests: XCTestCase {
-    private func makeModel(store: ChatStore) -> ChatModuleModel {
+    private func makeModel(store: ChatStore,
+                           defaults suppliedDefaults: UserDefaults? = nil)
+        -> ChatModuleModel {
         let listener = GuestListener(
             identity: .init(version: "chat-test", name: "Chat Test Host"))
-        let defaults = UserDefaults(
+        let defaults = suppliedDefaults ?? UserDefaults(
             suiteName: "now.chat-tests.\(UUID().uuidString)")!
         /* No lane in a unit test, said out loud. Absent-grant means
            GRANTED since 2026-08-19, so a suite that stays silent here
@@ -115,6 +117,39 @@ final class ChatSessionTests: XCTestCase {
 
         model.selectChat(second)
         XCTAssertTrue(model.transcript.isEmpty)
+    }
+
+    func testHarnessConversationIdentityFollowsTheSelectedChat() throws {
+        let store = try store()
+        let model = makeModel(store: store)
+        model.bootstrapChats()
+        let first = try XCTUnwrap(model.selectedChatID)
+        XCTAssertEqual(model.sessionConversationID, first.rawValue)
+
+        model.newChat()
+        let second = try XCTUnwrap(model.selectedChatID)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(model.sessionConversationID, second.rawValue)
+
+        model.selectChat(first)
+        XCTAssertEqual(model.sessionConversationID, first.rawValue)
+    }
+
+    func testDraftAndQueueRestoreThroughAFreshModel() throws {
+        let store = try store()
+        let defaults = UserDefaults(
+            suiteName: "now.chat-tests.\(UUID().uuidString)")!
+        let first = makeModel(store: store, defaults: defaults)
+        first.bootstrapChats()
+        first.draft = "unfinished thought"
+        let promptID = try XCTUnwrap(first.queuePrompt("inspect the desktop"))
+
+        let reopened = makeModel(store: store, defaults: defaults)
+        reopened.bootstrapChats()
+        XCTAssertEqual(reopened.draft, "unfinished thought")
+        XCTAssertEqual(reopened.queuedPrompts,
+                       [ChatQueuedPrompt(id: promptID,
+                                         text: "inspect the desktop")])
     }
 
     func testDeletingTheOpenChatMovesToAnother() throws {

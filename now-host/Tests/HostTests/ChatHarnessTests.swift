@@ -219,7 +219,7 @@ final class ChatHarnessTests: XCTestCase {
             conversation: "t", wireModelID: "fake/m",
             transcript: [.user("what runs?")],
             addressing: nil, origin: .hostPane, events: log.sink)
-        _ = log.wait(self)
+        let events = log.wait(self)
 
         let outcome = log.outcome()
         XCTAssertEqual(outcome?.ok, true)
@@ -228,6 +228,18 @@ final class ChatHarnessTests: XCTestCase {
         XCTAssertEqual(outcome?.appended[0].role, .assistant)
         XCTAssertEqual(outcome?.appended[1].role, .tool)
         XCTAssertEqual(outcome?.appended[2].role, .assistant)
+        XCTAssertTrue(events.contains {
+            if case .toolStarted(let id, let name, _) = $0 {
+                return id == "c1" && name == "now_list_processes"
+            }
+            return false
+        })
+        XCTAssertTrue(events.contains {
+            if case .toolFinished(let id, _, _, _) = $0 {
+                return id == "c1"
+            }
+            return false
+        })
         // The second provider request saw the whole exchange.
         XCTAssertEqual(provider.requests.count, 2)
         XCTAssertEqual(provider.requests[1].turns.count, 3)
@@ -305,7 +317,9 @@ final class ChatHarnessTests: XCTestCase {
 
         XCTAssertEqual(log.outcome()?.ok, true, "a denial must not end the chat")
         let toolFinishes = events.compactMap {
-            if case .toolFinished(_, let ok) = $0 { return ok }
+            if case .toolFinished(_, _, _, let isError) = $0 {
+                return !isError
+            }
             return nil
         }
         XCTAssertEqual(toolFinishes, [false])

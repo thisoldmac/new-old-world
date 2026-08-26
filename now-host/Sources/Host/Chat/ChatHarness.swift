@@ -17,8 +17,9 @@ enum ChatHarnessEvent: Sendable {
     /// carries no ok/failed half, because this harness did not run it
     /// and will not pretend to know how it went.
     case activity(String)
-    case toolStarted(name: String)
-    case toolFinished(name: String, ok: Bool)
+    case toolStarted(callID: String, name: String, argumentsJSON: String)
+    case toolFinished(callID: String, text: String, imagePNG: Data?,
+                      isError: Bool)
     /// The model loaded a skill itself (`chat_load_skill`). The caller
     /// records it so later turns of the same conversation carry the
     /// body in their system prompt; THIS turn already read it as the
@@ -260,14 +261,20 @@ actor ChatHarness {
                             appended: appended)))
                         return
                     }
-                    events(.toolStarted(name: call.name))
+                    events(.toolStarted(
+                        callID: call.id, name: call.name,
+                        argumentsJSON: call.argumentsJSON))
                     if call.name == Self.loadSkillToolName {
                         let (result, loaded) = loadSkill(call)
                         if let loaded {
                             events(.skillLoaded(name: loaded))
                         }
-                        events(.toolFinished(name: call.name,
-                                             ok: loaded != nil))
+                        if case .toolResult(_, let text, let image,
+                                            let isError) = result {
+                            events(.toolFinished(
+                                callID: call.id, text: text,
+                                imagePNG: image, isError: isError))
+                        }
                         results.append(result)
                         continue
                     }
@@ -277,7 +284,12 @@ actor ChatHarness {
                     if case .toolResult(_, _, _, let isError) = result {
                         log(.info,
                             "tool \(call.name): \(isError ? "declined" : "answered")")
-                        events(.toolFinished(name: call.name, ok: !isError))
+                    }
+                    if case .toolResult(_, let text, let image,
+                                        let isError) = result {
+                        events(.toolFinished(
+                            callID: call.id, text: text,
+                            imagePNG: image, isError: isError))
                     }
                     results.append(result)
                 }

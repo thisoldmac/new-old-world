@@ -836,7 +836,7 @@ final class ChatWireService {
             flush(key: key, on: asker)
             remember(line, key: key)
             status(line, key: key, on: asker)
-        case .toolStarted(let name):
+        case .toolStarted(_, let name, _):
             flush(key: key, on: asker)
             remember("Using \(name)", key: key)
             status("Using \(name)", key: key, on: asker)
