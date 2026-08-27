@@ -7,6 +7,38 @@ search:
 
 # Open issues
 
+## UNVERIFIED, FALLBACK RETAINED: Chat MLTE cannot yet cross the Mac OS 8.6 loader boundary (2026-08-26, `docs/chat-workbench-design`)
+
+The Chat redesign keeps its bounded QuickDraw transcript ring. This is an
+adjudicated fallback, not a claim that MLTE is absent: Retro68's selected
+Universal Interfaces 3.4 declares `TXNNewObject`, `TXNDraw`, `TXNSetData`,
+`TXNGetSleepTicks`, `TXNIdle`, selection, clipboard, and resize operations for
+CarbonLib. Declaration, however, is only the first evidence layer.
+
+The local `libTextension.a` creates a strong standalone `Textension` fragment
+dependency. That exact import shape already failed before `main` in the
+supported SheepShaver Mac OS 8.6 plus CarbonLib 1.6 oracle. CodeKitten's later
+import library bound the same 32 MLTE calls to CarbonLib's embedded
+`Textension_CL` fragment and still failed before launch; the embedded fragment's
+own CFM dependency/load closure is unresolved. Adding either shape to New Old
+World would therefore make the fallback unreachable on the minimum supported
+system. `tools/verify-ppc-pef-imports` now refuses `Textension`,
+`Textension_CL`, or `libTextension.a` in the shipping guest's final PEF.
+
+What would reopen adoption is exact runtime evidence, not another link change:
+
+- a load-safe optional boundary whose absence reaches the existing ring;
+- inside the real Workshop `WaitNextEvent` shell, a transcript beyond 32 KB,
+  selection and Copy, coalesced streaming append, resize, and reconnect;
+- current-script input-method behavior with `TXNIdle` and sleep ticks integrated
+  without a competing event loop or unbounded idle work;
+- memory measurements and forced initialization/allocation failure on Mac OS
+  8.6 plus CarbonLib 1.6, then the corresponding PowerBook row.
+
+The configured SheepShaver 8.6 oracle was stopped and healthy when inspected,
+but its current coordinate-driven control surface cannot produce that semantic
+Workshop-shell matrix unattended. No emulator or metal QA status is claimed.
+
 ## BUILT AND TESTED, NOT DRIVEN BY HAND: public API v1 and `now` CLI (2026-08-20, `docs/now-api-cli-plan-refresh`)
 
 NOW now has a client-neutral OpenAPI 3.1 contract, one typed operation service,

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Refuse a Carbon guest that acquired a load-time InterfaceLib dependency.
+# Refuse a Carbon guest that acquired a known unsafe load-time dependency.
 #
 # CursorDevicesGlue.o and Retro68's libInterfaceLib.a can link successfully,
 # but that archive is one monolithic import member. The resulting PEF unloads
@@ -32,10 +32,17 @@ if rg -q 'PEF name "InterfaceLib"|libInterfaceLib\.a' "$scratch/imports"; then
     echo "Resolve CALL_NOT_IN_CARBON entry points at runtime; this shape unloads before main on Mac OS 9.1." >&2
     exit 1
 fi
+if rg -q 'PEF name "Textension(_CL)?"|libTextension\.a' "$scratch/imports"; then
+    rg 'Textension(_CL)?|libTextension\.a|TXN[A-Za-z]+' \
+        "$scratch/imports" >&2 || true
+    echo "PowerPC import guard: REFUSED load-time MLTE in the Carbon guest" >&2
+    echo "The Mac OS 8.6 oracle has failed before main with both Textension and Textension_CL import shapes; keep the bounded transcript fallback until a separately load-safe MLTE path is runtime-proven." >&2
+    exit 1
+fi
 if ! rg -q 'PEF name "CarbonLib"' "$scratch/imports"; then
     cat "$scratch/imports" >&2
     echo "PowerPC import guard: final guest does not import CarbonLib" >&2
     exit 1
 fi
 
-echo "PowerPC import guard: CarbonLib yes, InterfaceLib no"
+echo "PowerPC import guard: CarbonLib yes, InterfaceLib/MLTE no"

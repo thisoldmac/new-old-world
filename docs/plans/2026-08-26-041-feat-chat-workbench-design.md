@@ -13,7 +13,7 @@ execution: code
 - [x] Host transcript, activity, scroll, and composer
 - [x] Durable cross-machine queue and typed activity contract
 - [x] Platinum guest shell and bounded queue projection
-- [ ] MLTE experiment and fallback adjudication
+- [x] MLTE experiment and fallback adjudication (QuickDraw ring retained)
 - [ ] Evaluation corpus, documentation, and integrated verification
 
 <!-- now-doc-provenance: generated reviewed=false -->
@@ -231,6 +231,20 @@ manager-owned selection, wrapping, scrolling, input services, and more than
 on the PowerBook. Spike it with runtime gating and memory measurements. If it
 cannot meet the idle, streaming, and low-memory contract, retain the current
 ring and improve its semantics; do not ship an MLTE-shaped imitation.
+
+**Adjudicated 2026-08-26:** retain the bounded QuickDraw ring. The selected
+Universal Interfaces 3.4 headers declare the required MLTE calls, but the local
+Retro68 `libTextension.a` strongly imports standalone `Textension`. That exact
+shape has already failed before `main` on the supported Mac OS 8.6 plus
+CarbonLib 1.6 oracle. Rebinding the same 32 calls to CarbonLib's embedded
+`Textension_CL` fragment also failed before launch, with the embedded fragment's
+CFM dependency closure still unresolved. The stopped SheepShaver 8.6 oracle is
+configured and available, but its control plane cannot turn a standalone
+loader probe into the Workshop-shell interaction evidence this gate requires.
+The final-PEF guard now refuses either MLTE import shape in the shipping guest.
+Adoption remains possible only after a load-safe optional boundary is proven
+and the full long-text, selection/copy, coalesced streaming, resize, input
+method, reconnect, idle-cost, low-memory, and fallback matrix is observed.
 
 ### Guest activity projection
 
