@@ -95,12 +95,39 @@ struct ChatSidebar: View {
         } else {
             VStack(alignment: .leading, spacing: 1) {
                 Text(chat.title).lineLimit(1)
-                Text(chat.turnCount == 0
-                     ? "Empty" : chat.updatedAt.formatted(
-                        date: .abbreviated, time: .shortened))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    if let status = model.status(for: chat.id) {
+                        Circle()
+                            .fill(statusColor(status))
+                            .frame(width: 6, height: 6)
+                        Text(statusText(status))
+                    } else {
+                        Text(chat.turnCount == 0
+                             ? "Empty" : chat.updatedAt.formatted(
+                                date: .abbreviated, time: .shortened))
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func statusText(_ status: ChatModuleModel.SidebarStatus) -> String {
+        switch status {
+        case .working: return "Working"
+        case .needsYou: return "Needs you"
+        case .done: return "Done"
+        case .error: return "Error"
+        }
+    }
+
+    private func statusColor(_ status: ChatModuleModel.SidebarStatus) -> Color {
+        switch status {
+        case .working: return .accentColor
+        case .needsYou: return .orange
+        case .done: return .secondary
+        case .error: return .red
         }
     }
 
@@ -127,7 +154,6 @@ struct ChatSidebar: View {
                 Button("New Chat Here") {
                     model.newChat(in: project.id)
                 }
-                .disabled(model.isStreaming)
                 Button("Rename\u{2026}") {
                     draftName = project.name
                     renamingProject = project.id
@@ -179,7 +205,6 @@ struct ChatSidebar: View {
                 Image(systemName: "square.and.pencil")
             }
             .help("New chat")
-            .disabled(model.isStreaming)
 
             Button {
                 newProjectName = ""

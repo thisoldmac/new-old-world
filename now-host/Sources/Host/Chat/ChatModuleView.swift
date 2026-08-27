@@ -113,7 +113,7 @@ struct ChatModuleView: View {
                 recallQueued: model.recallNewestQueuedPrompt,
                 cancelTransient: { false },
                 focusGeneration: focusGeneration)
-            if model.isStreaming {
+            if model.hasRunningTurn {
                 HStack {
                     Spacer()
                     Button("Stop", systemImage: "stop.fill",
@@ -129,7 +129,7 @@ struct ChatModuleView: View {
 
     private var composerState: ChatComposerState {
         ChatComposerState.state(
-            draft: model.draft, isStreaming: model.isStreaming,
+            draft: model.draft, isStreaming: model.hasRunningTurn,
             hasModels: !model.models.isEmpty,
             hasSelection: !model.selectedWireModelID.isEmpty)
     }
@@ -159,7 +159,7 @@ struct ChatModuleView: View {
                 Image(systemName: "square.and.pencil")
             }
             .buttonStyle(.borderless)
-            .disabled(model.isStreaming || model.transcript.isEmpty)
+            .disabled(model.transcript.isEmpty)
             .help("New conversation")
 
             Button(action: openSettings) {
