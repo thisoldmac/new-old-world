@@ -638,6 +638,7 @@ to exist:
 | `chat.delta` | message | ppc | deliberate | The streamed half of the host's answer to `chat.send` — same definitional direction as `chat.catalog`, same citation ([command-parity.md](command-parity.md)). |
 | `chat.result` | message | ppc | deliberate | The terminal half of the same turn, same reason ([command-parity.md](command-parity.md)). |
 | `chat.projectroster` | message | ppc | deliberate | Reached by `now_chats` (`projects`) since 2026-08-19. The argument, and the correction that produced it, are in the [guest chat sessions plan](plans/2026-08-18-038-feat-guest-chat-sessions-plan.md) (W6). |
+| `chat.queued` | message | ppc | deliberate | The host-owned snapshot answering a guest's `chat.queue` list, replace, cancel, or run request. It projects one durable pending prompt back into the human Chat face; exposing the response as an MCP guest capability would invert the family and duplicate the host chat store. The MCP is a client of guests, not of the host's own services ([command-parity.md](command-parity.md), and the `guestAsksChat` / `hostServesChat` operations in the contract). |
 | `chat.roster` | message | ppc | deliberate | Reached by `now_chats` (`list`) since 2026-08-19. Written up as a deliberate gap for one afternoon on the argument that a person's saved conversations are not an agent capability, and corrected the same day (Michelle): an agent that can drive the classic machine but cannot see the conversation happening AT it leaves the human as the only wire between the halves. The wire message itself stays guest-to-host — the guest asks the host for its own store — and the agent-facing reading of the same store is the projection, not this message. The argument, and the correction that produced it, are in the [guest chat sessions plan](plans/2026-08-18-038-feat-guest-chat-sessions-plan.md) (W6). |
 | `chat.transcript` | message | ppc | deliberate | Reached by `now_chats` (`read`) since 2026-08-19, paged from the newest end the way the wire pages it — one rule, read by both faces. The argument, and the correction that produced it, are in the [guest chat sessions plan](plans/2026-08-18-038-feat-guest-chat-sessions-plan.md) (W6). |
 | `chat.status` | message | ppc | deliberate | The transient liveness line of the same family, same reason ([command-parity.md](command-parity.md)). |
@@ -1232,7 +1233,7 @@ derive ppc-inbound-types sha256=007850f95acadce1afb985b6b79172402d3b404a25ccf8f7
 derive 68k-inbound-types sha256=53d664d7837eb250945e6c2d46f0aaeedd8a8c65aca5154477236991be70825b lines=25 published
     grep -o 'strcmp(type, "[a-z.]*")' now-guest-68k/src/core/wire68.c \
       | sed 's/.*"\(.*\)".*/\1/' | sort -u
-derive disposition-census sha256=47a68e37656997c84a5b1394eb1248dba698434bbd02320c66487fcd3f6dad48 lines=3
+derive disposition-census sha256=527e2374fe09785d15fea47df59ad51d9173d2586d73554091f99c82069359f9 lines=3
     awk -F'|' '/^\| *`[a-z0-9._]+` *\|/ {s=$5; gsub(/ /,"",s); \
         if (s ~ /^(deliberate|planned|unnoticed)$/) print s}' \
         docs/mcp-coverage.md | sort | uniq -c | awk '{print $1, $2}'
@@ -1492,4 +1493,5 @@ rederived: 2026-08-26T20:43:01-0400 3b8ec9c2 sources
 rederived: 2026-08-26T21:14:19-0400 16ee3c9f sources, ppc-inbound-types 62->63
 rederived: 2026-08-26T21:24:30-0400 a7cb4b94 unchanged
 rederived: 2026-08-26T21:28:22-0400 fbe35083 unchanged
+rederived: 2026-08-26T21:41:48-0400 2202e09b disposition-census 3->3
 -->
