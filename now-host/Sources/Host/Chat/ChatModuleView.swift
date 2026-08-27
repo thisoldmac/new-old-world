@@ -111,7 +111,6 @@ struct ChatModuleView: View {
                     : "Ask about the connected machine…",
                 send: submit,
                 recallQueued: model.recallNewestQueuedPrompt,
-                cancelTransient: { false },
                 focusGeneration: focusGeneration)
             if model.hasRunningTurn {
                 HStack {

@@ -122,6 +122,7 @@ struct ChatSessionProjection: Equatable, Sendable {
     private(set) var state: ChatSessionState = .idle
     private(set) var queuedPrompts: [ChatQueuedPrompt] = []
     private(set) var providerTurns: [ChatTurn] = []
+    private(set) var loadedSkills: [String] = []
 
     init(events: [ChatSessionEvent], recoveringAfterRestart: Bool = false) {
         var seenSequences = Set<UInt64>()
@@ -137,8 +138,8 @@ struct ChatSessionProjection: Equatable, Sendable {
         }
     }
 
-    private static func ordered(_ left: ChatSessionEvent,
-                                _ right: ChatSessionEvent) -> Bool {
+    static func ordered(_ left: ChatSessionEvent,
+                        _ right: ChatSessionEvent) -> Bool {
         if left.sequence != right.sequence {
             return left.sequence < right.sequence
         }
@@ -221,6 +222,7 @@ struct ChatSessionProjection: Equatable, Sendable {
                 activityState: .pending, providerReported: true))
 
         case .skillLoaded(let name):
+            if !loadedSkills.contains(name) { loadedSkills.append(name) }
             settledRows.append(ChatProjectedRow(
                 id: event.id.rawValue, kind: .note,
                 text: "Loaded skill \(name)", activityState: .completed))
@@ -250,6 +252,12 @@ struct ChatSessionProjection: Equatable, Sendable {
             liveTailID = nil
             state = queuedPrompts.isEmpty ? .idle : .queued
         }
+    }
+
+    /// Apply one locally minted event. Runtime events are already monotonic
+    /// and unique; replay/import retains the sorting and de-duplication path.
+    mutating func appendOrdered(_ event: ChatSessionEvent) {
+        reduce(event)
     }
 
     private mutating func settleInterruptedWork(
@@ -346,7 +354,7 @@ final class ChatSessionRuntime {
     private(set) var events: [ChatSessionEvent] = []
     private(set) var projection = ChatSessionProjection(events: [])
     private var activeTurnID: ChatTurnID?
-    private var bufferedAssistantText = ""
+    private var nextSequence: UInt64 = 1
 
     init(store: ChatStore?, defaults: UserDefaults) {
         self.store = store
@@ -372,7 +380,7 @@ final class ChatSessionRuntime {
         sessionID = id
         events = try store?.loadEvents(id) ?? []
         projection = ChatSessionProjection(events: events)
-        bufferedAssistantText = projection.liveTail ?? ""
+        nextSequence = (events.map(\.sequence).max() ?? 0) + 1
         activeTurnID = unfinishedTurnID()
         guard activeTurnID != nil, projection.state != .idle,
               projection.state != .queued, projection.state != .failed,
@@ -380,7 +388,6 @@ final class ChatSessionRuntime {
         append(.interrupted(reason: nil))
         try persist()
         activeTurnID = nil
-        bufferedAssistantText = ""
     }
 
     @discardableResult
@@ -388,7 +395,6 @@ final class ChatSessionRuntime {
                    turnID supplied: ChatTurnID? = nil) throws -> ChatTurnID {
         let turnID = supplied ?? ChatTurnID("turn-\(UUID().uuidString.lowercased())")
         activeTurnID = turnID
-        bufferedAssistantText = ""
         append(.userSubmitted(text: prompt), turnID: turnID)
         try persist()
         return turnID
@@ -396,7 +402,6 @@ final class ChatSessionRuntime {
 
     func receiveDelta(_ text: String) {
         guard !text.isEmpty, activeTurnID != nil else { return }
-        bufferedAssistantText += text
         append(.assistantDelta(text: text))
     }
 
@@ -443,7 +448,6 @@ final class ChatSessionRuntime {
         }
         try persist()
         activeTurnID = nil
-        bufferedAssistantText = ""
     }
 
     @discardableResult
@@ -478,7 +482,6 @@ final class ChatSessionRuntime {
         let turnID = ChatTurnID("queued-\(prompt.id.rawValue)")
         append(.promptCancelled(promptID: prompt.id), turnID: turnID)
         activeTurnID = turnID
-        bufferedAssistantText = ""
         append(.userSubmitted(text: prompt.text), turnID: turnID)
         try persist()
         return ChatDequeuedPrompt(id: prompt.id, turnID: turnID,
@@ -498,8 +501,8 @@ final class ChatSessionRuntime {
         guard let sessionID else { return }
         events = ChatSessionEvent.migrating(transcript, sessionID: sessionID)
         projection = ChatSessionProjection(events: events)
+        nextSequence = (events.map(\.sequence).max() ?? 0) + 1
         activeTurnID = nil
-        bufferedAssistantText = ""
         try persist()
     }
 
@@ -508,12 +511,13 @@ final class ChatSessionRuntime {
         guard let sessionID else { return }
         let turnID = explicitTurnID ?? activeTurnID
             ?? ChatTurnID("session-\(sessionID.rawValue)")
-        let sequence = (events.map(\.sequence).max() ?? 0) + 1
-        events.append(ChatSessionEvent(
+        let event = ChatSessionEvent(
             sessionID: sessionID, turnID: turnID,
             id: ChatEventID("event-\(UUID().uuidString.lowercased())"),
-            sequence: sequence, kind: kind))
-        projection = ChatSessionProjection(events: events)
+            sequence: nextSequence, kind: kind)
+        nextSequence += 1
+        events.append(event)
+        projection.appendOrdered(event)
     }
 
     private func persist() throws {
@@ -522,9 +526,7 @@ final class ChatSessionRuntime {
     }
 
     private func flushAssistantFinal() {
-        guard !bufferedAssistantText.isEmpty else { return }
-        let text = bufferedAssistantText
-        bufferedAssistantText = ""
+        guard let text = projection.liveTail, !text.isEmpty else { return }
         append(.assistantFinal(text: text))
     }
 

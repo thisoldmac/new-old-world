@@ -68,7 +68,6 @@ struct ChatComposer: View {
     let placeholder: String
     let send: () -> Void
     let recallQueued: () -> Void
-    let cancelTransient: () -> Bool
     let focusGeneration: Int
 
     @State private var height: CGFloat = ChatComposerField.minHeight
@@ -106,8 +105,7 @@ struct ChatComposer: View {
                 submit: {
                     if case .send = state { send() }
                     if case .queue = state { send() }
-                }, recallQueued: recallQueued,
-                cancelTransient: cancelTransient)
+                }, recallQueued: recallQueued)
                 .frame(height: height)
             if draft.isEmpty {
                 Text(placeholder)
@@ -160,7 +158,6 @@ struct ChatComposerField: NSViewRepresentable {
     var focusGeneration: Int
     var submit: () -> Void
     var recallQueued: () -> Void
-    var cancelTransient: () -> Bool
 
     static let minHeight: CGFloat = 22
     /// Roughly eight lines; past that the field scrolls rather than
@@ -179,9 +176,6 @@ struct ChatComposerField: NSViewRepresentable {
         view.delegate = context.coordinator
         view.onSubmit = { context.coordinator.parent.submit() }
         view.onRecallQueued = { context.coordinator.parent.recallQueued() }
-        view.onCancelTransient = {
-            context.coordinator.parent.cancelTransient()
-        }
         view.isRichText = false
         view.allowsUndo = true
         view.drawsBackground = false
@@ -245,16 +239,11 @@ struct ChatComposerField: NSViewRepresentable {
     final class KeyTextView: NSTextView {
         var onSubmit: () -> Void = {}
         var onRecallQueued: () -> Void = {}
-        var onCancelTransient: () -> Bool = { false }
 
         override func doCommand(by selector: Selector) {
             guard selector == #selector(insertNewline(_:)) else {
                 if selector == #selector(moveUp(_:)), string.isEmpty {
                     onRecallQueued()
-                    return
-                }
-                if selector == #selector(cancelOperation(_:)),
-                   onCancelTransient() {
                     return
                 }
                 super.doCommand(by: selector)

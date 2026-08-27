@@ -410,11 +410,7 @@ final class ChatStore {
             throw ChatStoreError.invalidEventLog(
                 "Every event must belong to the chat being saved.")
         }
-        let ordered = events.sorted {
-            $0.sequence == $1.sequence
-                ? $0.id.rawValue < $1.id.rawValue
-                : $0.sequence < $1.sequence
-        }
+        let ordered = events.sorted(by: ChatSessionProjection.ordered)
         try encoder.encode(EventFile(events: ordered)).write(
             to: transcriptURL(id), options: .atomic)
         let projection = ChatSessionProjection(events: ordered)

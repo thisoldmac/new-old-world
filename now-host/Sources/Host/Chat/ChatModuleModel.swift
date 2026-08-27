@@ -393,6 +393,7 @@ final class ChatModuleModel: ObservableObject {
             for skill in skills {
                 lines.append("\(skill.command) — \(skill.description)")
             }
+            let loadedSkills = selectedSessionRuntime.projection.loadedSkills
             if !loadedSkills.isEmpty {
                 lines.append("Loaded now: "
                     + loadedSkills.map { "/" + $0 }.joined(separator: " "))
@@ -401,9 +402,7 @@ final class ChatModuleModel: ObservableObject {
         case .unknown(let name):
             noteText = "No skill called /\(name). Type /skills for the list."
         case .load(let name, let rest):
-            if !loadedSkills.contains(name) {
-                loadedSkills.append(name)
-            }
+            try? selectedSessionRuntime.loadSkill(name)
             noteText = "Loaded /\(name). Applies from the next message."
             if let noteText { appendSessionNote(noteText) }
             if !rest.isEmpty {
@@ -609,9 +608,6 @@ final class ChatModuleModel: ObservableObject {
 
     // MARK: - The test chat pane
 
-    /// Skills this pane has loaded, in the order asked for.
-    private(set) var loadedSkills: [String] = []
-
     var skillLibrary: ChatSkillLibrary { harness.skills }
 
     private var selectedSessionRuntime: ChatSessionRuntime {
@@ -735,7 +731,7 @@ final class ChatModuleModel: ObservableObject {
         runningChatID = chatID
         let turns = runtime.projection.providerTurns
         let model = selectedWireModelID
-        let skills = loadedSkills
+        let skills = runtime.projection.loadedSkills
         /* The chat's project rides into the prompt as ground, same as
            the wire's turns — see ChatSystemPrompt.projectFrame. */
         var project: ChatProjectContext?
@@ -1168,9 +1164,6 @@ final class ChatModuleModel: ObservableObject {
                 imagePNG: imagePNG, isError: isError)
             publish(runtime: runtime, for: chatID)
         case .skillLoaded(let name):
-            if !loadedSkills.contains(name) {
-                loadedSkills.append(name)
-            }
             try? runtime.loadSkill(name)
             publish(runtime: runtime, for: chatID)
         case .finished(let outcome):

@@ -137,4 +137,40 @@ final class ChatSessionRuntimeTests: XCTestCase {
         XCTAssertTrue(row.providerReported)
         XCTAssertNil(runtime.projection.storedTranscript.rows.last?.toolOK)
     }
+
+    func testLoadedSkillsRestorePerChatWithoutLeaking() throws {
+        let store = try ChatStore(root: root())
+        let firstChat = try store.createChat()
+        let secondChat = try store.createChat()
+        let defaults = defaults()
+        let first = ChatSessionRuntime(store: store, defaults: defaults)
+        try first.restore(firstChat.id)
+        try first.loadSkill("inspect")
+
+        let reopened = ChatSessionRuntime(store: store, defaults: defaults)
+        try reopened.restore(firstChat.id)
+        XCTAssertEqual(reopened.projection.loadedSkills, ["inspect"])
+
+        let second = ChatSessionRuntime(store: store, defaults: defaults)
+        try second.restore(secondChat.id)
+        XCTAssertTrue(second.projection.loadedSkills.isEmpty)
+    }
+
+    func testIncrementalRuntimeProjectionMatchesFullReplay() throws {
+        let store = try ChatStore(root: root())
+        let chat = try store.createChat()
+        let runtime = ChatSessionRuntime(store: store, defaults: defaults())
+        try runtime.restore(chat.id)
+        _ = try runtime.beginTurn(prompt: "inspect")
+        runtime.receiveDelta("one ")
+        runtime.receiveDelta("two")
+        try runtime.beginTool(callID: ChatCallID("call-1"),
+                              name: "screen.capture", argumentsJSON: "{}")
+        try runtime.finishTool(callID: ChatCallID("call-1"), text: "done",
+                               imagePNG: nil, isError: false)
+        try runtime.finish(ok: true, code: nil, message: nil)
+
+        XCTAssertEqual(runtime.projection,
+                       ChatSessionProjection(events: runtime.events))
+    }
 }
