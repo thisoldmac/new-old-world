@@ -94,6 +94,8 @@ enum ControlMessage: Equatable, Sendable {
     case chatSend(ChatSend)
     case chatDelta(ChatDelta)
     case chatStatus(ChatStatus)
+    case chatQueue(ChatQueue)
+    case chatQueued(ChatQueued)
     case chatResult(ChatResult)
     case chatCancel(ChatCancel)
     case chatReset(ChatReset)
@@ -924,6 +926,47 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// One transient line of what the model is doing; also the
     /// family's keep-alive. Empty clears.
     var text: String
+    /// Stable for one bounded activity across its lifecycle updates.
+    var call: String? = nil
+    var phase: ChatActivityPhase? = nil
+    /// Bounded human-facing action phrase, not a tool name or arguments.
+    var verb: String? = nil
+    /// Bounded terminal summary. Routine success normally omits it.
+    var outcome: String? = nil
+}
+
+enum ChatActivityPhase: String, Codable, Equatable, Sendable {
+    case pending, running, completed, failed, denied, interrupted
+}
+
+/// One host-owned pending prompt for the current saved chat.
+struct ChatQueue: Codable, Equatable, Sendable {
+    enum Operation: String, Codable, Equatable, Sendable {
+        case list, replace, cancel, run
+    }
+
+    var id: Int
+    var op: Operation
+    var prompt: String? = nil
+    /// The same connection-scoped selectors chat.send accepts.
+    var ref: String? = nil
+    var mode: String? = nil
+    var project: String? = nil
+    /// Slash commands from chat.skillroster, stamped at queue time.
+    var skills: [String]? = nil
+}
+
+struct ChatQueuedItem: Codable, Equatable, Sendable {
+    var prompt: String
+    var mode: String
+    /// Display labels only; durable provider/project identities stay host-side.
+    var model: String? = nil
+    var project: String? = nil
+}
+
+struct ChatQueued: Codable, Equatable, Sendable {
+    var id: Int
+    var pending: ChatQueuedItem? = nil
 }
 
 struct ChatResult: Codable, Equatable, Sendable {
@@ -2175,6 +2218,10 @@ enum ControlMessageCodec {
         case "chat.status":
             return .chatStatus(
                 try decoder.decode(ChatStatus.self, from: data))
+        case "chat.queue":
+            return .chatQueue(try decoder.decode(ChatQueue.self, from: data))
+        case "chat.queued":
+            return .chatQueued(try decoder.decode(ChatQueued.self, from: data))
         case "chat.result":
             return .chatResult(
                 try decoder.decode(ChatResult.self, from: data))
@@ -2412,6 +2459,8 @@ enum ControlMessageCodec {
         case .chatSend(let m): return try tagged("chat.send", m)
         case .chatDelta(let m): return try tagged("chat.delta", m)
         case .chatStatus(let m): return try tagged("chat.status", m)
+        case .chatQueue(let m): return try tagged("chat.queue", m)
+        case .chatQueued(let m): return try tagged("chat.queued", m)
         case .chatResult(let m): return try tagged("chat.result", m)
         case .chatCancel(let m): return try tagged("chat.cancel", m)
         case .chatReset(let m): return try tagged("chat.reset", m)

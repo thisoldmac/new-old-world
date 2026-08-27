@@ -208,6 +208,22 @@ final class ChatServingTests: XCTestCase {
         }.last!
     }
 
+    private func queued(on guest: FakeGuest, id: Int) async throws
+        -> ChatQueued {
+        try await waitUntil("chat.queued #\(id)") {
+            guest.received.contains {
+                if case .chatQueued(let queued) = $0 { return queued.id == id }
+                return false
+            }
+        }
+        return guest.received.compactMap {
+            if case .chatQueued(let queued) = $0, queued.id == id {
+                return queued
+            }
+            return nil
+        }.last!
+    }
+
     // MARK: - Discovery
 
     func testProvidersAnswerWithStatesNotModels() async throws {
@@ -316,6 +332,14 @@ final class ChatServingTests: XCTestCase {
         // The first line is what it is doing; the repeats say the same
         // thing rather than inventing a new claim about the machine.
         XCTAssertEqual(lines.first, "Bash scripts/build-guests")
+        let typed = guest.received.compactMap { frame -> ChatStatus? in
+            guard case .chatStatus(let status) = frame,
+                  status.text == "Bash scripts/build-guests" else { return nil }
+            return status
+        }.first
+        XCTAssertNil(typed?.call, "provider-reported work has no call identity")
+        XCTAssertEqual(typed?.phase, .running)
+        XCTAssertEqual(typed?.verb, "Bash scripts/build-guests")
         XCTAssertTrue(lines.contains { $0.hasPrefix("Still: ") }, "\(lines)")
         // A repeat, never a new claim about the machine.
         for line in lines where line.hasPrefix("Still: ") {
@@ -327,6 +351,113 @@ final class ChatServingTests: XCTestCase {
     }
 
     // MARK: - Sessions, lazily
+
+    func testQueuedPromptIsHostOwnedReplaceableAndDurable() async throws {
+        installChat(script: [])
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+
+        try guest.send(.chatQueue(ChatQueue(
+            id: 45, op: .replace, prompt: "inspect the desktop", ref: ref,
+            mode: "plan", project: nil,
+            skills: ["/classic-mac-carbon-ui"])))
+        let replaced = try await queued(on: guest, id: 45)
+        XCTAssertEqual(replaced.pending?.prompt, "inspect the desktop")
+        XCTAssertEqual(replaced.pending?.mode, "plan")
+
+        try guest.send(.chatQueue(ChatQueue(
+            id: 46, op: .replace, prompt: "inspect and summarize", ref: ref,
+            mode: "build", project: nil, skills: [])))
+        let edited = try await queued(on: guest, id: 46)
+        XCTAssertEqual(edited.pending?.prompt, "inspect and summarize")
+        XCTAssertEqual(edited.pending?.mode, "build")
+
+        let persisted = try XCTUnwrap(store?.list().first)
+        let reopened = ChatSessionRuntime(
+            store: store, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        try reopened.restore(persisted.id)
+        XCTAssertEqual(reopened.projection.queuedPrompts.map(\.text),
+                       ["inspect and summarize"])
+
+        try guest.send(.chatQueue(ChatQueue(id: 47, op: .cancel)))
+        let cancelled = try await queued(on: guest, id: 47)
+        XCTAssertNil(cancelled.pending)
+    }
+
+    func testQueuedPromptRunsAfterReconnectWithStampedSettings() async throws {
+        installChat(
+            script: [[.textDelta("queued answer"), .finished(.endTurn)]],
+            models: ["fake": [ChatModel(
+                providerID: "fake", modelID: "durable-model",
+                displayName: "Durable Model")]])
+        let firstGuest = try await connectedGuest()
+        let ref = try await mintedRef(on: firstGuest)
+        let skill = try XCTUnwrap(chatService.installedSkillNames.first)
+
+        try firstGuest.send(.chatProject(ChatProject(
+            id: 48, op: "create", name: "Queued Project", home: "guest")))
+        let projectMade = try await result(on: firstGuest, id: 48)
+        XCTAssertTrue(projectMade.ok)
+        try firstGuest.send(.chatQueue(ChatQueue(
+            id: 49, op: .replace, prompt: "/queued-model-work", ref: ref,
+            mode: "plan", skills: ["/\(skill)"])))
+        _ = try await queued(on: firstGuest, id: 49)
+
+        firstGuest.connection.cancel()
+        try await waitUntil("first chat guest disconnected") {
+            if case .listening = self.listener.state { return true }
+            return false
+        }
+        let secondGuest = try await connectedGuest()
+        try secondGuest.send(.chatChats(ChatChats(id: 50)))
+        let roster = try await roster(on: secondGuest, id: 50)
+        let chatRef = try XCTUnwrap(roster.chats.first?.ref)
+        try secondGuest.send(.chatOpen(ChatOpen(id: 51, ref: chatRef)))
+        let opened = try await result(on: secondGuest, id: 51)
+        XCTAssertTrue(opened.ok)
+
+        try secondGuest.send(.chatQueue(ChatQueue(id: 52, op: .list)))
+        let pendingBeforeRun = try await queued(on: secondGuest, id: 52)
+        XCTAssertEqual(pendingBeforeRun.pending?.prompt, "/queued-model-work")
+        try secondGuest.send(.chatQueue(ChatQueue(id: 53, op: .run)))
+        let run = try await result(on: secondGuest, id: 53)
+        XCTAssertTrue(run.ok)
+
+        let request = try XCTUnwrap(provider.requests.first)
+        XCTAssertEqual(request.model, "durable-model")
+        XCTAssertEqual(request.turns.last, .user("/queued-model-work"),
+                       "queued prompts are model work, not slash operations")
+        XCTAssertTrue(request.system.contains("MODE: plan"), request.system)
+        XCTAssertTrue(request.system.contains("Queued Project"), request.system)
+        XCTAssertTrue(request.system.contains("SKILL: \(skill)"), request.system)
+        try secondGuest.send(.chatQueue(ChatQueue(id: 54, op: .list)))
+        let pendingAfterRun = try await queued(on: secondGuest, id: 54)
+        XCTAssertNil(pendingAfterRun.pending)
+    }
+
+    func testBusyQueuedRunRefusesWithoutConsumingPendingPrompt() async throws {
+        installChat(script: [], hangsWhenDry: true)
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+        try guest.send(.chatSend(ChatSend(
+            id: 55, ref: ref, prompt: "keep running")))
+        try await waitUntil("first turn streaming") {
+            self.provider.requests.count == 1
+        }
+        try guest.send(.chatQueue(ChatQueue(
+            id: 56, op: .replace, prompt: "run me later", ref: ref)))
+        _ = try await queued(on: guest, id: 56)
+
+        try guest.send(.chatQueue(ChatQueue(id: 57, op: .run)))
+        let busy = try await result(on: guest, id: 57)
+        XCTAssertEqual(busy.code, "busy")
+        try guest.send(.chatQueue(ChatQueue(id: 58, op: .list)))
+        let stillPending = try await queued(on: guest, id: 58)
+        XCTAssertEqual(stillPending.pending?.prompt, "run me later")
+
+        try guest.send(.chatCancel(ChatCancel(id: 55)))
+        _ = try await result(on: guest, id: 55)
+    }
 
     /// The regression this slice answers: a guest conversation used to
     /// live in a dictionary and die with the link.

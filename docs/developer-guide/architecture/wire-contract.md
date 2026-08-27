@@ -94,8 +94,8 @@ state, and publishes only when the generation set is coherent and current.
 
 <!-- derived-doc v1
 sources: contract/asyncapi.yaml now-host/Sources/Host/FrameCodec.swift now-host/Sources/Host/ContractMessages.swift now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c scripts/docs-source-group tools/docs-gate
-sources-sha1: 06439bb5ec3555d8c4c4d64e2e5f2c04d8a513c6
-derive contract-summary sha256=4ef44787b46aa8673d0025c3ef792db28b97296f3b4e27511e1825b31997666b lines=6
+sources-sha1: a4f1f5fffad46220f64492429429848f79ca7cf8
+derive contract-summary sha256=c72f83fbff53b4547f1f0dde9182356c967d12716363d554fb59da1d46742cb4 lines=6
     scripts/docs-source-group contract
 rederived: pending
 rederived: 2026-08-09T16:22:14-0400 9034e3eb sources, contract-summary 6->6
@@ -316,4 +316,5 @@ rederived: 2026-08-20T15:33:40-0400 bff285cd unchanged
 rederived: 2026-08-20T15:45:15-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 sources
 rederived: 2026-08-20T16:56:13-0400 a86a7a18 unchanged
+rederived: 2026-08-26T20:43:01-0400 3b8ec9c2 sources, contract-summary 6->6
 -->

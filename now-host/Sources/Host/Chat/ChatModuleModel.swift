@@ -673,7 +673,26 @@ final class ChatModuleModel: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         do {
-            let prompt = try selectedSessionRuntime.queue(trimmed)
+            var projectID: ChatProjectID?
+            var projectLabel: String?
+            if let chatStore, let selectedChatID,
+               let summary = try? chatStore.summary(selectedChatID) {
+                projectID = summary.projectID
+                projectLabel = summary.projectID.flatMap {
+                    try? chatStore.project($0).name
+                }
+            }
+            let settings = selectedWireModelID.isEmpty ? nil
+                : ChatQueuedSettings(
+                    modelWireID: selectedWireModelID,
+                    modelLabel: models.first(where: {
+                        $0.wireID == selectedWireModelID
+                    })?.displayName,
+                    mode: .chat, projectID: projectID,
+                    projectLabel: projectLabel,
+                    skills: selectedSessionRuntime.projection.loadedSkills)
+            let prompt = try selectedSessionRuntime.queue(
+                trimmed, settings: settings)
             syncFromRuntime()
             return prompt.id
         } catch {
@@ -705,6 +724,7 @@ final class ChatModuleModel: ObservableObject {
 
     private func startTurn(_ prompt: String,
                            queuedTurnID: ChatTurnID? = nil,
+                           queuedSettings: ChatQueuedSettings? = nil,
                            in explicitChatID: ChatID? = nil) {
         guard runningChatID == nil,
               let chatID = explicitChatID ?? selectedSessionRuntime.sessionID
@@ -730,13 +750,16 @@ final class ChatModuleModel: ObservableObject {
         }
         runningChatID = chatID
         let turns = runtime.projection.providerTurns
-        let model = selectedWireModelID
-        let skills = runtime.projection.loadedSkills
+        let model = queuedSettings?.modelWireID ?? selectedWireModelID
+        let mode = queuedSettings?.mode ?? .chat
+        let skills = queuedSettings?.skills
+            ?? runtime.projection.loadedSkills
         /* The chat's project rides into the prompt as ground, same as
            the wire's turns — see ChatSystemPrompt.projectFrame. */
         var project: ChatProjectContext?
         if let chatStore,
-           let projectID = try? chatStore.summary(chatID).projectID,
+           let projectID = queuedSettings?.projectID
+                ?? (try? chatStore.summary(chatID).projectID),
            let record = try? chatStore.project(projectID) {
             project = ChatProjectContext(
                 name: record.name,
@@ -748,7 +771,7 @@ final class ChatModuleModel: ObservableObject {
             guard let self else { return }
             let request = ChatHostTurnRequest(
                 conversationID: chatID.rawValue,
-                wireModelID: model, transcript: turns,
+                wireModelID: model, mode: mode, transcript: turns,
                 loadedSkills: skills, project: projectContext)
             let started = await self.hostTurnDriver.run(request) {
                 [weak self] event in
@@ -1073,7 +1096,8 @@ final class ChatModuleModel: ObservableObject {
                   let next = try? runtime.takeNextQueuedPrompt()
             else { continue }
             publish(runtime: runtime, for: candidate)
-            startTurn(next.text, queuedTurnID: next.turnID, in: candidate)
+            startTurn(next.text, queuedTurnID: next.turnID,
+                      queuedSettings: next.settings, in: candidate)
             return
         }
     }

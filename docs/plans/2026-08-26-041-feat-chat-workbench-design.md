@@ -11,7 +11,7 @@ execution: code
 
 - [x] Replayable host event core and deterministic scenario fixtures
 - [x] Host transcript, activity, scroll, and composer
-- [ ] Durable cross-machine queue and typed activity contract
+- [x] Durable cross-machine queue and typed activity contract
 - [ ] Platinum guest shell and bounded queue projection
 - [ ] MLTE experiment and fallback adjudication
 - [ ] Evaluation corpus, documentation, and integrated verification

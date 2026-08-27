@@ -46,7 +46,8 @@ struct ChatPromptID: ChatStableID {
 struct ChatSessionEvent: Codable, Equatable, Sendable {
     enum Kind: Codable, Equatable, Sendable {
         case userSubmitted(text: String)
-        case promptQueued(promptID: ChatPromptID, text: String)
+        case promptQueued(promptID: ChatPromptID, text: String,
+                          settings: ChatQueuedSettings? = nil)
         case promptEdited(promptID: ChatPromptID, text: String)
         case promptCancelled(promptID: ChatPromptID)
         case assistantDelta(text: String)
@@ -109,6 +110,18 @@ struct ChatProjectedRow: Equatable, Sendable {
 struct ChatQueuedPrompt: Equatable, Sendable {
     let id: ChatPromptID
     var text: String
+    var settings: ChatQueuedSettings? = nil
+}
+
+/// Host identities stamped when a prompt enters the queue. Wire refs are
+/// connection-scoped, so they are resolved before this value is persisted.
+struct ChatQueuedSettings: Codable, Equatable, Sendable {
+    var modelWireID: String
+    var modelLabel: String?
+    var mode: ChatMode
+    var projectID: ChatProjectID?
+    var projectLabel: String?
+    var skills: [String]
 }
 
 /// A value projection: constructing it has no I/O and replaying the same
@@ -155,11 +168,13 @@ struct ChatSessionProjection: Equatable, Sendable {
             providerTurns.append(.user(text))
             state = .starting
 
-        case .promptQueued(let id, let text):
+        case .promptQueued(let id, let text, let settings):
             if let index = queuedPrompts.firstIndex(where: { $0.id == id }) {
                 queuedPrompts[index].text = text
+                queuedPrompts[index].settings = settings
             } else {
-                queuedPrompts.append(ChatQueuedPrompt(id: id, text: text))
+                queuedPrompts.append(ChatQueuedPrompt(
+                    id: id, text: text, settings: settings))
             }
             if state == .idle || state == .queued { state = .queued }
 
@@ -341,6 +356,7 @@ struct ChatDequeuedPrompt: Equatable, Sendable {
     let id: ChatPromptID
     let turnID: ChatTurnID
     let text: String
+    let settings: ChatQueuedSettings?
 }
 
 /// The host pane's session authority. It owns the event log and derives every
@@ -451,11 +467,13 @@ final class ChatSessionRuntime {
     }
 
     @discardableResult
-    func queue(_ text: String) throws -> ChatQueuedPrompt {
+    func queue(_ text: String, settings: ChatQueuedSettings? = nil) throws
+        -> ChatQueuedPrompt {
         let prompt = ChatQueuedPrompt(
             id: ChatPromptID("prompt-\(UUID().uuidString.lowercased())"),
-            text: text)
-        append(.promptQueued(promptID: prompt.id, text: text),
+            text: text, settings: settings)
+        append(.promptQueued(promptID: prompt.id, text: text,
+                             settings: settings),
                turnID: ChatTurnID("queued-\(prompt.id.rawValue)"))
         try persist()
         return prompt
@@ -467,6 +485,17 @@ final class ChatSessionRuntime {
         append(.promptEdited(promptID: id, text: text),
                turnID: ChatTurnID("queued-\(id.rawValue)"))
         try persist()
+    }
+
+    @discardableResult
+    func replaceQueuedPrompt(_ text: String,
+                             settings: ChatQueuedSettings) throws
+        -> ChatQueuedPrompt {
+        for prompt in projection.queuedPrompts {
+            append(.promptCancelled(promptID: prompt.id),
+                   turnID: ChatTurnID("queued-\(prompt.id.rawValue)"))
+        }
+        return try queue(text, settings: settings)
     }
 
     func cancelQueuedPrompt(_ id: ChatPromptID) throws {
@@ -485,7 +514,8 @@ final class ChatSessionRuntime {
         append(.userSubmitted(text: prompt.text), turnID: turnID)
         try persist()
         return ChatDequeuedPrompt(id: prompt.id, turnID: turnID,
-                                  text: prompt.text)
+                                  text: prompt.text,
+                                  settings: prompt.settings)
     }
 
     func persistBoundary() throws {
@@ -502,6 +532,25 @@ final class ChatSessionRuntime {
         events = ChatSessionEvent.migrating(transcript, sessionID: sessionID)
         projection = ChatSessionProjection(events: events)
         nextSequence = (events.map(\.sequence).max() ?? 0) + 1
+        activeTurnID = nil
+        try persist()
+    }
+
+    /// Replace the transcript projection after a provider turn without
+    /// dropping work somebody queued while that turn was running.
+    func replaceTranscriptPreservingQueue(
+        _ transcript: StoredChatTranscript
+    ) throws {
+        guard let sessionID else { return }
+        let pending = projection.queuedPrompts
+        events = ChatSessionEvent.migrating(transcript, sessionID: sessionID)
+        nextSequence = (events.map(\.sequence).max() ?? 0) + 1
+        for prompt in pending {
+            append(.promptQueued(promptID: prompt.id, text: prompt.text,
+                                 settings: prompt.settings),
+                   turnID: ChatTurnID("queued-\(prompt.id.rawValue)"))
+        }
+        projection = ChatSessionProjection(events: events)
         activeTurnID = nil
         try persist()
     }

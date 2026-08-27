@@ -645,6 +645,8 @@ final class Session {
             onServeChat(.project(request))
         case .chatSkills(let request):
             onServeChat(.skillList(request))
+        case .chatQueue(let request):
+            onServeChat(.queue(request))
         case .webRequest(let request):
             onServeWeb(.request(request))
         case .webCancel(let request):

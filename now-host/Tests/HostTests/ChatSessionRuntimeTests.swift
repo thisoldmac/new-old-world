@@ -96,11 +96,16 @@ final class ChatSessionRuntimeTests: XCTestCase {
         let chat = try store.createChat()
         let runtime = ChatSessionRuntime(store: store, defaults: defaults())
         try runtime.restore(chat.id)
-        let prompt = try runtime.queue("next")
+        let settings = ChatQueuedSettings(
+            modelWireID: "fake/model-a", modelLabel: "Model A",
+            mode: .plan, projectID: nil, projectLabel: nil,
+            skills: ["inspect"])
+        let prompt = try runtime.queue("next", settings: settings)
 
         let taken = try XCTUnwrap(runtime.takeNextQueuedPrompt())
         XCTAssertEqual(taken.text, "next")
         XCTAssertEqual(taken.turnID.rawValue, "queued-\(prompt.id.rawValue)")
+        XCTAssertEqual(taken.settings, settings)
         XCTAssertEqual(runtime.projection.providerTurns.last, .user("next"))
         XCTAssertTrue(runtime.projection.queuedPrompts.isEmpty)
     }

@@ -6,6 +6,7 @@ import Foundation
 struct ChatHostTurnRequest: Sendable {
     let conversationID: String
     let wireModelID: String
+    let mode: ChatMode
     let transcript: [ChatTurn]
     let loadedSkills: [String]
     let project: ChatProjectContext?
@@ -33,6 +34,7 @@ struct ChatHarnessTurnDriver: ChatHostTurnDriving {
             transcript: request.transcript,
             addressing: nil,
             origin: .hostPane,
+            mode: request.mode,
             loadedSkills: request.loadedSkills,
             project: request.project,
             events: events)
