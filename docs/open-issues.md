@@ -7,6 +7,36 @@ search:
 
 # Open issues
 
+## BUILT AND SUITE-TESTED, NOT EMULATOR- OR METAL-VERIFIED: Chat is now a durable two-machine workbench (2026-08-26, `docs/chat-workbench-design`)
+
+The host now persists provider-neutral session events and projects them into
+stable message rows, one live streaming tail, and typed tool activity. Drafts,
+one pending prompt, active turns, failure state, and unseen output belong to a
+saved chat rather than to whichever page happens to be visible. Switching chats
+therefore leaves work running and restores the selected chat's composer state.
+
+The PowerPC Workshop keeps the same semantics within Platinum's limits: a real
+flat Data Browser owns the saved-chat list; native Send, Stop, Latest, and
+Cancel Queue controls remain stable; scrolling has explicit following and
+browsing states; and typed status updates one bounded activity placard. The
+host owns the one pending prompt, including its captured model, mode, project,
+and skills, so replace, cancel, reconnect, and run do not turn guest RAM into
+the durable authority. Workshop and Console reach the same queue operations.
+
+The suite covers restart interruption, lazy migration of legacy transcripts,
+per-chat switching and background work, queue acceptance and reconnect, typed
+status compatibility, Data Browser UPP and narrow-layout guards, and a
+deterministic 5,000-event/120-tool projection with a large final answer. Native
+guest tests, both guest builds, wire conformance, documentation gates, and the
+host app/suites are the integrated verification target for this branch.
+
+What remains open is observational rather than hidden: the redesigned Platinum
+page has not been driven through its narrow/wide, streaming, browsing, queue,
+reconnect, and chat-switch matrix in the emulator, and none of it has run on a
+PowerBook. The macOS keyboard, focus restoration, selection/Copy, scrolling,
+and multi-chat background behavior also need a human pass. No Emulator QA or
+Metal QA status is claimed.
+
 ## UNVERIFIED, FALLBACK RETAINED: Chat MLTE cannot yet cross the Mac OS 8.6 loader boundary (2026-08-26, `docs/chat-workbench-design`)
 
 The Chat redesign keeps its bounded QuickDraw transcript ring. This is an

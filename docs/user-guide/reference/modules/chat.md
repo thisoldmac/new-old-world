@@ -7,9 +7,9 @@ audience: user
 lifecycle: experimental
 authority: [contract/asyncapi.yaml, docs/agent-integration.md]
 module_ids: [chat]
-source_dependencies: [contract/asyncapi.yaml, now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/Chat/ChatStore.swift, now-host/Sources/Host/Chat/ChatWorkspaceLane.swift, now-guest-ppc/src/chat, docs/agent-integration.md]
+source_dependencies: [contract/asyncapi.yaml, now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/Chat/ChatSessionEvent.swift, now-host/Sources/Host/Chat/ChatStore.swift, now-host/Sources/Host/Chat/ChatWorkspaceLane.swift, now-guest-ppc/src/chat, docs/agent-integration.md]
 media_ids: [chat-host, chat-ppc, chat-detail]
-last_verified: 2026-08-18
+last_verified: 2026-08-26
 ---
 
 <!-- now-doc-provenance: generated reviewed=false -->
@@ -69,13 +69,26 @@ Two things to know before turning it on:
 The host owns provider configuration, model catalog, authentication, request
 execution, and typed errors. Provider credentials never cross the classic wire.
 
-Chats are saved on the modern Mac and listed in a sidebar beside the
-conversation. A chat can be renamed, deleted, or filed under a project — a
-folder on disk that may also be associated with a Projects-module project for
-its code. Only the chat you select is read from disk; the sidebar itself holds
-names and dates alone. The files stay on the modern Mac and are never uploaded
-anywhere; they can be READ from the classic machine's own Chat page, which is
-the deliberate 2026-08-18 change described above.
+The macOS workbench keeps each chat's draft, one pending prompt, active turn,
+and transcript independent. Switching chats does not cancel work: the sidebar
+marks chats that are running, queued, failed, or have unseen output, and opening
+one restores its draft and position. Return sends while idle and queues while a
+turn is active; Shift-Return inserts a line break. Stop and Command-period
+cancel the active turn. A queued prompt keeps the model, mode, project, and
+loaded skills selected when it was queued.
+
+The transcript is projected from a durable, replayable event log. User and
+assistant messages remain stable rows while tool calls appear as compact typed
+activity with pending, running, completed, failed, denied, or interrupted
+state. Streaming text is a single live tail rather than a growing collection of
+temporary rows. The view follows only while it is already at the end; scrolling
+back leaves it alone and **Latest** reports the bounded unseen count.
+
+A chat can be renamed, deleted, or filed under a project — a folder on disk
+that may also be associated with a Projects-module project for its code. The
+files stay on the modern Mac and are never uploaded anywhere; they can be read
+from the classic machine's own Chat page, which is the deliberate 2026-08-18
+change described below.
 
 ## Saved chats, on both machines
 
@@ -156,20 +169,39 @@ handed a tool that can change the machine.
 ## On the classic Mac
 
 The Workshop page selects a host-provided model reference, sends a prompt, and
-renders deltas, status, result, cancellation, and reset.
+renders deltas, typed activity, result, cancellation, and reset. It remains one
+page in the one Workshop window.
 
-Down its left side is the saved-chats list, which collapses with the
-button beside the mode popup to give the conversation the full width.
+Down its left side is a native flat Data Browser saved-chats list. It collapses
+with the button beside the mode popup—or automatically when the Workshop is
+narrow—to give the conversation the full width.
 Each row marks where that chat was typed — `*` for this machine, `-` for
 the modern Mac — and selecting one opens it, filling the page from the
 newest end as far back as you scroll.
+
+Send, Stop, Latest, and Cancel Queue are fixed native controls rather than text
+inside the transcript. Return sends while idle and offers to queue while a turn
+is active; Shift-Return inserts a line break. The host owns the one-item queue,
+so it survives a guest disconnect. Replacing, cancelling, and running that item
+are explicit operations shared with the Console. The prompt enters the live
+transcript only after the host accepts it, and remains available after a busy
+or silent response.
+
+Typed activity is deliberately bounded on Platinum. Stable call identity lets
+the page update one placard through pending, running, failed, denied, or
+interrupted state; successful completion clears it instead of leaving a second
+transcript. Scrolling away from the end enters browsing mode, where new output
+increments **Latest** rather than moving the text underneath you.
 
 ![The PowerPC Chat page](../../../assets/screenshots/modules/chat/ppc.svg){ .now-placeholder }
 
 ## Common tasks
 
 - Select a provider and model only after their catalogs arrive.
-- Cancel a reply from the visible conversation bracket.
+- Press Stop, or Command-period on the modern Mac, to cancel the active turn.
+- Type the next prompt while work is active to keep one pending item; sending
+  again replaces it after confirmation on the classic Mac.
+- Press Latest to return to streaming after reading older output.
 
 ![A streaming reply with cancel visible](../../../assets/screenshots/modules/chat/detail.svg){ .now-placeholder }
 
@@ -193,8 +225,21 @@ guarantee and has no 68K UI.
 The classic machine's Chat page draws the saved-chats list, the mode
 popup and the project popup, and the same capabilities are reachable
 from the Console (`chat --chats`, `--open`, `--history`, `--projects`,
-`--project`, `--mode`) — the parity `CommandParityTests` enforces. None
-of it is metal-verified.
+`--project`, `--mode`, and the queue operations) — the parity
+`CommandParityTests` enforces. None of the redesigned page is emulator- or
+metal-verified yet.
+
+The Platinum transcript remains a bounded, prewrapped QuickDraw ring rather
+than MLTE. The available Retro68 MLTE library introduces a strong fragment
+dependency that does not cross the supported Mac OS 8.6 loader boundary. The
+shipping PEF guard refuses both observed unsafe import shapes so the fallback
+cannot accidentally become unreachable. This means the guest transcript does
+not yet provide arbitrary-length selection and Copy; it prioritizes bounded
+memory, streaming, and a load-safe minimum-system application.
+
+Provider and model remain separate popups on Platinum. Catalog paging makes a
+single combined picker misleading until the host can supply one stable joined
+catalog.
 
 The workspace lane is experimental and **not metal-verified**: it has been
 exercised by the host suites only, and nobody has yet driven a build of the

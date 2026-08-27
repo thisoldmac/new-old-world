@@ -93,6 +93,45 @@ final class ChatSessionProjectionTests: XCTestCase {
         }.count, 1)
         XCTAssertEqual(projection.settledRows.last?.activityState, .running)
     }
+
+    func testLargeScenarioProjectsFiveThousandEventsAndOneHundredTwentyTools() {
+        var events = [event(1, .userSubmitted(text: "Run the campaign"))]
+        var sequence: UInt64 = 2
+
+        for index in 0..<120 {
+            let call = ChatCallID("call-\(index)")
+            events.append(event(
+                sequence,
+                .toolStarted(callID: call, name: "tool.\(index)",
+                             argumentsJSON: "{}")))
+            sequence += 1
+            events.append(event(
+                sequence,
+                .toolFinished(callID: call, text: "done", imagePNG: nil,
+                              isError: false)))
+            sequence += 1
+        }
+        while sequence < 4_999 {
+            events.append(event(sequence, .assistantDelta(text: "x")))
+            sequence += 1
+        }
+        let final = String(repeating: "answer ", count: 10_000)
+        events.append(event(sequence, .assistantFinal(text: final)))
+        sequence += 1
+        events.append(event(sequence, .turnFinished))
+
+        XCTAssertEqual(events.count, 5_000)
+        let projection = ChatSessionProjection(events: events)
+        XCTAssertEqual(projection.settledRows.count, 122)
+        XCTAssertEqual(projection.settledRows.filter {
+            if case .tool = $0.kind { return true }
+            return false
+        }.count, 120)
+        XCTAssertEqual(projection.settledRows.last?.text, final)
+        XCTAssertNil(projection.liveTail,
+                     "the final replaces thousands of transient deltas")
+        XCTAssertEqual(projection.state, .idle)
+    }
 }
 
 final class ChatEventStoreTests: XCTestCase {

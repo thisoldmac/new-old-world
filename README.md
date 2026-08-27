@@ -72,7 +72,7 @@ pre-Carbon NOW-68K ─ retained in source; excluded from alpha
 | Screenshots and streaming | included with stated limitations | not required | excluded from release |
 | [Web compatibility bridge](docs/user-guide/reference/modules/web.md): guest-loopback proxy over NOW's wire, host-side TLS/JS handling, classic HTML profiles, Reader and optional local AI layout | included; tested, not classic-browser verified | not required | unavailable |
 | [Projects and Development](docs/user-guide/reference/modules/development.md): host-owned project history, guest-native MPW builds, verified candidates, and exact-product launch | included; host-home loop metal-verified, varied autonomous loops emulator-verified | not required | unavailable |
-| [Chat](docs/user-guide/reference/modules/chat.md): saved conversations, projects and modes on both faces, the classic-Mac skill tree, and an optional coding-agent workspace on the modern Mac | experimental; emulator-verified, not metal-verified | not required | unavailable |
+| [Chat](docs/user-guide/reference/modules/chat.md): durable background turns, stable activity, one host-owned queued prompt, saved conversations, projects and modes on both faces, the classic-Mac skill tree, and an optional coding-agent workspace on the modern Mac | experimental; redesigned workbench tested, not emulator- or metal-verified | not required | unavailable |
 | Deeper Mirror observation and interaction | experimental | provides the required classic-process access | unavailable |
 | In-context interaction, transitions, modal-safe liveness, drag, and cursor following | experimental | provides resident vehicles | unavailable |
 | [Guided PowerPC setup portal](docs/user-guide/how-to/set-up-new-mac.md) and fork-preserving HFS install image | included; tested, not metal-verified | bundled optional package selection | unavailable |
@@ -108,8 +108,10 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   Claude runtime with its own file and command tools inside New Old World's own
   workspace folder here, governed by that folder's policy rather than by this
   app's per-capability consent. The New Old World half of such a turn is
-  audited exactly as before; the file-and-shell half is not. Emulator-verified,
-  never metal-verified.
+  audited exactly as before; the file-and-shell half is not. The older workspace
+  lane was emulator-verified; the redesigned two-machine workbench around it is
+  suite-tested but has not yet repeated that emulator pass and is never
+  metal-verified.
 - Pre-Carbon/NOW-68K support is excluded from the alpha; its source and contributor documentation remain for later feature-flagged work.
 - Mirror is experimental. Drawing-content tracing remains off by default and has caused Finder instability on a PowerBook 1400c.
 - The documentation currently contains clearly labeled screenshot placeholders; captures must be privacy-reviewed and replace them at the declared dimensions.
