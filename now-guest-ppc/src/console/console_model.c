@@ -37,6 +37,7 @@
 #include "wire.h"
 #include "contract.h"
 #include "../chat/chat_model.h"
+#include "../chat/chat_workbench.h"
 
 enum {
     kMaxLines = kConsoleMaxLines,
@@ -546,6 +547,22 @@ static void chat_verb_note(int kind, const char *reply)
         }
         return;
     }
+    case kChatAnswerQueued: {
+        ChatPendingPrompt pending;
+        int has = chat_workbench_parse_queue(reply, &pending);
+
+        if (has < 0) {
+            console_model_append("  chat: unreadable queue answer");
+        } else if (has == 0) {
+            console_model_append("  no queued prompt");
+        } else {
+            snprintf(line, sizeof line, "  queued %.8s / %.31s: %.42s",
+                     pending.mode, pending.model, pending.prompt);
+            console_model_append(line);
+        }
+        g_chat_verb_done = true;
+        return;
+    }
     case kChatAnswerGap:
         chat_feed_flush(&g_chat_verb_feed);
         snprintf(line, sizeof line, "  [%.80s]", reply);
@@ -935,6 +952,61 @@ static void run_chat_verb(const char *raw_args)
         }
         /* The result lands with whoever holds the hook - the page, or
            the next verb's wait. Nothing to wait for here. */
+        return;
+    } else if (strcmp(raw_args, "--queued") == 0) {
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        if (now_wire_chat_queue("list", NULL, NULL, NULL, NULL,
+                                err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
+        return;
+    } else if (strcmp(raw_args, "--queue-cancel") == 0) {
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        if (now_wire_chat_queue("cancel", NULL, NULL, NULL, NULL,
+                                err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
+        return;
+    } else if (strcmp(raw_args, "--queue-run") == 0) {
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        chat_feed_reset(&g_chat_verb_feed, chat_verb_emit_line, NULL);
+        if (now_wire_chat_queue("run", NULL, NULL, NULL, NULL,
+                                err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
+        return;
+    } else if (strncmp(raw_args, "--queue ", 8) == 0) {
+        const char *queued = raw_args + 8;
+
+        if (g_chat_model_ref[0] == '\0') {
+            console_model_append("chat: pick a model before queueing");
+            return;
+        }
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        if (now_wire_chat_queue("replace", queued, g_chat_model_ref,
+                                g_chat_mode, NULL, err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
         return;
     }
 

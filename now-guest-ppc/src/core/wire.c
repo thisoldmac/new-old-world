@@ -3534,6 +3534,20 @@ int now_wire_chat_send(const char *ref, const char *prompt,
     return now_wire_chat_send_mode(ref, prompt, NULL, err, cap);
 }
 
+/* Send and queue-replace are mutually exclusive cooperative calls. One pair
+   avoids permanently reserving two copies of the same seven-kilobyte scratch
+   on a machine where that memory is part of the product contract. */
+static char g_chat_frame[kNowMaxControl];
+static char g_chat_escaped_prompt[512 * 6 + 1];
+
+static void chat_turn_begin(void)
+{
+    g_chat.pending = true;
+    g_chat.id = g.offer_seq;
+    g_chat.next_seq = 0;
+    g_chat.quiet_deadline = TickCount() + kChatQuietTimeoutTicks;
+}
+
 int now_wire_chat_send_mode(const char *ref, const char *prompt,
                             const char *mode, char *err, long cap)
 {
@@ -3544,8 +3558,6 @@ int now_wire_chat_send_mode(const char *ref, const char *prompt,
     char esc_ref[64];
     /* No pump occurs before both buffers have been consumed, and chat is
        one-in-flight by contract. Keep seven KiB off the event-loop stack. */
-    static char json[kNowMaxControl];
-    static char esc_prompt[512 * 6 + 1];
 
     if (g_chat.pending) {
         snprintf(err, (size_t)cap,
@@ -3557,7 +3569,8 @@ int now_wire_chat_send_mode(const char *ref, const char *prompt,
         return -1;
     }
     now_json_escape(ref, esc_ref, sizeof esc_ref);
-    now_json_escape(prompt, esc_prompt, sizeof esc_prompt);
+    now_json_escape(prompt, g_chat_escaped_prompt,
+                    sizeof g_chat_escaped_prompt);
     ++g.offer_seq;
     /* Two whole frames rather than one assembled in pieces: the wire
        conformance reader matches a message against a SINGLE snprintf,
@@ -3567,23 +3580,20 @@ int now_wire_chat_send_mode(const char *ref, const char *prompt,
         char esc_mode[16];
 
         now_json_escape(mode, esc_mode, sizeof esc_mode);
-        snprintf(json, sizeof json,
+        snprintf(g_chat_frame, sizeof g_chat_frame,
                  "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
                  "\"mode\":\"%s\",\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, esc_mode, esc_prompt);
+                 g.offer_seq, esc_ref, esc_mode, g_chat_escaped_prompt);
     } else {
-        snprintf(json, sizeof json,
+        snprintf(g_chat_frame, sizeof g_chat_frame,
                  "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
                  "\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, esc_prompt);
+                 g.offer_seq, esc_ref, g_chat_escaped_prompt);
     }
-    if (cloud_send(json, err, cap) != 0) {
+    if (cloud_send(g_chat_frame, err, cap) != 0) {
         return -1;
     }
-    g_chat.pending = true;
-    g_chat.id = g.offer_seq;
-    g_chat.next_seq = 0;
-    g_chat.quiet_deadline = TickCount() + kChatQuietTimeoutTicks;
+    chat_turn_begin();
     return 0;
 }
 
@@ -3667,6 +3677,81 @@ int now_wire_chat_skills(char *err, long cap)
     snprintf(json, sizeof json,
              "{\"type\":\"chat.skills\",\"id\":%ld}", g.offer_seq);
     return chat_ask_begin(json, kChatAnswerSkills, err, cap);
+}
+
+int now_wire_chat_queue(const char *op, const char *prompt,
+                        const char *ref, const char *mode,
+                        const char *project, char *err, long cap)
+{
+    char esc_ref[64];
+    char esc_mode[16];
+    char esc_project[64];
+
+    if (op == NULL) {
+        snprintf(err, (size_t)cap, "queue operation is missing");
+        return -1;
+    }
+    if (strcmp(op, "run") == 0 && g_chat.pending) {
+        snprintf(err, (size_t)cap, "an answer is still arriving");
+        return -1;
+    }
+    if (strcmp(op, "run") != 0 && chat_ask_refused(err, cap) != 0) {
+        return -1;
+    }
+    ++g.offer_seq;
+    if (strcmp(op, "replace") == 0) {
+        if (prompt == NULL || prompt[0] == '\0' || strlen(prompt) > 512
+            || ref == NULL || ref[0] == '\0') {
+            snprintf(err, (size_t)cap, "queue needs a model and prompt");
+            return -1;
+        }
+        now_json_escape(prompt, g_chat_escaped_prompt,
+                        sizeof g_chat_escaped_prompt);
+        now_json_escape(ref, esc_ref, sizeof esc_ref);
+        now_json_escape(mode != NULL ? mode : "chat", esc_mode,
+                        sizeof esc_mode);
+        if (project != NULL && project[0] != '\0') {
+            now_json_escape(project, esc_project, sizeof esc_project);
+            snprintf(g_chat_frame, sizeof g_chat_frame,
+                     "{\"type\":\"chat.queue\",\"id\":%ld,"
+                     "\"op\":\"replace\",\"prompt\":\"%s\","
+                     "\"ref\":\"%s\",\"mode\":\"%s\","
+                     "\"project\":\"%s\"}",
+                     g.offer_seq, g_chat_escaped_prompt, esc_ref, esc_mode,
+                     esc_project);
+        } else {
+            snprintf(g_chat_frame, sizeof g_chat_frame,
+                     "{\"type\":\"chat.queue\",\"id\":%ld,"
+                     "\"op\":\"replace\",\"prompt\":\"%s\","
+                     "\"ref\":\"%s\",\"mode\":\"%s\"}",
+                     g.offer_seq, g_chat_escaped_prompt, esc_ref, esc_mode);
+        }
+    } else if (strcmp(op, "list") == 0) {
+        snprintf(g_chat_frame, sizeof g_chat_frame,
+                 "{\"type\":\"chat.queue\",\"id\":%ld,\"op\":\"list\"}",
+                 g.offer_seq);
+    } else if (strcmp(op, "cancel") == 0) {
+        snprintf(g_chat_frame, sizeof g_chat_frame,
+                 "{\"type\":\"chat.queue\",\"id\":%ld,\"op\":\"cancel\"}",
+                 g.offer_seq);
+    } else if (strcmp(op, "run") == 0) {
+        snprintf(g_chat_frame, sizeof g_chat_frame,
+                 "{\"type\":\"chat.queue\",\"id\":%ld,\"op\":\"run\"}",
+                 g.offer_seq);
+    } else {
+        snprintf(err, (size_t)cap, "unknown queue operation");
+        return -1;
+    }
+    if (cloud_send(g_chat_frame, err, cap) != 0) return -1;
+    if (strcmp(op, "run") == 0) {
+        chat_turn_begin();
+    } else {
+        g_chatask.pending = true;
+        g_chatask.id = g.offer_seq;
+        g_chatask.kind = kChatAnswerQueued;
+        g_chatask.deadline = TickCount() + kChatAskTimeoutTicks;
+    }
+    return 0;
 }
 
 int now_wire_chat_project(const char *op, const char *ref,
@@ -8295,6 +8380,10 @@ static int handle_frame(const char *reply)
     }
     if (now_json_type_is(reply, "chat.projectroster")) {
         chat_paged_answer(reply, kChatAnswerProjects);
+        return 1;
+    }
+    if (now_json_type_is(reply, "chat.queued")) {
+        chat_paged_answer(reply, kChatAnswerQueued);
         return 1;
     }
     if (now_json_type_is(reply, "chat.delta")) {

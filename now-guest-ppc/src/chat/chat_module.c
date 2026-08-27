@@ -6,7 +6,9 @@
 
 #include "chat_layout.h"
 #include "chat_model.h"
+#include "chat_workbench.h"
 #include "chat_project_dialog.h"
+#include "chat_sessions_view.h"
 #include "../core/contract.h"
 #include "../core/pump.h"
 #include "../core/wire.h"
@@ -67,6 +69,9 @@ static ControlRef g_skills_popup;
 static ControlRef g_sidebar_toggle;
 static ControlRef g_new_btn;
 static ControlRef g_send_btn;
+static ControlRef g_stop_btn;
+static ControlRef g_latest_btn;
+static ControlRef g_queue_cancel_btn;
 static ControlRef g_scroll;
 static ControlActionUPP g_scroll_action_upp;
 static short g_font;
@@ -152,6 +157,15 @@ static Boolean g_history_more;
 static TEHandle g_te;                 /* the prompt; TE draws it */
 
 static char g_status[128];            /* the transient chat.status line */
+static ChatActivity g_activity;
+static ChatPendingPrompt g_pending_prompt;
+static Boolean g_want_queue_list;
+static int g_queue_op;                /* 1 list, 2 replace, 3 cancel */
+static Boolean g_queue_run_after_replace;
+static char g_last_failure_call[17];
+static char g_last_failure_marker[128];
+static Boolean g_running_queue;
+static Boolean g_running_queue_committed;
 static Boolean g_streaming;
 static Boolean g_visible;
 /* A modal opened from this page PUMPS THE WIRE while it runs (pump.h),
@@ -167,7 +181,7 @@ static Boolean g_modal_up;
 /* Scroll state, the Console's discipline: pinned to the newest line
    unless the person scrolled away, surviving module switches. */
 static int g_top;
-static Boolean g_pinned = true;
+static ChatFollowState g_follow;
 
 /* Idle caches: repaint only what changed, because during a transfer
    the loop runs unslept. */
@@ -215,6 +229,8 @@ static int visible_lines(void)
     return chat_layout_visible_lines(&g_r);
 }
 
+static long prompt_size(void);
+
 static int max_top(void)
 {
     int lines = chat_transcript_count(&g_transcript);
@@ -230,6 +246,43 @@ static void sync_scrollbar(void)
     }
     SetControlMaximum(g_scroll, (short)max_top());
     SetControlValue(g_scroll, (short)g_top);
+}
+
+static void sync_latest_control(void)
+{
+    Str255 title;
+    char latest[32];
+
+    if (g_latest_btn == NULL) return;
+    snprintf(latest, sizeof latest, "Latest%s%d",
+             g_follow.unseen > 0 ? " " : "",
+             g_follow.unseen > 0 ? g_follow.unseen : 0);
+    if (g_follow.unseen == 0) strcpy(latest, "Latest");
+    CopyCStringToPascal(latest, title);
+    SetControlTitle(g_latest_btn, title);
+    SetControlVisibility(g_latest_btn,
+                         g_visible && !g_follow.following, true);
+}
+
+static void sync_workbench_controls(void)
+{
+    Str255 title;
+
+    if (g_send_btn != NULL) {
+        CopyCStringToPascal(g_streaming ? "Queue"
+                                        : (g_pending_prompt.pending
+                                           && prompt_size() == 0
+                                           ? "Run Queue" : "Send"), title);
+        SetControlTitle(g_send_btn, title);
+    }
+    if (g_stop_btn != NULL) {
+        HiliteControl(g_stop_btn, (short)(g_streaming ? 0 : 255));
+    }
+    sync_latest_control();
+    if (g_queue_cancel_btn != NULL) {
+        SetControlVisibility(g_queue_cancel_btn,
+                             g_visible && g_pending_prompt.pending, true);
+    }
 }
 
 /* Damage for transcript lines [from, to) in transcript coordinates,
@@ -417,6 +470,62 @@ static void prompt_clear(void)
     prompt_grew_or_shrank();          /* a grown well shrinks back */
 }
 
+static void prompt_set(const char *text)
+{
+    long len = text != NULL ? (long)strlen(text) : 0;
+
+    if (g_te == NULL) return;
+    if (len > kChatPromptMax) len = kChatPromptMax;
+    TESetText(text != NULL ? text : "", len, g_te);
+    TESetSelect(len, len, g_te);
+    prompt_grew_or_shrank();
+}
+
+/* A queue run is only a delivered turn once the host emits lifecycle or
+   answer data for it. Until then the prompt stays in the composer: an older
+   host's silence or a busy refusal is non-delivery, and must remain retryable.
+   Once accepted, give the live transcript the same person's row that a
+   reopened host transcript already carries. */
+static void commit_running_queue_prompt(void)
+{
+    if (!g_running_queue || g_running_queue_committed
+        || !g_pending_prompt.pending) {
+        return;
+    }
+    chat_transcript_end_answer(&g_transcript);
+    chat_transcript_add(&g_transcript, kChatLinePerson, "> ",
+                        g_pending_prompt.prompt);
+    chat_transcript_begin_answer(&g_transcript);
+    g_running_queue_committed = true;
+    prompt_clear();
+    chat_follow_latest(&g_follow);
+    g_top = max_top();
+    sync_scrollbar();
+    inval(&g_r.transcript);
+}
+
+static void clear_queue_projection(void)
+{
+    memset(&g_pending_prompt, 0, sizeof g_pending_prompt);
+    g_queue_op = 0;
+    g_queue_run_after_replace = false;
+    g_last_failure_call[0] = '\0';
+    g_last_failure_marker[0] = '\0';
+    prompt_clear();
+    sync_workbench_controls();
+}
+
+static void finish_turn(void)
+{
+    Boolean queued = g_running_queue;
+
+    g_streaming = false;
+    g_running_queue = false;
+    g_running_queue_committed = false;
+    if (queued) g_want_queue_list = true;
+    sync_workbench_controls();
+}
+
 static void scroll_to(int top, Boolean from_person)
 {
     int limit = max_top();
@@ -428,7 +537,8 @@ static void scroll_to(int top, Boolean from_person)
         top = limit;
     }
     if (from_person) {
-        g_pinned = top >= limit;
+        if (top >= limit) chat_follow_latest(&g_follow);
+        else if (from_person) chat_follow_browse(&g_follow);
     }
     if (top == g_top) {
         return;
@@ -658,6 +768,8 @@ static void ask_chats(void)
 static void ask_catalog(void);
 static void ask_history(void);
 static void ask_models(void);
+static void run_queue(void);
+static void open_chat(int row);
 
 /* Every listing this page wants is recorded as a WANT and issued here,
    one at a time, only when the wire's single ask slot is free. The
@@ -713,6 +825,18 @@ static void ask_when_free(void)
         g_want_skills = false;
         if (now_wire_chat_skills(err, sizeof err) == 0) {
             g_asked_skills = true;
+        }
+        return;
+    }
+    /* Last on purpose: an older host ignores this additive family for the
+       full ask timeout, which must not hide its established Chat catalog. */
+    if (g_want_queue_list) {
+        char err[96];
+
+        if (now_wire_chat_queue("list", NULL, NULL, NULL, NULL,
+                                err, sizeof err) == 0) {
+            g_want_queue_list = false;
+            g_queue_op = 1;
         }
     }
 }
@@ -836,17 +960,6 @@ static void ask_models(void)
 
 /* --- wire notes --------------------------------------------------------- */
 
-static void retitle_send(void)
-{
-    Str255 title;
-
-    if (g_send_btn == NULL) {
-        return;
-    }
-    CopyCStringToPascal(g_streaming ? "Stop" : "Send", title);
-    SetControlTitle(g_send_btn, title);
-}
-
 static void chat_note(int kind, const char *reply)
 {
     switch (kind) {
@@ -957,6 +1070,7 @@ static void chat_note(int kind, const char *reply)
             }
         } else {
             g_chats_state = kChatListIdle;
+            chat_sessions_view_replace(g_chats, g_chat_count, g_chat_sel);
             /* The roster is done, so the slot is free: now the projects.
                Chained rather than parallel, for the reason stated at the
                ask site. */
@@ -1026,7 +1140,7 @@ static void chat_note(int kind, const char *reply)
         }
         g_history_taken += n;
         g_history_more = more != 0;
-        g_pinned = true;
+        chat_follow_latest(&g_follow);
         inval(&g_r.transcript);
         break;
     }
@@ -1034,6 +1148,7 @@ static void chat_note(int kind, const char *reply)
         char text[kNowMaxControl];
 
         if (chat_parse_delta(reply, text, sizeof text, NULL)) {
+            commit_running_queue_prompt();
             chat_transcript_feed(&g_transcript, text);
             if (g_status[0] != '\0') {
                 g_status[0] = '\0';
@@ -1043,10 +1158,61 @@ static void chat_note(int kind, const char *reply)
         break;
     }
     case kChatAnswerStatus:
-        if (chat_parse_status(reply, g_status, sizeof g_status)) {
+        if (chat_parse_activity(reply, &g_activity)) {
+            char marker[128];
+
+            if (g_activity.phase != kChatActivityLegacy
+                && g_activity.phase != kChatActivityCompleted) {
+                commit_running_queue_prompt();
+            }
+            chat_activity_placard(&g_activity, g_status, sizeof g_status);
+            chat_activity_marker(&g_activity, marker, sizeof marker);
+            if (marker[0] != '\0'
+                && (g_activity.call[0] == '\0'
+                    ? strcmp(g_last_failure_marker, marker) != 0
+                    : strcmp(g_last_failure_call, g_activity.call) != 0)) {
+                chat_transcript_end_answer(&g_transcript);
+                chat_transcript_add(&g_transcript, kChatLineMarker,
+                                    "* ", marker);
+                chat_transcript_begin_answer(&g_transcript);
+                strncpy(g_last_failure_call, g_activity.call,
+                        sizeof g_last_failure_call - 1);
+                strncpy(g_last_failure_marker, marker,
+                        sizeof g_last_failure_marker - 1);
+            } else if (!chat_activity_is_failure(&g_activity)) {
+                g_last_failure_call[0] = '\0';
+                g_last_failure_marker[0] = '\0';
+            }
             inval(&g_r.status);
         }
         break;
+    case kChatAnswerQueued: {
+        ChatPendingPrompt answered;
+        int has = chat_workbench_parse_queue(reply, &answered);
+
+        if (has >= 0) {
+            g_pending_prompt = answered;
+            if (has > 0) {
+                prompt_set(answered.prompt);
+                snprintf(g_status, sizeof g_status, "Queued: %.110s",
+                         answered.prompt);
+            } else {
+                if (g_queue_op == 3 || g_queue_op == 1) prompt_clear();
+                g_status[0] = '\0';
+            }
+        }
+        if (g_queue_run_after_replace && has > 0) {
+            g_queue_run_after_replace = false;
+            g_queue_op = 0;
+            run_queue();
+            break;
+        }
+        if (has < 0) g_queue_run_after_replace = false;
+        g_queue_op = 0;
+        sync_workbench_controls();
+        inval(&g_r.status);
+        break;
+    }
     case kChatAnswerGap:
         chat_transcript_end_answer(&g_transcript);
         chat_transcript_add(&g_transcript, kChatLineMarker, "* ", reply);
@@ -1056,11 +1222,12 @@ static void chat_note(int kind, const char *reply)
         int ok = 0;
         char code[24];
         char message[96];
+        int parsed = chat_parse_result(reply, &ok, code, sizeof code,
+                                       message, sizeof message);
 
+        if (parsed && ok) commit_running_queue_prompt();
         chat_transcript_end_answer(&g_transcript);
-        if (chat_parse_result(reply, &ok, code, sizeof code,
-                              message, sizeof message)
-            && !ok) {
+        if (parsed && !ok) {
             char line[128];
 
             if (message[0] != '\0') {
@@ -1070,9 +1237,8 @@ static void chat_note(int kind, const char *reply)
             }
             chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
         }
-        g_streaming = false;
+        finish_turn();
         g_status[0] = '\0';
-        retitle_send();
         inval(&g_r.status);
         if (g_created_project) {
             /* The create's answer, and the slot just freed: the roster
@@ -1097,11 +1263,12 @@ static void chat_note(int kind, const char *reply)
             g_chats_state = kChatListUnanswered;
             inval(&g_r.sidebar);
         }
+        g_queue_op = 0;
+        g_queue_run_after_replace = false;
         chat_transcript_end_answer(&g_transcript);
         chat_transcript_add(&g_transcript, kChatLineMarker, "* ", reply);
-        g_streaming = false;
+        finish_turn();
         g_status[0] = '\0';
-        retitle_send();
         inval(&g_r.status);
         break;
     default:
@@ -1161,9 +1328,11 @@ static void send_prompt(void)
     chat_transcript_begin_answer(&g_transcript);
     prompt_clear();
     g_streaming = true;
-    g_pinned = true;
+    g_running_queue = false;
+    g_running_queue_committed = false;
+    chat_follow_latest(&g_follow);
     g_top = max_top();
-    retitle_send();
+    sync_workbench_controls();
     sync_scrollbar();
     /* Accepted-and-silent is the stretch that reads as a hang; say
        who we are waiting for until the first delta clears it. */
@@ -1173,18 +1342,90 @@ static void send_prompt(void)
     inval(&g_r.transcript);
 }
 
-static void send_or_stop(void)
+static const char *current_project_ref(void)
+{
+    int i;
+
+    for (i = 0; i < g_project_count; ++i) {
+        if (g_projects[i].current) return g_projects[i].ref;
+    }
+    return NULL;
+}
+
+static Boolean queue_prompt(void)
+{
+    char prompt[kChatPromptMax + 1];
+    char err[96];
+
+    if (prompt_size() == 0 || g_model_sel < 0
+        || g_model_sel >= g_model_count) return false;
+    prompt_text(prompt, sizeof prompt);
+    if (now_wire_chat_queue("replace", prompt, g_models[g_model_sel].ref,
+                            kChatModes[g_mode_sel], current_project_ref(),
+                            err, sizeof err) != 0) {
+        snprintf(g_status, sizeof g_status, "%.120s", err);
+        inval(&g_r.status);
+        return false;
+    }
+    g_queue_op = 2;
+    strcpy(g_status, "Saving queued prompt...");
+    inval(&g_r.status);
+    return true;
+}
+
+static void run_queue(void)
 {
     char err[96];
 
-    if (g_streaming) {
-        if (now_wire_chat_cancel(err, sizeof err) != 0) {
-            snprintf(g_status, sizeof g_status, "%.120s", err);
-            inval(&g_r.status);
-        }
+    if (now_wire_chat_queue("run", NULL, NULL, NULL, NULL,
+                            err, sizeof err) != 0) {
+        snprintf(g_status, sizeof g_status, "%.120s", err);
+        inval(&g_r.status);
         return;
     }
-    send_prompt();
+    g_streaming = true;
+    g_running_queue = true;
+    g_running_queue_committed = false;
+    chat_transcript_begin_answer(&g_transcript);
+    chat_follow_latest(&g_follow);
+    strcpy(g_status, "Starting queued prompt...");
+    sync_workbench_controls();
+    inval(&g_r.status);
+}
+
+static void cancel_queue(void)
+{
+    char err[96];
+
+    if (now_wire_chat_queue("cancel", NULL, NULL, NULL, NULL,
+                            err, sizeof err) != 0) {
+        snprintf(g_status, sizeof g_status, "%.120s", err);
+        inval(&g_r.status);
+        return;
+    }
+    g_queue_op = 3;
+    strcpy(g_status, "Cancelling queued prompt...");
+    inval(&g_r.status);
+}
+
+static void send_or_queue(void)
+{
+    if (g_streaming) (void)queue_prompt();
+    else if (g_pending_prompt.pending && prompt_size() > 0) {
+        if (queue_prompt()) g_queue_run_after_replace = true;
+    }
+    else if (g_pending_prompt.pending) run_queue();
+    else send_prompt();
+}
+
+static void stop_turn(void)
+{
+    char err[96];
+
+    if (g_streaming && now_wire_chat_cancel(err, sizeof err) != 0) {
+        snprintf(g_status, sizeof g_status, "%.120s", err);
+        inval(&g_r.status);
+    }
 }
 
 static void new_chat(void)
@@ -1201,9 +1442,10 @@ static void new_chat(void)
         inval(&g_r.status);
         return;
     }
+    clear_queue_projection();
     chat_transcript_reset(&g_transcript);
     g_top = 0;
-    g_pinned = true;
+    chat_follow_latest(&g_follow);
     g_history_taken = 0;
     g_history_more = false;
     sync_scrollbar();
@@ -1214,6 +1456,7 @@ static void new_chat(void)
        the reset above holds the wire's one ask slot until its result
        lands, and asking now orphaned it (the "(asking...)" wedge). */
     g_want_lists = true;
+    g_want_queue_list = true;
     /* A fresh page deserves a fresh catalog: the host's providers may
        have changed since the last ask (metal, 2026-08-02: a runtime
        started after the first ask stayed invisible until relaunch). */
@@ -1297,9 +1540,20 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     CopyCStringToPascal("Send", text);
     g_send_btn = now_control_new(owner, &g_r.send_button, text, false, 0, 0, 1,
                             pushButProc, 0);
+    CopyCStringToPascal("Stop", text);
+    g_stop_btn = now_control_new(owner, &g_r.stop_button, text, false, 0, 0, 1,
+                                pushButProc, 0);
+    CopyCStringToPascal("Latest", text);
+    g_latest_btn = now_control_new(owner, &g_r.latest_button, text, false,
+                                  0, 0, 1, pushButProc, 0);
+    CopyCStringToPascal("Cancel Queue", text);
+    g_queue_cancel_btn = now_control_new(owner, &g_r.queue_cancel_button,
+                                        text, false, 0, 0, 1,
+                                        pushButProc, 0);
     g_scroll_action_upp = NewControlActionUPP(scroll_action);
     g_scroll = now_control_new(owner, &g_r.scrollbar, text, false, 0, 0, 0,
                           scrollBarProc, 0);
+    (void)chat_sessions_view_create(owner, &g_r.sidebar, open_chat);
     {
         Rect view;
         Rect dest;
@@ -1319,7 +1573,8 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         || g_mode_popup == NULL || g_project_popup == NULL
         || g_skills_popup == NULL
         || g_sidebar_toggle == NULL
-        || g_new_btn == NULL || g_send_btn == NULL
+        || g_new_btn == NULL || g_send_btn == NULL || g_stop_btn == NULL
+        || g_latest_btn == NULL || g_queue_cancel_btn == NULL
         || g_scroll == NULL || g_te == NULL
         || g_scroll_action_upp == NULL) {
         return memFullErr;
@@ -1331,6 +1586,8 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     SetControlValue(g_mode_popup, (short)(g_mode_sel + 1));
     sync_mode_popup();
     conn_set_chat_note(chat_note);
+    chat_follow_init(&g_follow);
+    sync_workbench_controls();
     return noErr;
 }
 
@@ -1339,6 +1596,7 @@ static void chat_dispose(void)
     /* The window owns the controls (DisposeWindow takes them); this
        module releases only what it constructed itself. */
     conn_set_chat_note(NULL);
+    chat_sessions_view_dispose();
     if (g_scroll_action_upp != NULL) {
         DisposeControlActionUPP(g_scroll_action_upp);
         g_scroll_action_upp = NULL;
@@ -1361,6 +1619,9 @@ static void chat_dispose(void)
     g_sidebar_toggle = NULL;
     g_new_btn = NULL;
     g_send_btn = NULL;
+    g_stop_btn = NULL;
+    g_latest_btn = NULL;
+    g_queue_cancel_btn = NULL;
     g_scroll = NULL;
     g_owner = NULL;
 }
@@ -1397,7 +1658,10 @@ static void chat_show(Boolean visible)
         ShowControl(g_sidebar_toggle);
         ShowControl(g_new_btn);
         ShowControl(g_send_btn);
+        ShowControl(g_stop_btn);
+        sync_workbench_controls();
         ShowControl(g_scroll);
+        if (g_sidebar_shown) chat_sessions_view_show(true);
         if (g_te != NULL) {
             TEActivate(g_te);         /* the caret follows the page */
         }
@@ -1405,6 +1669,7 @@ static void chat_show(Boolean visible)
            change while this page is elsewhere (metal, 2026-08-02).
            A want, not an ask — the roster may already be in flight. */
         g_want_catalog = true;
+        g_want_queue_list = true;
         /* Force the caches stale so the first draw is whole. */
         g_shown_lines = -1;
         g_shown_status[0] = '\0';
@@ -1420,7 +1685,11 @@ static void chat_show(Boolean visible)
         HideControl(g_sidebar_toggle);
         HideControl(g_new_btn);
         HideControl(g_send_btn);
+        HideControl(g_stop_btn);
+        HideControl(g_latest_btn);
+        HideControl(g_queue_cancel_btn);
         HideControl(g_scroll);
+        chat_sessions_view_show(false);
     }
 }
 
@@ -1465,10 +1734,29 @@ static void apply_layout(void)
     SizeControl(g_send_btn,
                 (short)(g_r.send_button.right - g_r.send_button.left),
                 (short)(g_r.send_button.bottom - g_r.send_button.top));
+    MoveControl(g_stop_btn, g_r.stop_button.left, g_r.stop_button.top);
+    SizeControl(g_stop_btn,
+                (short)(g_r.stop_button.right - g_r.stop_button.left),
+                (short)(g_r.stop_button.bottom - g_r.stop_button.top));
+    MoveControl(g_latest_btn, g_r.latest_button.left,
+                g_r.latest_button.top);
+    SizeControl(g_latest_btn,
+                (short)(g_r.latest_button.right - g_r.latest_button.left),
+                (short)(g_r.latest_button.bottom - g_r.latest_button.top));
+    MoveControl(g_queue_cancel_btn, g_r.queue_cancel_button.left,
+                g_r.queue_cancel_button.top);
+    SizeControl(g_queue_cancel_btn,
+                (short)(g_r.queue_cancel_button.right
+                        - g_r.queue_cancel_button.left),
+                (short)(g_r.queue_cancel_button.bottom
+                        - g_r.queue_cancel_button.top));
     MoveControl(g_scroll, g_r.scrollbar.left, g_r.scrollbar.top);
     SizeControl(g_scroll,
                 (short)(g_r.scrollbar.right - g_r.scrollbar.left),
                 (short)(g_r.scrollbar.bottom - g_r.scrollbar.top));
+    chat_sessions_view_layout(&g_r.sidebar);
+    chat_sessions_view_show(g_visible && g_sidebar_shown
+                            && g_r.sidebar_visible > 0);
     if (g_te != NULL) {
         Rect view;
         Rect dest;
@@ -1479,7 +1767,7 @@ static void apply_layout(void)
         TECalText(g_te);
         TESelView(g_te);              /* keep the caret's line in sight */
     }
-    if (g_pinned) {
+    if (g_follow.following) {
         g_top = max_top();
     }
     sync_scrollbar();
@@ -1682,7 +1970,8 @@ static void draw_sidebar(void)
     RGBColor saved_back;
     int i;
 
-    if (!g_sidebar_shown || g_r.sidebar.right <= g_r.sidebar.left) {
+    if (chat_sessions_view_available()
+        || !g_sidebar_shown || g_r.sidebar.right <= g_r.sidebar.left) {
         return;
     }
     GetBackColor(&saved_back);
@@ -1843,21 +2132,24 @@ static void open_chat(int row)
         return;
     }
     if (now_wire_chat_open(g_chats[row].ref, err, sizeof err) != 0) {
+        chat_sessions_view_select(g_chat_sel);
         snprintf(g_status, sizeof g_status, "%.120s", err);
         inval(&g_r.status);
         return;
     }
     g_chat_sel = row;
+    clear_queue_projection();
     chat_transcript_reset(&g_transcript);
     g_history_taken = 0;
     g_history_more = false;
     g_top = 0;
-    g_pinned = true;
+    chat_follow_latest(&g_follow);
     inval(&g_r.transcript);
     inval(&g_r.sidebar);
     /* A want: the chat.open above holds the wire's one ask slot until
        its result lands, and asking for history now would orphan it. */
     g_want_history = true;
+    g_want_queue_list = true;
 }
 
 static void toggle_sidebar(void)
@@ -1884,6 +2176,10 @@ static Boolean chat_click(const EventRecord *event, Point local)
     int row;
 
     part = FindControl(local, g_owner, &control);
+    if (chat_sessions_view_owns(control) && part != 0) {
+        chat_sessions_view_track(local);
+        return true;
+    }
     if (control == g_provider_popup && part != 0) {
         /* Popup CDEFs run their own action; never hand them the pump. */
         if (TrackControl(g_provider_popup, local,
@@ -2024,7 +2320,29 @@ static Boolean chat_click(const EventRecord *event, Point local)
     }
     if (control == g_send_btn && part != 0) {
         if (TrackControl(g_send_btn, local, now_pump_action()) != 0) {
-            send_or_stop();
+            send_or_queue();
+        }
+        return true;
+    }
+    if (control == g_stop_btn && part != 0) {
+        if (TrackControl(g_stop_btn, local, now_pump_action()) != 0) {
+            stop_turn();
+        }
+        return true;
+    }
+    if (control == g_latest_btn && part != 0) {
+        if (TrackControl(g_latest_btn, local, now_pump_action()) != 0) {
+            chat_follow_latest(&g_follow);
+            g_top = max_top();
+            sync_scrollbar();
+            sync_workbench_controls();
+            inval(&g_r.transcript);
+        }
+        return true;
+    }
+    if (control == g_queue_cancel_btn && part != 0) {
+        if (TrackControl(g_queue_cancel_btn, local, now_pump_action()) != 0) {
+            cancel_queue();
         }
         return true;
     }
@@ -2134,11 +2452,15 @@ static Boolean chat_key(const EventRecord *event)
         return false;                 /* menu equivalents stay the app's */
     }
     if (c == '\r' || c == 3) {
-        /* Return sends when idle; while an answer streams it does
-           nothing, so it can never cancel by accident - typing the
-           next prompt meanwhile is allowed. */
-        if (!g_streaming) {
-            send_prompt();
+        /* Shift-Return is an actual TextEdit newline. Plain Return
+           submits when idle and queues while busy; Stop stays separate. */
+        if ((event->modifiers & shiftKey) != 0 && g_te != NULL) {
+            TextFont(g_font);
+            TextSize(9);
+            TEKey('\r', g_te);
+            prompt_grew_or_shrank();
+        } else {
+            send_or_queue();
         }
         return true;
     }
@@ -2175,7 +2497,11 @@ static void chat_activate(Boolean active)
         ActivateControl(g_model_popup);
         ActivateControl(g_new_btn);
         ActivateControl(g_send_btn);
+        ActivateControl(g_stop_btn);
+        ActivateControl(g_latest_btn);
+        ActivateControl(g_queue_cancel_btn);
         ActivateControl(g_scroll);
+        chat_sessions_view_activate(true);
         if (g_te != NULL && g_visible) {
             TEActivate(g_te);
         }
@@ -2184,7 +2510,11 @@ static void chat_activate(Boolean active)
         DeactivateControl(g_model_popup);
         DeactivateControl(g_new_btn);
         DeactivateControl(g_send_btn);
+        DeactivateControl(g_stop_btn);
+        DeactivateControl(g_latest_btn);
+        DeactivateControl(g_queue_cancel_btn);
         DeactivateControl(g_scroll);
+        chat_sessions_view_activate(false);
         if (g_te != NULL) {
             TEDeactivate(g_te);
         }
@@ -2203,8 +2533,9 @@ static void chat_idle(void)
     if (count != g_shown_lines
         || g_transcript.feed.open_len != g_shown_open_len) {
         int old_top = g_top;
+        int old_count = g_shown_lines;
 
-        if (g_pinned) {
+        if (g_follow.following) {
             g_top = max_top();
         }
         sync_scrollbar();
@@ -2218,6 +2549,10 @@ static void chat_idle(void)
             inval_rows(g_shown_lines > 0 ? g_shown_lines - 1 : 0, count);
         } else {
             inval_rows(count > 0 ? count - 1 : 0, count);
+        }
+        if (!g_follow.following && count > old_count && old_count >= 0) {
+            chat_follow_append(&g_follow, count - old_count);
+            sync_latest_control();
         }
         g_shown_lines = count;
         g_shown_open_len = g_transcript.feed.open_len;

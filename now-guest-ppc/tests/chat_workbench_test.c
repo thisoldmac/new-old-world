@@ -1,0 +1,65 @@
+#include <assert.h>
+#include <string.h>
+
+#include "chat_workbench.h"
+
+int main(void)
+{
+    ChatActivity activity;
+    ChatPendingPrompt pending;
+    ChatFollowState follow;
+    char line[128];
+
+    assert(chat_parse_activity(
+        "{\"type\":\"chat.status\",\"id\":7,\"text\":\"Reading\","
+        "\"call\":\"c1\",\"phase\":\"running\",\"verb\":\"Reading prefs.c\"}",
+        &activity));
+    assert(activity.phase == kChatActivityRunning);
+    assert(strcmp(activity.call, "c1") == 0);
+    chat_activity_placard(&activity, line, sizeof line);
+    assert(strcmp(line, "Reading prefs.c...") == 0);
+
+    assert(chat_parse_activity(
+        "{\"type\":\"chat.status\",\"id\":7,\"text\":\"done\","
+        "\"phase\":\"completed\",\"verb\":\"Read prefs.c\"}", &activity));
+    chat_activity_placard(&activity, line, sizeof line);
+    assert(line[0] == '\0');
+    chat_activity_marker(&activity, line, sizeof line);
+    assert(line[0] == '\0');
+
+    assert(chat_parse_activity(
+        "{\"type\":\"chat.status\",\"id\":7,\"text\":\"Could not write\","
+        "\"phase\":\"failed\",\"verb\":\"Writing prefs.c\","
+        "\"outcome\":\"disk is full\"}", &activity));
+    assert(chat_activity_is_failure(&activity));
+    chat_activity_marker(&activity, line, sizeof line);
+    assert(strcmp(line, "Writing prefs.c - disk is full") == 0);
+
+    assert(chat_parse_activity(
+        "{\"type\":\"chat.status\",\"id\":7,\"text\":\"Thinking\"}",
+        &activity));
+    assert(activity.phase == kChatActivityLegacy);
+    chat_activity_placard(&activity, line, sizeof line);
+    assert(strcmp(line, "Thinking") == 0);
+
+    assert(chat_workbench_parse_queue(
+        "{\"type\":\"chat.queued\",\"id\":8,\"pending\":{"
+        "\"prompt\":\"next turn\",\"mode\":\"plan\","
+        "\"model\":\"Claude\",\"project\":\"NOW\"}}", &pending) == 1);
+    assert(pending.pending);
+    assert(strcmp(pending.prompt, "next turn") == 0);
+    assert(strcmp(pending.mode, "plan") == 0);
+    assert(chat_workbench_parse_queue(
+        "{\"type\":\"chat.queued\",\"id\":9}", &pending) == 0);
+    assert(!pending.pending);
+
+    chat_follow_init(&follow);
+    chat_follow_append(&follow, 3);
+    assert(follow.following && follow.unseen == 0);
+    chat_follow_browse(&follow);
+    chat_follow_append(&follow, 3);
+    assert(!follow.following && follow.unseen == 3);
+    chat_follow_latest(&follow);
+    assert(follow.following && follow.unseen == 0);
+    return 0;
+}

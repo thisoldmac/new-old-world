@@ -22,7 +22,8 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
     short y;
     short pane_left;
     int prompt_lines = spec != NULL ? spec->prompt_lines : 1;
-    int sidebar_shown = spec == NULL || spec->sidebar_shown;
+    int sidebar_shown = (spec == NULL || spec->sidebar_shown)
+        && body->right - body->left >= kChatSidebarMinBodyWidth;
     int i;
 
     if (prompt_lines < 1) {
@@ -50,10 +51,15 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
 
     /* Bottom row: the prompt well with Send against the right edge.
        The well is the one rect that grows with its text. */
-    set_rect(&out->send_button,
-             (short)(right - kChatSendButtonWidth),
+    set_rect(&out->stop_button,
+             (short)(right - kChatStopButtonWidth),
              (short)(bottom - kChatInputHeight),
              right, bottom);
+    set_rect(&out->send_button,
+             (short)(out->stop_button.left - kChatRowGap
+                     - kChatSendButtonWidth),
+             (short)(bottom - kChatInputHeight),
+             (short)(out->stop_button.left - kChatRowGap), bottom);
     set_rect(&out->input, left,
              (short)(bottom - input_h),
              (short)(out->send_button.left - kChatRowGap), bottom);
@@ -62,6 +68,14 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
     set_rect(&out->status, left,
              (short)(out->input.top - kChatRowGap - kChatStatusHeight),
              right, (short)(out->input.top - kChatRowGap));
+    set_rect(&out->latest_button,
+             (short)(right - kChatLatestButtonWidth), out->status.top,
+             right, out->status.bottom);
+    set_rect(&out->queue_cancel_button,
+             (short)(out->latest_button.left - kChatRowGap
+                     - kChatQueueCancelWidth), out->status.top,
+             (short)(out->latest_button.left - kChatRowGap),
+             out->status.bottom);
 
     /* Second row: the sidebar's own toggle at the left edge it opens,
        then what the turn may do and where it is filed. */

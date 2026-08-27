@@ -1225,8 +1225,8 @@ first, and the gate names the difference.
 
 <!-- derived-doc v1
 sources: contract/asyncapi.yaml now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift
-sources-sha1: c6869e3342de76692660dfbbda5d029fc925735d
-derive ppc-inbound-types sha256=deaa05a18ffaec3e8f5f3223631b9b3ceb4a0cbe0ca4ec088bd54957b0a9ee56 lines=62 published
+sources-sha1: 22de41b4590682904a9f7c2c1195ca9230527b2f
+derive ppc-inbound-types sha256=007850f95acadce1afb985b6b79172402d3b404a25ccf8f774a232b999d9823e lines=63 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
 derive 68k-inbound-types sha256=53d664d7837eb250945e6c2d46f0aaeedd8a8c65aca5154477236991be70825b lines=25 published
@@ -1489,4 +1489,5 @@ rederived: 2026-08-20T15:45:16-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 unchanged
 rederived: 2026-08-20T16:56:14-0400 a86a7a18 unchanged
 rederived: 2026-08-26T20:43:01-0400 3b8ec9c2 sources
+rederived: 2026-08-26T21:14:19-0400 16ee3c9f sources, ppc-inbound-types 62->63
 -->

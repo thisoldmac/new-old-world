@@ -34,11 +34,15 @@ enum {
     kChatProviderPopupWidth = 120,
     kChatModelPopupWidth = 200,
     kChatNewButtonWidth = 76,
-    kChatStatusHeight = 14,           /* the transient status line */
+    kChatStatusHeight = 20,           /* placard + native actions */
     kChatInputHeight = 22,            /* the prompt well at ONE line */
     kChatPromptMaxLines = 5,          /* the well grows this far, then
                                          TE scrolls inside it */
     kChatSendButtonWidth = 58,
+    kChatStopButtonWidth = 58,
+    kChatLatestButtonWidth = 64,
+    kChatQueueCancelWidth = 82,
+    kChatSidebarMinBodyWidth = 540,
     kChatScrollBarWidth = 16,
     kChatRowGap = 6,
     kChatLineHeight = 12              /* transcript rows, 9pt Geneva */
@@ -72,8 +76,11 @@ typedef struct ChatLayoutRects {
     Rect transcript;                  /* the text pane, scrollbar excluded */
     Rect scrollbar;                   /* flush against the pane's right */
     Rect status;                      /* one quiet line under the pane */
+    Rect latest_button;               /* shown only while browsing */
+    Rect queue_cancel_button;         /* shown only with a pending item */
     Rect input;                       /* the prompt well */
-    Rect send_button;                 /* Send / Stop, right of the well */
+    Rect send_button;                 /* Send / Queue, right of the well */
+    Rect stop_button;                 /* stable interrupt, never overloaded */
 } ChatLayoutRects;
 
 /* spec->prompt_lines is the TE line count, clamped here to

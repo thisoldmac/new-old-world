@@ -280,14 +280,51 @@ int chat_parse_delta(const char *reply, char *out, long cap, long *seq)
     return now_json_find_text(reply, "text", out, cap);
 }
 
+static int activity_phase(const char *phase)
+{
+    if (strcmp(phase, "pending") == 0) return kChatActivityPending;
+    if (strcmp(phase, "running") == 0) return kChatActivityRunning;
+    if (strcmp(phase, "completed") == 0) return kChatActivityCompleted;
+    if (strcmp(phase, "failed") == 0) return kChatActivityFailed;
+    if (strcmp(phase, "denied") == 0) return kChatActivityDenied;
+    if (strcmp(phase, "interrupted") == 0) return kChatActivityInterrupted;
+    return -1;
+}
+
+int chat_parse_activity(const char *reply, ChatActivity *out)
+{
+    char phase[16];
+
+    if (reply == NULL || out == NULL) return 0;
+    memset(out, 0, sizeof *out);
+    if (!now_json_find_text(reply, "text", out->text, sizeof out->text)) {
+        return 0;
+    }
+    if (!now_json_find_string(reply, "phase", phase, sizeof phase)) {
+        out->phase = kChatActivityLegacy;
+        return 1;
+    }
+    out->phase = activity_phase(phase);
+    if (out->phase < 0) return 0;
+    now_json_find_string(reply, "call", out->call, sizeof out->call);
+    now_json_find_text(reply, "verb", out->verb, sizeof out->verb);
+    now_json_find_text(reply, "outcome", out->outcome, sizeof out->outcome);
+    return 1;
+}
+
 int chat_parse_status(const char *reply, char *out, long cap)
 {
+    ChatActivity activity;
+
     if (reply == NULL || out == NULL || cap <= 0) {
         return 0;
     }
     /* An absent text is a malformed status; an EMPTY one is a real
        answer that clears the line, and find_text reports it as found. */
-    return now_json_find_text(reply, "text", out, cap);
+    if (!chat_parse_activity(reply, &activity)) return 0;
+    strncpy(out, activity.text, (size_t)cap - 1);
+    out[cap - 1] = '\0';
+    return 1;
 }
 
 int chat_parse_result(const char *reply, int *ok,

@@ -97,6 +97,24 @@ typedef struct {
     char text[kChatCols];
 } ChatHistoryRow;
 
+enum {
+    kChatActivityLegacy = 0,
+    kChatActivityPending,
+    kChatActivityRunning,
+    kChatActivityCompleted,
+    kChatActivityFailed,
+    kChatActivityDenied,
+    kChatActivityInterrupted
+};
+
+typedef struct {
+    char text[128];
+    char call[17];
+    char verb[32];
+    char outcome[97];
+    int phase;
+} ChatActivity;
+
 /* Parsers. A malformed frame reads as failure (-1 / 0), never a crash;
    the wire has already matched type, id and which shape was asked. */
 int chat_parse_providers(const char *reply, ChatProviderRow *rows,
@@ -120,6 +138,7 @@ int chat_parse_history(const char *reply, ChatHistoryRow *rows, int max,
                        int *more);
 
 int chat_parse_delta(const char *reply, char *out, long cap, long *seq);
+int chat_parse_activity(const char *reply, ChatActivity *out);
 int chat_parse_status(const char *reply, char *out, long cap);
 int chat_parse_result(const char *reply, int *ok,
                       char *code, long code_cap,
