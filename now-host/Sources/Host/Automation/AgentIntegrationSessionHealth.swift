@@ -225,7 +225,7 @@ final class AgentIntegrationHostAdapter {
         hostIssues: @escaping () -> [AgentIntegrationHostIssue] = { [] },
         projectStore: ProjectStore? = try? ProjectStore(),
         chatStore: ChatStore? = try? ChatStore(),
-        chatDefaults: UserDefaults = .standard,
+        chatDefaults: UserDefaults = ProductIdentity.defaults,
         developmentEnvironmentOverride:
             (() async -> AgentIntegrationGuestRowReportResult)? = nil
     ) {
