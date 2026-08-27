@@ -14,7 +14,7 @@ execution: code
 - [x] Durable cross-machine queue and typed activity contract
 - [x] Platinum guest shell and bounded queue projection
 - [x] MLTE experiment and fallback adjudication (QuickDraw ring retained)
-- [ ] Evaluation corpus, documentation, and integrated verification
+- [x] Evaluation corpus, documentation, and integrated verification
 
 <!-- now-doc-provenance: generated reviewed=false -->
 

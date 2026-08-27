@@ -26,9 +26,14 @@ the durable authority. Workshop and Console reach the same queue operations.
 The suite covers restart interruption, lazy migration of legacy transcripts,
 per-chat switching and background work, queue acceptance and reconnect, typed
 status compatibility, Data Browser UPP and narrow-layout guards, and a
-deterministic 5,000-event/120-tool projection with a large final answer. Native
-guest tests, both guest builds, wire conformance, documentation gates, and the
-host app/suites are the integrated verification target for this branch.
+deterministic 5,000-event/120-tool projection with a large final answer. The
+integrated run passed documentation and release-discipline gates, 235 native
+tests, MirrorKit, both guest cross-builds and all rig instruments. The final
+host gate passed 3,029 tests in both asset-pack environments, the isolated
+concurrent-socket test, and unsigned Debug and Release app builds. The first
+integrated attempt correctly caught an undeclared `chat.queued` MCP gap; its
+deliberate host-owned disposition is now recorded and the exact coverage guard
+passes.
 
 What remains open is observational rather than hidden: the redesigned Platinum
 page has not been driven through its narrow/wide, streaming, browsing, queue,
