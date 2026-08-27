@@ -168,6 +168,49 @@ final class ChatEventStoreTests: XCTestCase {
                        ["Hello", "Hi"])
     }
 
+    func testOrdinaryTranscriptReadDoesNotRecoverOrRewriteLiveWork() throws {
+        let root = try root()
+        let store = try ChatStore(root: root)
+        let chat = try store.createChat(title: "Still live")
+        let runtime = ChatSessionRuntime(store: store, defaults: .standard)
+        try runtime.restore(chat.id)
+        _ = try runtime.beginTurn(prompt: "Keep going")
+        runtime.receiveDelta("partial")
+        try runtime.persistBoundary()
+        let before = try store.loadEvents(chat.id)
+
+        let read = try store.loadTranscript(chat.id)
+
+        XCTAssertEqual(try store.loadEvents(chat.id), before)
+        XCTAssertEqual(read.rows.map(\.text), ["Keep going"])
+        XCTAssertFalse(try store.loadEvents(chat.id).contains {
+            if case .interrupted = $0.kind { return true }
+            return false
+        })
+    }
+
+    func testLegacySaveCannotDowngradeAnEventBackedChat() throws {
+        let store = try ChatStore(root: try root())
+        let chat = try store.createChat(title: "Events stay authoritative")
+        let runtime = ChatSessionRuntime(store: store, defaults: .standard)
+        try runtime.restore(chat.id)
+        try runtime.addNote("event note")
+
+        XCTAssertThrowsError(try store.saveTranscript(
+            StoredChatTranscript(rows: [
+                StoredChatRow(kind: .note, text: "projected note"),
+            ]), for: chat.id)) { error in
+                XCTAssertEqual(
+                    error as? ChatStoreError,
+                    .invalidEventLog(
+                        "A projected transcript cannot replace an event-backed chat."))
+            }
+        XCTAssertTrue(try store.loadEvents(chat.id).contains {
+            if case .note("event note") = $0.kind { return true }
+            return false
+        })
+    }
+
     func testLegacyTranscriptMigratesOnlyWhenEventsAreWritten() throws {
         let root = try root()
         let store = try ChatStore(root: root)

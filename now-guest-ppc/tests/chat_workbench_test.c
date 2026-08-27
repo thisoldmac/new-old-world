@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "chat_workbench.h"
@@ -9,6 +10,9 @@ int main(void)
     ChatPendingPrompt pending;
     ChatFollowState follow;
     char line[128];
+    char escaped[513 * 6 + 1];
+    char queued[4097];
+    int i;
 
     assert(chat_parse_activity(
         "{\"type\":\"chat.status\",\"id\":7,\"text\":\"Reading\","
@@ -52,6 +56,23 @@ int main(void)
     assert(chat_workbench_parse_queue(
         "{\"type\":\"chat.queued\",\"id\":9}", &pending) == 0);
     assert(!pending.pending);
+
+    for (i = 0; i < 512; ++i) {
+        memcpy(escaped + i * 6, "\\u0001", 6);
+    }
+    escaped[sizeof escaped - 1] = '\0';
+    snprintf(queued, sizeof queued,
+             "{\"type\":\"chat.queued\",\"id\":10,\"pending\":{"
+             "\"prompt\":\"%s\",\"mode\":\"chat\"}}", escaped);
+    assert(chat_workbench_parse_queue(queued, &pending) == 1);
+    for (i = 0; i < 512; ++i) assert(pending.prompt[i] == 1);
+    assert(pending.prompt[512] == '\0');
+
+    strcat(escaped, "\\u0001");
+    snprintf(queued, sizeof queued,
+             "{\"type\":\"chat.queued\",\"id\":11,\"pending\":{"
+             "\"prompt\":\"%s\",\"mode\":\"chat\"}}", escaped);
+    assert(chat_workbench_parse_queue(queued, &pending) == -1);
 
     chat_follow_init(&follow);
     chat_follow_append(&follow, 3);

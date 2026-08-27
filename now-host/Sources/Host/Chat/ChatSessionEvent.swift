@@ -188,7 +188,8 @@ struct ChatSessionProjection: Equatable, Sendable {
             if queuedPrompts.isEmpty, state == .queued { state = .idle }
 
         case .assistantDelta(let text):
-            liveTail = (liveTail ?? "") + text
+            if liveTail == nil { liveTail = "" }
+            liveTail?.append(contentsOf: text)
             liveTailID = event.turnID.rawValue
             state = .streaming
 
@@ -392,13 +393,15 @@ final class ChatSessionRuntime {
         }
     }
 
-    func restore(_ id: ChatID) throws {
+    func restore(_ id: ChatID,
+                 recoveringAfterRestart: Bool = false) throws {
         sessionID = id
         events = try store?.loadEvents(id) ?? []
         projection = ChatSessionProjection(events: events)
         nextSequence = (events.map(\.sequence).max() ?? 0) + 1
         activeTurnID = unfinishedTurnID()
-        guard activeTurnID != nil, projection.state != .idle,
+        guard recoveringAfterRestart, activeTurnID != nil,
+              projection.state != .idle,
               projection.state != .queued, projection.state != .failed,
               projection.state != .interrupted else { return }
         append(.interrupted(reason: nil))
@@ -527,6 +530,23 @@ final class ChatSessionRuntime {
         try persist()
     }
 
+    /// Remove one submitted prompt and everything it caused while retaining
+    /// the exact durable prefix. Reconstructing that prefix from display rows
+    /// loses event-only state such as loaded skills.
+    func rewindToLastPrompt() throws -> String? {
+        guard let result = ChatRewind.toLastPrompt(events: events)
+        else { return nil }
+        try installRewind(result)
+        return result.prompt
+    }
+
+    func rewind(toPromptID id: String) throws -> String? {
+        guard let result = ChatRewind.toPrompt(id: id, events: events)
+        else { return nil }
+        try installRewind(result)
+        return result.prompt
+    }
+
     func replace(with transcript: StoredChatTranscript) throws {
         guard let sessionID else { return }
         events = ChatSessionEvent.migrating(transcript, sessionID: sessionID)
@@ -569,6 +589,14 @@ final class ChatSessionRuntime {
         projection.appendOrdered(event)
     }
 
+    private func installRewind(_ result: ChatRewind.EventResult) throws {
+        events = result.events
+        projection = ChatSessionProjection(events: events)
+        nextSequence = (events.map(\.sequence).max() ?? 0) + 1
+        activeTurnID = nil
+        try persist()
+    }
+
     private func persist() throws {
         guard let store, let sessionID else { return }
         try store.saveEvents(events, for: sessionID)
@@ -596,6 +624,40 @@ final class ChatSessionRuntime {
 
     private func draftKey(_ id: ChatID) -> String {
         "chat.draft.\(id.rawValue)"
+    }
+}
+
+/// One in-process event authority per saved chat. The page, classic-wire
+/// service, and local automation adapter all resolve through this registry, so
+/// none of them can replace a newer complete log with a stale private copy.
+@MainActor
+final class ChatSessionRuntimeRegistry {
+    let store: ChatStore
+    let defaults: UserDefaults
+    private var runtimes: [ChatID: ChatSessionRuntime] = [:]
+
+    init(store: ChatStore, defaults: UserDefaults) {
+        self.store = store
+        self.defaults = defaults
+    }
+
+    func runtime(for id: ChatID,
+                 recoveringAfterRestart: Bool = false) throws
+        -> ChatSessionRuntime {
+        if let runtime = runtimes[id] { return runtime }
+        let runtime = ChatSessionRuntime(store: store, defaults: defaults)
+        try runtime.restore(
+            id, recoveringAfterRestart: recoveringAfterRestart)
+        runtimes[id] = runtime
+        return runtime
+    }
+
+    func loadedRuntime(for id: ChatID) -> ChatSessionRuntime? {
+        runtimes[id]
+    }
+
+    func remove(_ id: ChatID) {
+        runtimes[id] = nil
     }
 }
 

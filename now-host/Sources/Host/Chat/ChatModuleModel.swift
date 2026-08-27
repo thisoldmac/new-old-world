@@ -163,6 +163,7 @@ final class ChatModuleModel: ObservableObject {
     private let defaults: UserDefaults
     private let transientSessionRuntime: ChatSessionRuntime
     private var sessionRuntimes: [ChatID: ChatSessionRuntime] = [:]
+    private let chatSessionRegistry: ChatSessionRuntimeRegistry?
     private let hostTurnDriver: any ChatHostTurnDriving
     private var runningChatID: ChatID?
     private var deltaPublishTask: Task<Void, Never>?
@@ -213,6 +214,8 @@ final class ChatModuleModel: ObservableObject {
            incidentally gets that rather than writing into the real
            Application Support. */
         chatStore: ChatStore? = nil,
+        chatSessionRegistry suppliedChatSessionRegistry:
+            ChatSessionRuntimeRegistry? = nil,
         hostTurnDriver suppliedHostTurnDriver:
             (any ChatHostTurnDriving)? = nil
     ) {
@@ -220,6 +223,10 @@ final class ChatModuleModel: ObservableObject {
         self.transport = transport
         self.defaults = defaults
         self.chatStore = chatStore
+        self.chatSessionRegistry = suppliedChatSessionRegistry
+            ?? chatStore.map {
+                ChatSessionRuntimeRegistry(store: $0, defaults: defaults)
+            }
         self.transientSessionRuntime = ChatSessionRuntime(
             store: chatStore, defaults: defaults)
         self.mintLinkedProject = { name, home, toolchain in
@@ -439,6 +446,7 @@ final class ChatModuleModel: ObservableObject {
            typed here is listed over the wire — the widening decided
            2026-08-18, and the reason a roster row carries its origin. */
         store: chatStore,
+        runtimeRegistry: chatSessionRegistry,
         mintLinkedProject: mintLinkedProject)
 
     /// Every provider, whatever its state — the cloud.report rule: one
@@ -617,8 +625,14 @@ final class ChatModuleModel: ObservableObject {
 
     private func runtime(for id: ChatID) throws -> ChatSessionRuntime {
         if let runtime = sessionRuntimes[id] { return runtime }
-        let runtime = ChatSessionRuntime(store: chatStore, defaults: defaults)
-        try runtime.restore(id)
+        let runtime: ChatSessionRuntime
+        if let chatSessionRegistry {
+            runtime = try chatSessionRegistry.runtime(
+                for: id, recoveringAfterRestart: true)
+        } else {
+            runtime = ChatSessionRuntime(store: chatStore, defaults: defaults)
+            try runtime.restore(id, recoveringAfterRestart: true)
+        }
         sessionRuntimes[id] = runtime
         return runtime
     }
@@ -815,29 +829,20 @@ final class ChatModuleModel: ObservableObject {
     /// than the one on screen.
     func retryLastPrompt() {
         guard !isStreaming,
-            let rewound = ChatRewind.toLastPrompt(
-                rows: transcript,
-                turns: selectedSessionRuntime.projection.providerTurns)
+              let prompt = try? selectedSessionRuntime.rewindToLastPrompt()
         else { return }
-        transcript = rewound.rows
-        try? selectedSessionRuntime.replace(with: StoredChatTranscript(
-            rows: rewound.rows.map(StoredChatRow.init(displaying:)),
-            turns: rewound.turns))
-        send(rewound.prompt)
+        syncFromRuntime()
+        send(prompt)
     }
 
     /// "Let me put that differently." Everything after the edited
     /// prompt goes, including the answers a person is replacing.
     func resend(promptID: String, as text: String) {
         guard !isStreaming,
-            let rewound = ChatRewind.toPrompt(
-                id: promptID, rows: transcript,
-                turns: selectedSessionRuntime.projection.providerTurns)
+              (try? selectedSessionRuntime.rewind(
+                toPromptID: promptID)) != nil
         else { return }
-        transcript = rewound.rows
-        try? selectedSessionRuntime.replace(with: StoredChatTranscript(
-            rows: rewound.rows.map(StoredChatRow.init(displaying:)),
-            turns: rewound.turns))
+        syncFromRuntime()
         send(text)
     }
 
@@ -934,6 +939,7 @@ final class ChatModuleModel: ObservableObject {
         do {
             try chatStore.delete(id)
             sessionRuntimes[id] = nil
+            chatSessionRegistry?.remove(id)
             reloadChatCatalog()
             guard id == selectedChatID else { return }
             selectedChatID = nil

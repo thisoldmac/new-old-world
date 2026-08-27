@@ -358,8 +358,7 @@ final class ChatStore {
         if try decoder.decode(TranscriptEnvelope.self, from: data).schema ==
             Self.eventSchema {
             let events = try decoder.decode(EventFile.self, from: data).events
-            return ChatSessionProjection(
-                events: events, recoveringAfterRestart: true).storedTranscript
+            return ChatSessionProjection(events: events).storedTranscript
         }
         return try decoder.decode(StoredChatTranscript.self, from: data)
     }
@@ -372,6 +371,14 @@ final class ChatStore {
                         for id: ChatID,
                         now: Date = Date()) throws -> ChatSummary {
         var summary = try summary(id)
+        if fileManager.fileExists(atPath: transcriptURL(id).path),
+           let data = try? Data(contentsOf: transcriptURL(id)),
+           let schema = try? decoder.decode(
+                TranscriptEnvelope.self, from: data).schema,
+           schema == Self.eventSchema {
+            throw ChatStoreError.invalidEventLog(
+                "A projected transcript cannot replace an event-backed chat.")
+        }
         try encoder.encode(transcript).write(
             to: transcriptURL(id), options: .atomic)
         summary.turnCount = transcript.turns.count

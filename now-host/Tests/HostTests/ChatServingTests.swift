@@ -55,6 +55,7 @@ final class ChatServingTests: XCTestCase {
 
     private func installChat(
         script: [[ChatStreamEvent]], hangsWhenDry: Bool = false,
+        saved: Bool = true,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
         providers: [ChatCatalogProvider] = [
             ChatCatalogProvider(
@@ -68,7 +69,7 @@ final class ChatServingTests: XCTestCase {
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
     ) {
-        _ = makeStore()
+        if saved { _ = makeStore() }
         let scripted = WireScriptedProvider(script)
         scripted.hangsWhenDry = hangsWhenDry
         provider = scripted
@@ -483,6 +484,30 @@ final class ChatServingTests: XCTestCase {
             .contains("hello back"))
     }
 
+    func testStorelessFallbackRetainsAcceptedConversationInMemory()
+        async throws {
+        installChat(
+            script: [
+                [.textDelta("first answer"), .finished(.endTurn)],
+                [.textDelta("second answer"), .finished(.endTurn)],
+            ],
+            saved: false)
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+
+        try guest.send(.chatSend(ChatSend(id: 7, ref: ref, prompt: "first")))
+        _ = try await result(on: guest, id: 7)
+        try guest.send(.chatSend(ChatSend(id: 8, ref: ref, prompt: "second")))
+        _ = try await result(on: guest, id: 8)
+
+        XCTAssertEqual(provider.requests.count, 2)
+        XCTAssertEqual(provider.requests[1].turns.compactMap { turn in
+            guard turn.role == .user,
+                  case .text(let text) = turn.content.first else { return nil }
+            return text
+        }, ["first", "second"])
+    }
+
     /// A chat typed at the modern Mac is listed to the guest — the
     /// widening decided 2026-08-18 — and it is marked as such.
     func testAHostChatIsListedToTheGuestAndSaysWhereItWasTyped() async throws {
@@ -801,6 +826,45 @@ final class ChatServingTests: XCTestCase {
         let cancelled = try await result(on: guest, id: 1)
         XCTAssertFalse(cancelled.ok)
         XCTAssertEqual(cancelled.code, "cancelled")
+        let chat = try XCTUnwrap(store?.list().first)
+        let projection = ChatSessionProjection(
+            events: try XCTUnwrap(store).loadEvents(chat.id))
+        XCTAssertEqual(projection.state, .interrupted)
+    }
+
+    func testProviderFailureReopensAsFailedRatherThanFinished() async throws {
+        installChat(script: [])
+        provider.failure = WireProviderFailure.scripted
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+
+        try guest.send(.chatSend(ChatSend(
+            id: 5, ref: ref, prompt: "a large answer")))
+        let failed = try await result(on: guest, id: 5)
+
+        XCTAssertFalse(failed.ok)
+        let chat = try XCTUnwrap(store?.list().first)
+        let projection = ChatSessionProjection(
+            events: try XCTUnwrap(store).loadEvents(chat.id))
+        XCTAssertEqual(projection.state, .failed)
+        XCTAssertTrue(projection.settledRows.contains {
+            $0.activityState == .failed
+        })
+    }
+
+    func testQueueCreationFailureAnswersInsteadOfTimingOut() async throws {
+        installChat(script: [])
+        let root = try XCTUnwrap(storeRoot)
+        let chats = root.appendingPathComponent("chats")
+        try FileManager.default.removeItem(at: chats)
+        try Data("not a directory".utf8).write(to: chats)
+        let guest = try await connectedGuest()
+
+        try guest.send(.chatQueue(ChatQueue(id: 6, op: .list)))
+        let refusal = try await result(on: guest, id: 6)
+
+        XCTAssertFalse(refusal.ok)
+        XCTAssertEqual(refusal.code, "provider-error")
     }
 
     func testCancelForNothingIsAlwaysAnswered() async throws {
@@ -942,6 +1006,7 @@ private final class WireScriptedProvider: ChatProvider, @unchecked Sendable {
     private var script: [[ChatStreamEvent]]
     private(set) var requests: [ChatCompletionRequest] = []
     var hangsWhenDry = false
+    var failure: Error?
 
     init(_ script: [[ChatStreamEvent]]) {
         self.script = script
@@ -961,8 +1026,13 @@ private final class WireScriptedProvider: ChatProvider, @unchecked Sendable {
         requests.append(request)
         let events = script.isEmpty ? nil : script.removeFirst()
         let hang = hangsWhenDry
+        let failure = failure
         lock.unlock()
         return AsyncThrowingStream { continuation in
+            if let failure {
+                continuation.finish(throwing: failure)
+                return
+            }
             if let events {
                 for event in events { continuation.yield(event) }
                 continuation.finish()
@@ -980,6 +1050,10 @@ private final class WireScriptedProvider: ChatProvider, @unchecked Sendable {
             }
         }
     }
+}
+
+private enum WireProviderFailure: Error {
+    case scripted
 }
 
 private struct NoOpAuditSink: HostProjectionAuditSink {

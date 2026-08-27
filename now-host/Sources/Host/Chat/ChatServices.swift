@@ -91,6 +91,7 @@ final class ChatWireService {
     /// one conversation per connection, held in memory, gone on
     /// disconnect — and every session ask answers honestly unavailable.
     private let store: ChatStore?
+    private let runtimeRegistry: ChatSessionRuntimeRegistry?
     /// Which saved chat each connection is currently on.
     private var currentChat: [GuestKey: ChatID] = [:]
     /// The in-memory fallback, and the working copy while a turn runs.
@@ -178,6 +179,8 @@ final class ChatWireService {
         providers: @escaping () async -> [ChatCatalogProvider],
         models: @escaping (String) async -> [ChatModel]?,
         store: ChatStore? = nil,
+        runtimeRegistry suppliedRuntimeRegistry:
+            ChatSessionRuntimeRegistry? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
@@ -187,6 +190,9 @@ final class ChatWireService {
         self.providers = providers
         self.models = models
         self.store = store
+        self.runtimeRegistry = suppliedRuntimeRegistry ?? store.map {
+            ChatSessionRuntimeRegistry(store: $0, defaults: .standard)
+        }
         self.heartbeatInterval = heartbeatInterval
         self.mintLinkedProject = mintLinkedProject
     }
@@ -334,8 +340,8 @@ final class ChatWireService {
         if let store {
             chatID = ensureCurrent(key, store: store)
             if let chatID, conversations[key] == nil {
-                conversations[key] =
-                    (try? store.loadTranscript(chatID))?.turns ?? []
+                conversations[key] = (try? runtimeRegistry?.runtime(
+                    for: chatID).projection.providerTurns) ?? []
             }
         }
         /* A slash is a command, answered HERE with no model turn and no
@@ -350,11 +356,6 @@ final class ChatWireService {
         }
         var conversation = conversations[key] ?? []
         conversation.append(.user(request.prompt))
-        conversations[key] = conversation
-        persist(key: key, appending: [
-            StoredChatRow(kind: .person, text: request.prompt,
-                          toolName: nil, toolOK: nil),
-        ], turns: conversation, titledBy: request.prompt)
         let mode = ChatMode(wire: request.mode)
         let loaded = skillsFor(key)
         let turns = conversation
@@ -373,7 +374,24 @@ final class ChatWireService {
         startTurn(
             id: request.id, wireModelID: wireModelID, mode: mode,
             loadedSkills: loaded,
-            project: project, turns: turns, key: key, on: asker)
+            project: project, turns: turns, key: key, on: asker
+        ) { [weak self] in
+            guard let self else { return }
+            guard let chatID else {
+                self.conversations[key] = turns
+                return
+            }
+            guard let runtime = try self.runtimeRegistry?.runtime(for: chatID)
+            else { throw ChatQueueRunError.runtimeUnavailable }
+            _ = try runtime.beginTurn(prompt: request.prompt)
+            self.conversations[key] = runtime.projection.providerTurns
+            if let store = self.store,
+               let summary = try? store.summary(chatID),
+               summary.title == ChatStore.untitled {
+                _ = try? store.rename(
+                    chatID, to: String(request.prompt.prefix(60)))
+            }
+        }
     }
 
     /// The one road from a resolved guest request into the harness. Ordinary
@@ -551,11 +569,16 @@ final class ChatWireService {
 
     private func serveQueue(_ request: ChatQueue, on asker: Session) {
         guard let key = asker.guestKey,
-              let store = requireStore(id: request.id, on: asker),
-              let chatID = ensureCurrent(key, store: store) else { return }
-        let runtime = ChatSessionRuntime(store: store, defaults: .standard)
+              let store = requireStore(id: request.id, on: asker) else { return }
+        guard let chatID = ensureCurrent(key, store: store) else {
+            asker.send(.chatResult(ChatResult(
+                id: request.id, ok: false, code: "provider-error",
+                message: "A saved chat could not be created")))
+            return
+        }
         do {
-            try runtime.restore(chatID)
+            guard let runtime = try runtimeRegistry?.runtime(for: chatID)
+            else { throw ChatQueueRunError.runtimeUnavailable }
             switch request.op {
             case .list:
                 break
@@ -686,6 +709,7 @@ final class ChatWireService {
 
     private enum ChatQueueRunError: Error {
         case pendingChanged
+        case runtimeUnavailable
     }
 
     /// The store, or a served refusal. One place, so every session ask
@@ -904,56 +928,6 @@ final class ChatWireService {
         }
     }
 
-    /// Appends to the current chat's saved transcript, refreshing the
-    /// turns wholesale and the rows by addition.
-    ///
-    /// Best-effort by design: a store that cannot be written must not
-    /// take a live conversation down, so a failure here loses the
-    /// SAVING of a turn and never the turn.
-    private func persist(
-        key: GuestKey, appending rows: [StoredChatRow],
-        turns: [ChatTurn], titledBy prompt: String?
-    ) {
-        guard let store, let id = ensureCurrent(key, store: store) else {
-            return
-        }
-        var transcript = (try? store.loadTranscript(id)) ?? StoredChatTranscript()
-        transcript.rows.append(contentsOf: rows)
-        transcript.turns = turns
-        let runtime = ChatSessionRuntime(store: store, defaults: .standard)
-        do {
-            try runtime.restore(id)
-            try? runtime.replaceTranscriptPreservingQueue(transcript)
-        } catch {
-            _ = try? store.saveTranscript(transcript, for: id)
-        }
-        /* A chat names itself after the first thing said in it, the way
-           the host's own sidebar does — an untouched title only. */
-        if let prompt, let summary = try? store.summary(id),
-            summary.title == ChatStore.untitled {
-            _ = try? store.rename(id, to: String(prompt.prefix(60)))
-        }
-    }
-
-    /// What a finished turn leaves on the page. Tool calls become tool
-    /// rows so a reopened chat still shows the model's hands.
-    private static func rows(from turns: [ChatTurn]) -> [StoredChatRow] {
-        turns.flatMap { turn -> [StoredChatRow] in
-            turn.content.compactMap { content in
-                switch content {
-                case .text(let text):
-                    return StoredChatRow(kind: .model, text: text,
-                                         toolName: nil, toolOK: nil)
-                case .toolCall(let call):
-                    return StoredChatRow(kind: .tool, text: call.name,
-                                         toolName: call.name, toolOK: nil)
-                case .toolResult:
-                    return nil
-                }
-            }
-        }
-    }
-
     private func mintChatRef(_ id: ChatID, key: GuestKey) -> String {
         if let existing = chatRefs[key]?.first(where: { $0.value == id })?.key {
             return existing
@@ -994,8 +968,12 @@ final class ChatWireService {
         _ event: ChatHarnessEvent, key: GuestKey, on asker: Session
     ) {
         guard var turn = active[key] else { return }
+        let runtime = currentChat[key].flatMap {
+            try? runtimeRegistry?.runtime(for: $0)
+        }
         switch event {
         case .delta(let part):
+            runtime?.receiveDelta(part)
             turn.pendingText += part
             active[key] = turn
             // Coalesce: token-sized frames would flood a 68030. Flush
@@ -1012,13 +990,17 @@ final class ChatWireService {
                 }
             }
         case .activity(let line):
+            try? runtime?.reportProviderActivity(line)
             flush(key: key, on: asker)
             remember(line, key: key)
             // Workspace providers report prose but no stable call identity.
             // Keep the typed lifecycle while leaving `call` absent rather
             // than pretending unrelated reports belong to one activity.
             status(line, phase: .running, verb: line, key: key, on: asker)
-        case .toolStarted(let callID, let name, _):
+        case .toolStarted(let callID, let name, let argumentsJSON):
+            try? runtime?.beginTool(
+                callID: ChatCallID(callID), name: name,
+                argumentsJSON: argumentsJSON)
             flush(key: key, on: asker)
             remember("Using \(name)", key: key)
             guard var current = active[key] else { return }
@@ -1029,7 +1011,10 @@ final class ChatWireService {
             active[key] = current
             status("Using \(name)", call: ref, phase: .running,
                    verb: "Using \(name)", key: key, on: asker)
-        case .toolFinished(let callID, let text, _, let isError):
+        case .toolFinished(let callID, let text, let imagePNG, let isError):
+            try? runtime?.finishTool(
+                callID: ChatCallID(callID), text: text,
+                imagePNG: imagePNG, isError: isError)
             guard let current = active[key] else { return }
             let ref = current.callRefs[callID]
             let name = current.callLabels[callID] ?? "Tool"
@@ -1038,6 +1023,7 @@ final class ChatWireService {
                    verb: "Using \(name)",
                    outcome: isError ? text : nil, key: key, on: asker)
         case .skillLoaded(let name):
+            try? runtime?.loadSkill(name)
             /* Recorded so the NEXT turn's system prompt carries the
                body; this turn already read it as the tool result. */
             var loaded = loadedSkills[key] ?? []
@@ -1061,12 +1047,12 @@ final class ChatWireService {
             var conversation = conversations[key] ?? []
             conversation.append(contentsOf: outcome.appended)
             conversations[key] = conversation
-            /* Saved at the END of the turn, and only the answer text:
-               the rows are what a page draws, the turns are what the
-               model is re-sent, and both halves are needed because
-               either alone loses something (ChatStore's own rule). */
-            persist(key: key, appending: Self.rows(from: outcome.appended),
-                    turns: conversation, titledBy: nil)
+            try? runtime?.finish(
+                ok: outcome.ok, code: outcome.code,
+                message: outcome.message)
+            if let runtime {
+                conversations[key] = runtime.projection.providerTurns
+            }
             result(
                 ChatResult(
                     id: turn.requestID, ok: outcome.ok,

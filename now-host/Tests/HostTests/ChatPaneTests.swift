@@ -242,6 +242,17 @@ final class ChatModelMenuTests: XCTestCase {
 }
 
 final class ChatRewindTests: XCTestCase {
+    private let sessionID = ChatID.mint()
+
+    private func event(
+        _ sequence: UInt64, _ kind: ChatSessionEvent.Kind
+    ) -> ChatSessionEvent {
+        ChatSessionEvent(
+            sessionID: sessionID, turnID: ChatTurnID("turn-\(sequence)"),
+            id: ChatEventID("event-\(sequence)"), sequence: sequence,
+            kind: kind)
+    }
+
     private func transcript() -> [ChatDisplayRow] {
         [
             ChatDisplayRow(id: "prompt-1", kind: .person,
@@ -317,6 +328,41 @@ final class ChatRewindTests: XCTestCase {
         XCTAssertEqual(out?.prompt, "second question")
         XCTAssertEqual(out?.turns.count, 2)
     }
+
+    func testEventRewindPreservesSkillsLoadedBeforeRetriedPrompt() {
+        let events = [
+            event(1, .skillLoaded(name: "classic-mac")),
+            event(2, .userSubmitted(text: "first")),
+            event(3, .assistantFinal(text: "answer")),
+            event(4, .turnFinished),
+            event(5, .userSubmitted(text: "again")),
+            event(6, .assistantFinal(text: "replacement")),
+        ]
+
+        let out = ChatRewind.toLastPrompt(events: events)
+
+        XCTAssertEqual(out?.prompt, "again")
+        XCTAssertEqual(out?.events.map(\.sequence), [1, 2, 3, 4])
+        XCTAssertEqual(
+            ChatSessionProjection(events: out?.events ?? []).loadedSkills,
+            ["classic-mac"])
+    }
+
+    func testEventRewindDropsSkillsLoadedAfterEditedPrompt() {
+        let events = [
+            event(1, .skillLoaded(name: "keep")),
+            event(2, .userSubmitted(text: "edit me")),
+            event(3, .skillLoaded(name: "drop")),
+            event(4, .assistantFinal(text: "answer")),
+        ]
+
+        let out = ChatRewind.toPrompt(id: "event-2", events: events)
+
+        XCTAssertEqual(out?.prompt, "edit me")
+        XCTAssertEqual(
+            ChatSessionProjection(events: out?.events ?? []).loadedSkills,
+            ["keep"])
+    }
 }
 
 final class ChatToolTitleTests: XCTestCase {
@@ -362,5 +408,27 @@ final class ChatScrollStateTests: XCTestCase {
         state.appended(rows: 1)
         state.showLatest()
         XCTAssertEqual(state, ChatScrollState(mode: .following))
+    }
+
+    func testAppendedRowWhoseTextAlsoChangesCountsOnce() {
+        let prior = ChatTranscriptObservation([
+            ChatDisplayRow(id: "one", kind: .model, text: "old"),
+        ])
+        let next = ChatTranscriptObservation([
+            ChatDisplayRow(id: "one", kind: .model, text: "old"),
+            ChatDisplayRow(id: "two", kind: .model, text: "new"),
+        ])
+        XCTAssertEqual(next.unseenUnits(since: prior), 1)
+    }
+
+    func testExistingTailTextChangeStillCountsOnce() {
+        let prior = ChatTranscriptObservation([
+            ChatDisplayRow(id: "one", kind: .model, text: "a"),
+        ])
+        let next = ChatTranscriptObservation([
+            ChatDisplayRow(id: "one", kind: .model, text: "ab"),
+        ])
+        XCTAssertEqual(next.unseenUnits(since: prior), 1)
+        XCTAssertEqual(next.unseenUnits(since: next), 0)
     }
 }

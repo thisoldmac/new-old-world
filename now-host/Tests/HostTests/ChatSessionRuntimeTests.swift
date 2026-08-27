@@ -84,7 +84,7 @@ final class ChatSessionRuntimeTests: XCTestCase {
         try first.persistBoundary()
 
         let reopened = ChatSessionRuntime(store: store, defaults: defaults())
-        try reopened.restore(chat.id)
+        try reopened.restore(chat.id, recoveringAfterRestart: true)
         XCTAssertEqual(reopened.projection.state, .interrupted)
         XCTAssertEqual(reopened.projection.settledRows.last?.text, "unfinished")
         XCTAssertEqual(reopened.projection.settledRows.last?.activityState,
@@ -108,6 +108,24 @@ final class ChatSessionRuntimeTests: XCTestCase {
         XCTAssertEqual(taken.settings, settings)
         XCTAssertEqual(runtime.projection.providerTurns.last, .user("next"))
         XCTAssertTrue(runtime.projection.queuedPrompts.isEmpty)
+    }
+
+    @MainActor
+    func testRegistryReturnsOneAuthorityForAChat() throws {
+        let store = try ChatStore(root: root())
+        let chat = try store.createChat()
+        let registry = ChatSessionRuntimeRegistry(
+            store: store, defaults: defaults())
+        let pane = try registry.runtime(for: chat.id)
+        let wire = try registry.runtime(for: chat.id)
+
+        XCTAssertTrue(pane === wire)
+        try pane.loadSkill("classic-mac-carbon-ui")
+        _ = try wire.queue("next")
+
+        let replay = ChatSessionProjection(events: try store.loadEvents(chat.id))
+        XCTAssertEqual(replay.loadedSkills, ["classic-mac-carbon-ui"])
+        XCTAssertEqual(replay.queuedPrompts.map(\.text), ["next"])
     }
 
     /// Queue state describes pending work only when no turn is active. A
@@ -159,6 +177,30 @@ final class ChatSessionRuntimeTests: XCTestCase {
         let second = ChatSessionRuntime(store: store, defaults: defaults)
         try second.restore(secondChat.id)
         XCTAssertTrue(second.projection.loadedSkills.isEmpty)
+    }
+
+    func testRetryRewindKeepsPrePromptLoadedSkillsDurably() throws {
+        let store = try ChatStore(root: root())
+        let chat = try store.createChat()
+        let defaults = defaults()
+        let runtime = ChatSessionRuntime(store: store, defaults: defaults)
+        try runtime.restore(chat.id)
+        try runtime.loadSkill("inspect")
+        _ = try runtime.beginTurn(prompt: "first")
+        runtime.receiveDelta("answer")
+        try runtime.finish(ok: true, code: nil, message: nil)
+        _ = try runtime.beginTurn(prompt: "retry this")
+        runtime.receiveDelta("discard me")
+        try runtime.finish(ok: true, code: nil, message: nil)
+
+        XCTAssertEqual(try runtime.rewindToLastPrompt(), "retry this")
+        XCTAssertEqual(runtime.projection.loadedSkills, ["inspect"])
+        XCTAssertEqual(runtime.projection.providerTurns.count, 2)
+
+        let reopened = ChatSessionRuntime(store: store, defaults: defaults)
+        try reopened.restore(chat.id)
+        XCTAssertEqual(reopened.projection.loadedSkills, ["inspect"])
+        XCTAssertEqual(reopened.projection.providerTurns.count, 2)
     }
 
     func testIncrementalRuntimeProjectionMatchesFullReplay() throws {

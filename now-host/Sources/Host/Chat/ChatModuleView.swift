@@ -35,6 +35,26 @@ struct ChatScrollState: Equatable {
     }
 }
 
+struct ChatTranscriptObservation: Equatable {
+    let count: Int
+    let lastID: String?
+    let lastText: String?
+
+    init(_ rows: [ChatDisplayRow]) {
+        count = rows.count
+        lastID = rows.last?.id
+        lastText = rows.last?.text
+    }
+
+    /// A row append can change both count and tail text in the same render.
+    /// Count it as the append, not as an append plus a text update.
+    func unseenUnits(since prior: Self) -> Int {
+        let appended = max(0, count - prior.count)
+        if appended > 0 { return appended }
+        return self == prior ? 0 : 1
+    }
+}
+
 /* The Chat page, fourth pass — the shape a modern harness has settled
    on, in this Mac's own materials.
 
@@ -60,7 +80,7 @@ struct ChatModuleView: View {
     /// Saved chats visible, or the page given over to the conversation.
     @AppStorage("chat.sidebarShown") private var sidebarShown = true
     @State private var scrollState = ChatScrollState()
-    @State private var transcriptCount = 0
+    @State private var transcriptObservation = ChatTranscriptObservation([])
     @State private var focusGeneration = 0
 
     private static let column: CGFloat = 720
@@ -87,7 +107,7 @@ struct ChatModuleView: View {
         }
         .onChange(of: model.selectedChatID) { _ in
             scrollState = ChatScrollState()
-            transcriptCount = model.transcript.count
+            transcriptObservation = ChatTranscriptObservation(model.transcript)
             focusGeneration += 1
         }
     }
@@ -234,13 +254,11 @@ struct ChatModuleView: View {
                         jumpToLatest(proxy)
                     }
                 }
-                .onChange(of: model.transcript.last?.text) { _ in
-                    scrollState.appended(rows: 1)
-                    follow(proxy)
-                }
-                .onChange(of: model.transcript.count) { count in
-                    scrollState.appended(rows: max(0, count - transcriptCount))
-                    transcriptCount = count
+                .onChange(of: ChatTranscriptObservation(model.transcript)) {
+                    observation in
+                    scrollState.appended(rows: observation.unseenUnits(
+                        since: transcriptObservation))
+                    transcriptObservation = observation
                     follow(proxy)
                 }
             }

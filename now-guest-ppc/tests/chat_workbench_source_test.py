@@ -55,4 +55,26 @@ for op in ('"replace"', '"run"'):
 if "chat_turn_begin();" not in queue_fn:
     raise SystemExit("queue run does not enter the normal streaming lifecycle")
 
+result_answer = wire.split("static void chat_result_answer(", 1)[1].split(
+    "static void service_chat", 1
+)[0]
+for required in ("g_chatask.kind == kChatAnswerQueued",
+                 "!now_json_find_bool(reply, \"ok\", 1)",
+                 "id == g_chatask.id",
+                 "g_chatask.pending = false;",
+                 "chat_note(kChatAnswerResult, reply);"):
+    if required not in result_answer:
+        raise SystemExit(
+            "A correlated queue refusal no longer clears the sole ask and "
+            "reaches the ordinary result handler: missing " + required
+        )
+
+result_case = module.split("case kChatAnswerResult:", 1)[1].split(
+    "case kChatAnswerError:", 1
+)[0]
+if "g_queue_run_after_replace = false;" not in result_case:
+    raise SystemExit(
+        "A refused queue replace leaves its run continuation armed"
+    )
+
 print("chat_workbench_source_test: all passed")

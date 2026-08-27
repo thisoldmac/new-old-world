@@ -1226,6 +1226,11 @@ static void chat_note(int kind, const char *reply)
                                        message, sizeof message);
 
         if (parsed && ok) commit_running_queue_prompt();
+        if (g_queue_op != 0) {
+            g_queue_op = 0;
+            g_queue_run_after_replace = false;
+            sync_workbench_controls();
+        }
         chat_transcript_end_answer(&g_transcript);
         if (parsed && !ok) {
             char line[128];

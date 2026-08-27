@@ -3906,7 +3906,14 @@ static void chat_result_answer(const char *reply)
         chat_note(kChatAnswerResult, reply);
         return;
     }
-    if (g_chatask.pending && g_chatask.kind == kChatAnswerResult
+    /* Queue mutation normally answers chat.queued, but a host refusal uses
+       the family's shared chat.result shape. It still settles only the ask
+       whose id it echoes; a late refusal for an older queue operation is
+       stale and cannot release the current slot. */
+    if (g_chatask.pending
+        && (g_chatask.kind == kChatAnswerResult
+            || (g_chatask.kind == kChatAnswerQueued
+                && !now_json_find_bool(reply, "ok", 1)))
         && id == g_chatask.id) {
         g_chatask.pending = false;
         chat_note(kChatAnswerResult, reply);

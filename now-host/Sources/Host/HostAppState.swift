@@ -341,7 +341,8 @@ final class HostAppState: ObservableObject {
             listener: listener,
             artifactApprovals: artifactApprovals,
             mirrorEngines: mirrorEngines,
-            hostIssues: HostProcessIssueProbe.current)
+            hostIssues: HostProcessIssueProbe.current,
+            chatDefaults: defaults)
         agentIntegration = integration
         guestFiles = GuestFilesCommandService(
             listener: listener,

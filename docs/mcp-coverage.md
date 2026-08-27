@@ -1226,7 +1226,7 @@ first, and the gate names the difference.
 
 <!-- derived-doc v1
 sources: contract/asyncapi.yaml now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift
-sources-sha1: 22de41b4590682904a9f7c2c1195ca9230527b2f
+sources-sha1: 7e8d316c630722b9d4040e2a1007176f4132069e
 derive ppc-inbound-types sha256=007850f95acadce1afb985b6b79172402d3b404a25ccf8f774a232b999d9823e lines=63 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
@@ -1495,4 +1495,5 @@ rederived: 2026-08-26T21:24:30-0400 a7cb4b94 unchanged
 rederived: 2026-08-26T21:28:22-0400 fbe35083 unchanged
 rederived: 2026-08-26T21:41:48-0400 2202e09b disposition-census 3->3
 rederived: 2026-08-26T21:52:09-0400 5830e8fb unchanged
+rederived: 2026-08-26T22:36:55-0400 246c28c5 sources
 -->

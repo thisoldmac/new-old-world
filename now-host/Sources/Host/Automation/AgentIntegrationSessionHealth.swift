@@ -49,6 +49,10 @@ final class AgentIntegrationHostAdapter {
     /// three faces: what an agent lists here is what the person sees in
     /// the sidebar and what the classic machine can open.
     private let chatStore: ChatStore?
+    /// Shared with the Chat module when this adapter owns the store. Notes
+    /// appended through local automation therefore join the same event log as
+    /// page and wire mutations rather than projecting and rewriting it.
+    let chatSessionRegistry: ChatSessionRuntimeRegistry?
     private lazy var processControl = AgentIntegrationProcessControl(
         listener: listener,
         currentSessionID: { [unowned self] in connectedSessionID() },
@@ -221,6 +225,7 @@ final class AgentIntegrationHostAdapter {
         hostIssues: @escaping () -> [AgentIntegrationHostIssue] = { [] },
         projectStore: ProjectStore? = try? ProjectStore(),
         chatStore: ChatStore? = try? ChatStore(),
+        chatDefaults: UserDefaults = .standard,
         developmentEnvironmentOverride:
             (() async -> AgentIntegrationGuestRowReportResult)? = nil
     ) {
@@ -240,6 +245,9 @@ final class AgentIntegrationHostAdapter {
         self.hostIssues = hostIssues
         self.projectStore = projectStore
         self.chatStore = chatStore
+        self.chatSessionRegistry = chatStore.map {
+            ChatSessionRuntimeRegistry(store: $0, defaults: chatDefaults)
+        }
         self.developmentEnvironmentOverride = developmentEnvironmentOverride
     }
 
@@ -344,7 +352,6 @@ final class AgentIntegrationHostAdapter {
                 return .init(chat: Self.summary(
                     try chatStore.move(chatID!, to: projectID)))
             case .append:
-                var transcript = try chatStore.loadTranscript(chatID!)
                 /* Appended as a NOTE, not as the model. A note is what
                    the page draws for something neither the person nor
                    the model said, and an agent's message is exactly
@@ -353,11 +360,14 @@ final class AgentIntegrationHostAdapter {
                    is also deliberately NOT added to `turns`, so the next
                    model turn is not re-sent an agent's aside as if the
                    assistant had said it. */
-                transcript.rows.append(StoredChatRow(
-                    kind: .note, text: request.text!,
-                    toolName: nil, toolOK: nil))
+                guard let runtime = try chatSessionRegistry?.runtime(
+                    for: chatID!) else {
+                    throw ChatStoreError.unavailable(
+                        "The chat event runtime is unavailable.")
+                }
+                try runtime.addNote(request.text!)
                 return .init(chat: Self.summary(
-                    try chatStore.saveTranscript(transcript, for: chatID!)))
+                    try chatStore.summary(chatID!)))
             }
         } catch {
             return .unavailable(.init(
