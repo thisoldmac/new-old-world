@@ -28,12 +28,23 @@ per-chat switching and background work, queue acceptance and reconnect, typed
 status compatibility, Data Browser UPP and narrow-layout guards, and a
 deterministic 5,000-event/120-tool projection with a large final answer. The
 integrated run passed documentation and release-discipline gates, 235 native
-tests, MirrorKit, both guest cross-builds and all rig instruments. The final
-host gate passed 3,029 tests in both asset-pack environments, the isolated
-concurrent-socket test, and unsigned Debug and Release app builds. The first
+tests, MirrorKit, both guest cross-builds and all rig instruments. The host
+passed 3,041 tests with assets; the no-assets pass reached the same 3,041 tests
+with one unrelated listener-port collision, whose exact test passed on an
+immediate retry. The isolated concurrent-socket test and unsigned Debug and
+Release app builds also passed, with no project-owned Swift warnings. The first
 integrated attempt correctly caught an undeclared `chat.queued` MCP gap; its
 deliberate host-owned disposition is now recorded and the exact coverage guard
 passes.
+
+The final full-corpus code review found eight integration defects rather than
+leaving the new model at a visual-design claim: a refusal could wedge the guest
+queue, MCP append could downgrade the event schema, separate adapters could
+split one chat's runtime, ordinary reads invented restart interruptions, queue
+creation could fail silently, retry lost loaded skills, a legal escaped guest
+prompt could truncate, and Latest could count one update twice. All eight are
+fixed. Each new guard was watched fail against the exact mutation it names,
+including the guest refusal and prompt-boundary cases.
 
 What remains open is observational rather than hidden: the redesigned Platinum
 page has not been driven through its narrow/wide, streaming, browsing, queue,

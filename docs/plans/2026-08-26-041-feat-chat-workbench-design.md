@@ -15,6 +15,15 @@ execution: code
 - [x] Platinum guest shell and bounded queue projection
 - [x] MLTE experiment and fallback adjudication (QuickDraw ring retained)
 - [x] Evaluation corpus, documentation, and integrated verification
+- [x] Full-corpus code review, eight follow-up fixes, and exact mutation checks
+
+The implementation is complete on `docs/chat-workbench-design`. Automated
+evidence establishes **Tested**, not emulator- or metal-verified: all native
+and guest-build stages passed; 3,041 host tests passed with assets; the
+no-assets pass had one transient listener-port collision whose exact retry
+passed; and the app built unsigned in Debug and Release with no project-owned
+Swift warnings. Emulator, PowerBook, and human interaction passes remain the
+explicit landing evidence described below.
 
 <!-- now-doc-provenance: generated reviewed=false -->
 
