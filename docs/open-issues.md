@@ -23,7 +23,9 @@ A new chat returned a skills list and a real Codex reply. A prompt queued
 during an active turn and the host recorded its subsequent submission and
 completion. The final screen capture failed. Both the application and resident
 connections timed out, and the machine stopped responding to ping. The cause
-is unknown. Do not infer successful reconnect or replay from the saved turn.
+is unknown. After a PowerBook reboot and a separate host restart, the guest
+connected again. The saved conversation returned all six rows, including
+the queued turn's reply. This does not establish in-flight turn recovery.
 
 The empty transcript could still say it was waiting after models arrived.
 The status area overlapped Latest and Cancel Queue, and restoring a one-line
@@ -35,8 +37,16 @@ the editor and empty transcript when their contents change. On a fresh
 Mac OS 9.1 boot, guest `1555f7e3c372` showed the ready message, restored
 prompt and complete Cancel Queue title at 800 by 600 with a fixture peer.
 
-Still open are hardware retesting of the redraws, switching and reconnect
-under load, selection and Copy, Latest, narrow layouts and the old-host
+The same build on the Wallstreet showed the ready message and six models.
+Both development tools were available and the catalog answered. A Console
+prompt queued in Chat mode appeared in the Workshop editor and status line
+with the full Cancel Queue button. Activating it cleared both and hid the
+button. The host recorded only a queue and cancellation for that test.
+The remote control action itself returned an unknown outcome, so the
+screen and persisted events were necessary to establish its effect.
+
+Still open are switching and reconnect under load, selection and Copy,
+Latest, narrow layouts, extra blank chats in the roster and the old-host
 compatibility pass. The host suites exercise lazy migration, interruption,
 queue refusal, replacement and reconnect. Older hosts expect rows and turns
 and cannot decode an event-only transcript. Keep a pre-upgrade backup.
