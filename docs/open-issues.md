@@ -21,8 +21,11 @@ to the pinned conversation. No turn was sent into an active desktop thread.
 
 The previous guest build `dac9cfb4da40` passed an emulated Chat round trip
 with a scripted peer. The automatic open on a blank page was added after
-that run. One physical connection went silent and expired during testing.
-The cause is unknown. Reconnecting requires sharing again. Concurrent
+that run. Two physical connections went silent and expired during testing.
+The second stall prevented a physical recheck of the final host-side
+line wrapping change. The connection had previously carried history,
+a completion, file work and page navigation. No cause has been isolated.
+Reconnecting requires sharing again. Concurrent
 desktop writers, interrupted tool recovery, and an exhaustive sweep of
 other projects remain unverified. The LAN link remains plaintext.
 
