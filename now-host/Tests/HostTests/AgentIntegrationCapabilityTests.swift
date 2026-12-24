@@ -139,6 +139,35 @@ final class AgentIntegrationCapabilityTests: XCTestCase {
                        ["development-run"])
     }
 
+    func testLateHelpAndCachedNamesCannotCrossSessions() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer { guest.connection.cancel(); listener.stop() }
+        var session = UUID()
+        let ledger = AgentIntegrationCapabilityLedger(
+            listener: listener, currentSessionID: { session })
+
+        // Roll the identity while the old help request is still on the wire.
+        installPartialGuest(on: guest, commands: ["old-command"], serves: [])
+        let answer = guest.onMessage
+        guest.onMessage = { message in
+            if case .commandRequest = message { session = UUID() }
+            answer?(message)
+        }
+        guard case .guestUnavailable = await ledger.report() else {
+            return XCTFail("Late help produced a report for a retired session")
+        }
+        installPartialGuest(on: guest, commands: ["development"], serves: [])
+        let next = try capabilities(await ledger.report())
+        XCTAssertEqual(next.sessionID, session)
+        XCTAssertEqual(next.commandTable, ["development"])
+
+        session = UUID()
+        installPartialGuest(on: guest, commands: ["help"], serves: [])
+        let olderGuest = try capabilities(await ledger.report())
+        XCTAssertEqual(olderGuest.commandTable, ["help"])
+        XCTAssertEqual(state(olderGuest, tool: "now_development_environment"), .unavailable)
+    }
+
     // MARK: - The partial guest
 
     /// The case the whole arc exists for: a guest implementing a small part
