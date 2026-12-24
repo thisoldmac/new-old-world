@@ -216,7 +216,7 @@ What each guest does when the host sends it. ✅ served · ❌ not served.
 | `chat.catalog` / `chat.delta` / `chat.status` / `chat.result` / `chat.roster` / `chat.transcript` / `chat.projectroster` / `chat.skillroster` / `chat.queued` | ✅ | ❌ | the ASKER's half of the chat family (contract `guestAsksChat`): the PPC guest SENDS `chat.models` / `chat.send` / `chat.cancel` / `chat.reset` / `chat.queue` — from its Chat page and its console `chat` / queue verbs — and consumes these as answers; the host serves the family from its harness (`ChatWireService`). `chat.models` is TWO asks in one message and `chat.catalog` two answer shapes: without a provider it lists providers; with one it pages that provider's models (cursor/more, asked lazily on selection), each row carrying a HOST-MINTED `ref` that `chat.send` and `chat.queue` return — a provider's model name never crosses the wire. The host owns the single pending prompt and its stamped settings; `chat.queued` is its bounded projection after list, replace, or cancel. Like cloud, its subject is the host's own model harness, so this row can never grow guest-SERVING ticks. 68K never asks, deliberately: the page is PPC-only and the family is a luxury a 384 KB partition does not buy |
 | `host.shown` | ✅ | ❌ | the ASKER's half of the host-surface family (contract `guestAsksHostSurface`): the PPC guest SENDS `host.show` — from the Mirror page's button and its console-only `showmirror` verb — and consumes this as the answer; the host serves it (`HostSurfaceService.swift`), opening its own Mirror window. Like cloud and chat, the subject is a surface on the HOST, so this row can never grow guest-SERVING ticks. **NOW-68K neither asks nor serves, and that is out of scope rather than decided** — nothing about a 68030 makes the ask impossible, and a NOW-68K that grew a Mirror page would want it |
 | `preview.begin` / `preview.end` | ✅ | ❌ | the photo preview's transfer bracket, answering the PPC guest's own `cloud.preview`: raw indexed rows the HOST already dithered, landed in the iCloud page's pane by one CopyBits. Asker's half again — no guest will ever serve it |
-| `update.offer` | ✅ | ❌ | the host-owned updater's publication half. PPC consumes the offer, compares release version and exact build, and may SEND `update.request`; it later SENDS `update.result` after the existing `file.*` transfer and local install. NOW-68K implements none of the family |
+| `update.offer` | ✅ | ❌ | the host-owned updater's publication half. PPC consumes the offer, compares release version and exact build, and may SEND `update.request`; it later SENDS `update.result` after the existing `file.*` transfer and local install. PPC advertises `hello.updateRelaunch` for optional app relaunch after installation. NOW-68K implements none of the family |
 
 PPC handles **63** inbound types; NOW-68K handles **25**. Both numbers
 are copied from the `derived-doc` block at the foot rather than counted
@@ -1389,7 +1389,7 @@ moved; the hash is the receipt, not the point.
 
 <!-- derived-doc v1
 sources: now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c contract/asyncapi.yaml now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c
-sources-sha1: e55d3b3a2f6210e4fa3f8349aa706da3633e8864
+sources-sha1: 561f66f0c8a54e8bb1416c28ce127e941c51623b
 derive ppc-inbound-types sha256=007850f95acadce1afb985b6b79172402d3b404a25ccf8f774a232b999d9823e lines=63 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
@@ -1672,4 +1672,5 @@ rederived: 2026-08-26T22:36:54-0400 246c28c5 unchanged
 rederived: 2026-08-26T22:55:26-0400 8b5799b1 unchanged
 rederived: 2026-08-26T23:01:33-0400 66f63c20 unchanged
 rederived: 2026-12-24T15:34:28-0500 007f797f unchanged
+rederived: 2026-12-24T16:07:15-0500 1d468d4b sources
 -->

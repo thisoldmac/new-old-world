@@ -402,7 +402,10 @@ private struct GuestUpdateSection: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .fill(Color(nsColor: .controlBackgroundColor)))
         .alert(confirmationTitle, isPresented: confirmationPresented) {
-            Button("Replace", role: .destructive, action: installConfirmed)
+            Button("Replace", role: .destructive) { installConfirmed() }
+            if confirmation == .application && model.supportsUpdateRelaunch(for: row) {
+                Button("Install and Relaunch") { installConfirmed(relaunch: true) }
+            }
             Button("Cancel", role: .cancel) { confirmation = nil }
         } message: {
             Text(confirmationMessage)
@@ -431,15 +434,20 @@ private struct GuestUpdateSection: View {
             return "The current Extension moves to the Trash. The new one "
                 + "takes effect after the guest Mac restarts."
         }
+        if model.supportsUpdateRelaunch(for: row) {
+            return "The old app stays in the Trash for recovery. Replace leaves "
+                + "it running. Install and Relaunch closes it and checks that "
+                + "the new build reconnects. Save your work first."
+        }
         return "The running guest app moves to the Trash and the new copy "
             + "takes its place. Quit and relaunch it after installation "
             + "finishes."
     }
 
-    private func installConfirmed() {
+    private func installConfirmed(relaunch: Bool = false) {
         guard let component = confirmation else { return }
         confirmation = nil
-        model.installUpdate(for: row, component: component)
+        model.installUpdate(for: row, component: component, relaunch: relaunch)
     }
 }
 

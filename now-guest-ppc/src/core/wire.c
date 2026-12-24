@@ -243,6 +243,7 @@ static struct {
        old file executing from the Trash. Keep the link alive so both Macs
        can say what remains: quit this instance, then launch NOW again. */
     Boolean relaunch_required;
+    Boolean relaunch;
     /* The new INIT is on disk, while the old table necessarily remains
        active until a cold boot. Keep this distinct from `pending`: the
        transfer is over, and offering the button again would install the
@@ -258,8 +259,10 @@ static struct {
 static void update_transfer_reset(void)
 {
     Boolean restart_required = g_update.restart_required;
+    Boolean relaunch_required = g_update.relaunch_required;
     memset(&g_update, 0, sizeof g_update);
     g_update.restart_required = restart_required;
+    g_update.relaunch_required = relaunch_required;
 }
 
 static unsigned long wide_delta_us(const UnsignedWide *then,
@@ -847,7 +850,7 @@ static void send_hello(void)
     snprintf(json, sizeof json,
              "{\"type\":\"hello\",\"contract\":%d,\"side\":\"guest\","
              "\"version\":\"%s\",\"build\":\"%s\","
-             "\"mirrorTransfer\":true,\"agent\":\"%s\","
+             "\"mirrorTransfer\":true,\"updateRelaunch\":true,\"agent\":\"%s\","
              "\"name\":\"%s\",\"os\":\"%s\"%s,"
              "\"machine\":{\"id\":%ld,\"model\":\"%s\"},\"chunk\":%d}",
              kNowContractRevision, PRODUCT_VERSION, now_build_stamp(),
@@ -5054,7 +5057,7 @@ static Boolean wire_busy(void)
 }
 
 int now_wire_update_request(NowUpdateComponent component,
-                            Boolean allow_unsigned,
+                            Boolean allow_unsigned, Boolean relaunch,
                             char *err, long cap)
 {
     NowUpdateOffer offer;
@@ -5072,6 +5075,14 @@ int now_wire_update_request(NowUpdateComponent component,
                  now_update_component_name(component));
         return -1;
     }
+    if (relaunch && (component != kNowUpdateApplication || !allow_unsigned)) {
+        snprintf(err, (size_t)cap, "Relaunch needs an approved app update");
+        return -1;
+    }
+    if (component == kNowUpdateApplication && g_update.relaunch_required) {
+        snprintf(err, (size_t)cap, "Relaunch the installed application first");
+        return -1;
+    }
     if (!offer.signed_artifact && !allow_unsigned) {
         snprintf(err, (size_t)cap,
                  "Unsigned updates require confirmation in Connections");
@@ -5085,6 +5096,7 @@ int now_wire_update_request(NowUpdateComponent component,
     g_update.pending = true;
     g_update.id = g.offer_seq;
     g_update.component = component;
+    g_update.relaunch = relaunch;
     snprintf(g_update.build, sizeof g_update.build, "%s", offer.build);
     snprintf(json, sizeof json,
              "{\"type\":\"update.request\",\"id\":%ld,"
@@ -5980,7 +5992,8 @@ static void finish_put(const char *reply)
         const char *component = now_update_component_name(
             g_put.update_component);
         const char *action = g_put.update_component == kNowUpdateApplication
-            ? "relaunch-required" : "restart-required";
+            ? (g_update.relaunch ? "relaunch" : "relaunch-required")
+            : "restart-required";
         Boolean extension_update =
             g_put.update_component == kNowUpdateExtension;
 
@@ -6006,6 +6019,7 @@ static void finish_put(const char *reply)
             }
         }
         if (!now_update_install(g_put.update_component, &g_put.rx.final,
+                                g_update.relaunch,
                                 install_reason, sizeof install_reason)) {
             char esc[240];
 
@@ -6040,7 +6054,8 @@ static void finish_put(const char *reply)
         }
         g_update.pending = false;
         note_shot(g_put.update_component == kNowUpdateApplication
-                  ? "Update installed - quit and relaunch NOW"
+                  ? (g_update.relaunch ? "Update installed - relaunching"
+                                       : "Update installed - quit and relaunch NOW")
                   : "Extension installed - restart this Mac");
         return;
     }

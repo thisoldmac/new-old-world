@@ -678,7 +678,7 @@ int main(void)
                 "odoc: no handler UPP; Finder icon drops will not answer");
     }
 
-    while (g_running) {
+    while (g_running && !now_update_relaunch_pending()) {
         /* WATCHED, NOT READ. Cross-application stacking order exists
            nowhere to be asked for on this machine - each application has
            its own WindowList - so it is reconstructed from the order
@@ -842,6 +842,11 @@ int main(void)
     workshop_close(true);   /* quit teardown: records open iff it existed */
 
     now_log(kLogInfo, "app", "quit: clean");
+    OSErr launch_error = now_update_relaunch();
+    if (launch_error != noErr) {
+        now_log(kLogWarn, "update", "LaunchApplication failed (%d)",
+                (int)launch_error);
+    }
     now_log_close();
     return 0;
 }

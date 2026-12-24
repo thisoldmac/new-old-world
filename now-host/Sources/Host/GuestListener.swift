@@ -965,6 +965,10 @@ final class GuestListener: ObservableObject {
             installedBuild: installedBuild)
     }
 
+    func supportsUpdateRelaunch(_ key: GuestKey) -> Bool {
+        activeKey == key && sessions[key]?.updateRelaunch == true
+    }
+
     /// The host-side human update action. It addresses the active session
     /// explicitly and never turns an unknown/current/older artifact into an
     /// install. The guest binds the command back to the exact offer before
@@ -972,6 +976,7 @@ final class GuestListener: ObservableObject {
     func installUpdate(_ component: UpdateProvider.Component,
                        for key: GuestKey,
                        installedVersion: String?, installedBuild: String?,
+                       relaunch: Bool = false,
                        completion: @escaping (CommandResult) -> Void) {
         guard activeKey == key, sessions[key] != nil else {
             completion(.init(
@@ -989,10 +994,20 @@ final class GuestListener: ObservableObject {
                              message: "No different validated build is available.")))
             return
         }
-        runCommand("update", typed: [
+        var args: [String: CommandArg] = [
             "component": .text(component.rawValue),
             "hostApproved": .flag(true),
-        ], completion: completion)
+        ]
+        if relaunch {
+            guard component == .application, supportsUpdateRelaunch(key) else {
+                completion(.init(id: 0, ok: false, error: .init(
+                    code: "relaunch-unavailable",
+                    message: "This update requires a manual relaunch.")))
+                return
+            }
+            args["relaunch"] = .flag(true)
+        }
+        runCommand("update", typed: args, completion: completion)
     }
 
     /// **The bound, and why it is this one.**

@@ -192,6 +192,7 @@ final class Session {
     /// Set from the peer's hello. Nil is deliberately distinct from true:
     /// older guests ignore Mirror descriptors and must not receive them.
     private(set) var mirrorTransfer: Bool?
+    private(set) var updateRelaunch = false
     /// What a guest that sent no name is called. One constant, because
     /// GuestKey folds by it too and a second spelling would let an
     /// unnamed guest be admitted twice under two different keys.
@@ -1965,6 +1966,7 @@ final class Session {
         }
         helloed = true
         mirrorTransfer = hello.mirrorTransfer
+        updateRelaunch = hello.updateRelaunch == true
         /* **What a resident channel is associated BY.** Not the minted
            GuestID: `mintSessionKey` deliberately hands a second dial from
            a live name+address a DIFFERENT machine id (the emulator

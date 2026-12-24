@@ -375,20 +375,15 @@ final class ConnectionsModel: ObservableObject {
         let component: UpdateProvider.Component
     }
 
-    /// The build this Mac told a machine to install, kept from the moment
-    /// `installUpdate` sends the command until some later connection from
-    /// the SAME machine reports it, or until a fresh install for the same
-    /// machine and component replaces the target.
-    ///
-    /// It exists because `update.result` carries `ok` and `action`
-    /// (`relaunch-required`/`restart-required`) but no build — the contract
-    /// is explicit that an application install "remains connected" running
-    /// the OLD code "until the person quits and relaunches it", so this
-    /// side cannot infer completion from the result alone. Deliberately
-    /// NOT cleared on disconnect: the disconnect is what a real relaunch
-    /// looks like from here, and the only proof of one is the reconnect
-    /// this key is waiting to compare against.
-    private var pendingRelaunches: [MachineUpdateKey: String] = [:]
+    /// The install result carries no build. Only a different session of
+    /// this machine can confirm the replacement, even if the result was
+    /// lost as the installing process exited.
+    private struct ActivationTarget {
+        let build: String
+        let previousSession: UUID
+        let automatic: Bool
+    }
+    private var pendingRelaunches: [MachineUpdateKey: ActivationTarget] = [:]
     /// Bytes in over bytes promised, while an install is in flight — the
     /// same `captureProgress` bus Screenshots reads (`.transferProgressed`/
     /// `.transferEnded`), which is shared across every transfer kind on
@@ -673,8 +668,14 @@ final class ConnectionsModel: ObservableObject {
             installedBuild: installed.1)
     }
 
+    func supportsUpdateRelaunch(for row: ConnectionRow) -> Bool {
+        guard let key = row.key else { return false }
+        return listener.supportsUpdateRelaunch(key)
+    }
+
     func installUpdate(for row: ConnectionRow,
-                       component: UpdateProvider.Component) {
+                       component: UpdateProvider.Component,
+                       relaunch: Bool = false) {
         guard let guest = row.key else { return }
         let key = UpdateKey(guest: guest, component: component)
         pendingUpdates.insert(key)
@@ -686,7 +687,9 @@ final class ConnectionsModel: ObservableObject {
         if case .replacement(let offer) = updateAvailability(
             for: row, component: component) {
             pendingRelaunches[MachineUpdateKey(
-                machine: guest.machine, component: component)] = offer.build
+                machine: guest.machine, component: component)] = ActivationTarget(
+                    build: offer.build, previousSession: guest.session,
+                    automatic: relaunch)
         }
         armUpdateWatchdog(key)
         let installed = component == .application
@@ -694,7 +697,7 @@ final class ConnectionsModel: ObservableObject {
             : (row.extensionVersion, row.extensionBuild)
         listener.installUpdate(
             component, for: guest, installedVersion: installed.0,
-            installedBuild: installed.1) { [weak self] result in
+            installedBuild: installed.1, relaunch: relaunch) { [weak self] result in
                 guard let self, !result.ok else { return }
                 self.clearUpdateWatchdog(key)
                 self.pendingUpdates.remove(key)
@@ -807,19 +810,11 @@ final class ConnectionsModel: ObservableObject {
         }
     }
 
-    /// The honest sentence for one pending install: confirmed by a matching
-    /// build on the machine's CURRENT connection, or plainly not yet — never
-    /// silence, and never a claim this Mac cannot back with the guest's own
-    /// word. The contract is explicit that installing an application never
-    /// relaunches it and installing an extension never restarts the Mac
-    /// (`update.result.action` is `relaunch-required`/`restart-required`,
-    /// not `relaunch`/`restarted`), so "installed" and "running the new
-    /// build" are two different facts and this says which one is true.
     private func relaunchNotice(machine: GuestID,
                                 component: UpdateProvider.Component)
         -> String {
         let key = MachineUpdateKey(machine: machine, component: component)
-        guard let targetBuild = pendingRelaunches[key] else {
+        guard let target = pendingRelaunches[key] else {
             return component == .application
                 ? "Installed. Quit NOW on the guest, then launch it again."
                 : "Installed. Restart the guest Mac to activate it."
@@ -827,13 +822,18 @@ final class ConnectionsModel: ObservableObject {
         if let guest = listener.guests.first(where: { $0.id == machine }) {
             let reported = component == .application
                 ? guest.build : guest.extensionBuild
-            if let reported, reported == targetBuild {
+            if guest.key.session != target.previousSession, reported == target.build {
                 pendingRelaunches.removeValue(forKey: key)
                 return component == .application
                     ? "Relaunched — the installed build is now running."
                     : "Restarted — this Mac now reports the installed "
                         + "NOW Extension."
             }
+        }
+        let targetBuild = target.build
+        if target.automatic {
+            return "Waiting for build \(targetBuild.prefix(12)) to reconnect. "
+                + "If it doesn’t return, open New Old World on the guest."
         }
         switch component {
         case .application:

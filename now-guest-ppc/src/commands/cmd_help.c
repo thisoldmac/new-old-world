@@ -16,7 +16,7 @@ static const char *const d_help[] = {
 static const char *const d_update[] = {
     "  With no argument, shows the exact app and extension",
     "  builds the connected Mac has published. application",
-    "  installs then relaunches; extension installs separately",
+    "  installs with optional relaunch in Connections. Extension",
     "  and requires a cold restart. Unsigned development builds",
     "  are named as such before anything is requested.",
     NULL

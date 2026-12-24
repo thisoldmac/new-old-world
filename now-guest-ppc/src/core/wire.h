@@ -54,7 +54,7 @@ Boolean conn_is_connected(void);
 /* Host-owned update publication. The offer is read-only until one of these
    is called by the Connections page or the shared `update` command. */
 int now_wire_update_request(NowUpdateComponent component,
-                            Boolean allow_unsigned,
+                            Boolean allow_unsigned, Boolean relaunch,
                             char *err, long cap);
 Boolean now_wire_update_pending(NowUpdateComponent *component);
 Boolean now_wire_update_relaunch_required(void);

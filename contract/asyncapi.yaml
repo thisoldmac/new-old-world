@@ -444,8 +444,10 @@ operations:
       the ordinary file.offer/file.accept/bulk/file.end lane, with purpose
       update.application or update.extension and SHA-256 over the exact
       MacBinary stream. The guest sends update.result after installation,
-      not merely after download. Applications remain connected and report
-      relaunch-required; extensions require a cold restart. NOW-68K does not
+      not merely after download. Applications report relaunch-required
+      by default. An explicit application relaunch reports relaunch before
+      normal teardown. Only a new session on the same machine with the
+      exact offered build confirms activation. Extensions require a cold restart. NOW-68K does not
       implement this additive family.
   hostExecutesLine:
     action: receive
@@ -2001,6 +2003,11 @@ components:
             identity, as carried by the resident table ABI. It is compared
             with the prefix of an offered full build identity. Absent stays
             unknown and is never inferred from extensionVersion.
+        updateRelaunch:
+          type: boolean
+          description: >
+            A guest advertising true accepts the optional relaunch flag on
+            the update command. Absence means manual relaunch only.
         mirrorTransfer:
           type: boolean
           description: >
@@ -6305,14 +6312,21 @@ components:
         Reads the exact application and extension builds the connected host
         has published. With `application` or `extension`, asks for that
         offered build; download, verification, installation and the terminal
-        update.result remain one guest-owned operation. The application
-        remains running from its trashed rollback copy after replacement and
-        reports relaunch-required. An extension install reports
+        update.result remain one guest-owned operation. The application keeps its rollback
+        copy in the Trash. Unless the person chooses relaunch, it stays
+        running and reports relaunch-required. An extension install reports
         restart-required and never restarts the Mac itself.
       args:
         type: object
         properties:
           component: { enum: [application, extension] }
+          relaunch:
+            type: boolean
+            description: >
+              Omitted or false keeps the current process running. True requires
+              application, hostApproved and a guest advertising updateRelaunch.
+              After successful installation the guest reports relaunch and
+              starts the installed copy after teardown. No preference persists.
           hostApproved:
             type: boolean
             description: >

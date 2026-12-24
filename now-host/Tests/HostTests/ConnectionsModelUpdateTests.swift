@@ -5,15 +5,8 @@ import XCTest
 
 /// Whether the Connections page tells the truth about an installed update.
 ///
-/// The contract is explicit that installing an application never relaunches
-/// it — the guest "remains connected" reporting `relaunch-required`, and the
-/// person has to quit and launch it again — and installing an extension
-/// never restarts the Mac. A host that says "Installed." and stops talking
-/// is indistinguishable from a host that confirmed the new build is
-/// running, and on 2026-08-15 that ambiguity cost a metal round: a guest
-/// update was applied, nobody relaunched, and the next round metal-tested
-/// the OLD build believing it new. These guards are the reconnect-fingerprint
-/// check that replaces the one-shot "Installed." text.
+/// Manual and automatic installs both need a new session reporting the
+/// offered build. Neither the command ACK nor update.result proves it.
 final class ConnectionsModelUpdateTests: XCTestCase {
     private var root: URL!
 
@@ -75,7 +68,7 @@ final class ConnectionsModelUpdateTests: XCTestCase {
     /// FakeGuest connected reporting the old one, and the model driving it —
     /// the shared prefix every test below needs before it can install.
     @MainActor
-    private func connectedRig() async throws
+    private func connectedRig(relaunch: Bool = false) async throws
         -> (listener: GuestListener, guest: FakeGuest, model: ConnectionsModel) {
         let provider = try applicationProvider()
         let listener = GuestListener(
@@ -90,7 +83,7 @@ final class ConnectionsModelUpdateTests: XCTestCase {
         guest.start()
         try guest.send(.hello(.init(
             contract: Contract.revision, side: "guest", version: "0.1.0",
-            build: Self.oldBuild, name: "PowerBook 1400c", os: "9.1",
+            build: Self.oldBuild, updateRelaunch: relaunch ? true : nil, name: "PowerBook 1400c", os: "9.1",
             chunk: 8192)))
         try await waitUntil("guest connected") { listener.activeKey != nil }
 
@@ -98,6 +91,57 @@ final class ConnectionsModelUpdateTests: XCTestCase {
                                      resolve: { _ in nil })
         model.refresh()
         return (listener, guest, model)
+    }
+
+    @MainActor
+    func testOldGuestRefusesAutomaticInstallBeforeSending() async throws {
+        let (listener, guest, model) = try await connectedRig()
+        defer { guest.connection.cancel(); listener.stop() }
+        let row = try XCTUnwrap(model.snapshot.driving)
+        XCTAssertFalse(model.supportsUpdateRelaunch(for: row))
+        model.installUpdate(for: row, component: .application, relaunch: true)
+        XCTAssertFalse(model.updateIsPending(for: row, component: .application))
+        XCTAssertFalse(model.isAwaitingRelaunch(for: row, component: .application))
+    }
+
+    @MainActor
+    func testAutomaticUpdateWaitsThroughWrongBuild() async throws {
+        let (listener, guest, model) = try await connectedRig(relaunch: true)
+        defer { listener.stop() }
+        let row = try XCTUnwrap(model.snapshot.driving)
+        XCTAssertTrue(model.supportsUpdateRelaunch(for: row))
+        guest.onMessage = { message in
+            guard case .commandRequest(let command) = message else { return }
+            XCTAssertEqual(command.args?["relaunch"], .flag(true))
+            XCTAssertEqual(command.args?["hostApproved"], .flag(true))
+            try? guest.send(.commandResult(.init(id: command.id, ok: true)))
+            try? guest.send(.updateResult(.init(id: 1, component: "application",
+                ok: true, action: "relaunch", code: nil, reason: nil)))
+        }
+        model.installUpdate(for: row, component: .application, relaunch: true)
+        try await waitUntil("install result") {
+            !model.updateIsPending(for: row, component: .application)
+        }
+        XCTAssertTrue(model.updateNotice(for: row, component: .application)?
+            .contains("Waiting") == true)
+        guest.connection.cancel()
+        try await waitUntil("old session gone") { listener.activeKey == nil }
+
+        for build in [String(Self.newBuild.prefix(12)) + String(repeating: "c", count: 52),
+                      Self.newBuild] {
+            let next = FakeGuest(port: try XCTUnwrap(listener.boundPort))
+            next.start()
+            try next.send(.hello(.init(contract: Contract.revision, side: "guest",
+                version: "0.2.0", build: build, name: "PowerBook 1400c",
+                os: "9.1", chunk: 8192)))
+            try await waitUntil("successor connected") { listener.activeKey != nil }
+            model.refresh()
+            let current = try XCTUnwrap(model.snapshot.driving)
+            XCTAssertEqual(model.isAwaitingRelaunch(for: current, component: .application),
+                           build != Self.newBuild)
+            next.connection.cancel()
+            try await waitUntil("disconnected") { listener.activeKey == nil }
+        }
     }
 
     /// The primary regression: a person clicks Replace, the guest ACKs the
@@ -114,6 +158,7 @@ final class ConnectionsModelUpdateTests: XCTestCase {
         let acked = Box(false)
         guest.onMessage = { message in
             guard case .commandRequest(let command) = message else { return }
+            XCTAssertNil(command.args?["relaunch"])
             try? guest.send(.commandResult(.init(id: command.id, ok: true)))
             acked.value = true
         }
