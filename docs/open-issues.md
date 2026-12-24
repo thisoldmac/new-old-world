@@ -7,6 +7,40 @@ search:
 
 # Open issues
 
+## Partial PowerBook verification of development discovery and Chat (2026-12-24)
+
+The old host dropped hyphenated names from guest help. The new host uses
+the same first-column parser for capability evidence, command discovery
+and Console completion. A truncated table proves only the names it includes.
+The PowerPC emulator returned 51 rows including the final truncation marker.
+On a Wallstreet running Mac OS 9.2.2, changing only the host restored both
+development tools. They were still available after updating the guest to
+`51657b0f2a6b`. A read-only project catalog completed. This did not exercise
+a compiler, launch a product or authorize a build.
+
+Workshop Chat displayed saved chats and six Codex models on that PowerBook.
+A new chat returned a skills list and a real Codex reply. A prompt queued
+during an active turn and the host recorded its subsequent submission and
+completion. The final screen capture failed. Both the application and resident
+connections timed out, and the machine stopped responding to ping. The cause
+is unknown. Do not infer successful reconnect or replay from the saved turn.
+
+The empty transcript could still say it was waiting after models arrived.
+The status area overlapped Latest and Cancel Queue, and restoring a one-line
+prompt changed TextEdit without redrawing it. The latter two symptoms were
+visible with a fixture peer on Mac OS 9.1. The emulator also exercised the
+Console queue replace, list and cancel requests with that peer. The redraw
+change reserves the controls' bounds, truncates status text and invalidates
+the editor and empty transcript when their contents change. On a fresh
+Mac OS 9.1 boot, guest `1555f7e3c372` showed the ready message, restored
+prompt and complete Cancel Queue title at 800 by 600 with a fixture peer.
+
+Still open are hardware retesting of the redraws, switching and reconnect
+under load, selection and Copy, Latest, narrow layouts and the old-host
+compatibility pass. The host suites exercise lazy migration, interruption,
+queue refusal, replacement and reconnect. Older hosts expect rows and turns
+and cannot decode an event-only transcript. Keep a pre-upgrade backup.
+
 ## BUILT AND SUITE-TESTED, NOT EMULATOR- OR METAL-VERIFIED: Chat is now a durable two-machine workbench (2026-08-26, `docs/chat-workbench-design`)
 
 The host now persists provider-neutral session events and projects them into
