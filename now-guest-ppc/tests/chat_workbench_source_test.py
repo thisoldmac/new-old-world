@@ -33,6 +33,16 @@ if "g_streaming ? \"Queue\"" not in module:
 if "chat_parse_activity(reply, &g_activity)" not in module:
     raise SystemExit("Chat status bypasses the typed guest lifecycle projection")
 
+prompt_set = module.split("static void prompt_set(const char *text)", 1)[1].split("\n}", 1)[0]
+popup = module.split("static void rebuild_model_popup(void)", 1)[1].split("\n}", 1)[0]
+damage = []
+if "inval(&g_r.input)" not in prompt_set:
+    damage.append("restoring a queued prompt leaves TextEdit blank")
+if "inval(&g_r.transcript)" not in popup:
+    damage.append("model changes leave the empty transcript stale")
+if damage:
+    raise SystemExit(", ".join(damage))
+
 send_prompt = module.split("static void send_prompt(void)", 1)[1].split(
     "static const char *current_project_ref", 1
 )[0]

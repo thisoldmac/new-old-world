@@ -478,6 +478,7 @@ static void prompt_set(const char *text)
     if (len > kChatPromptMax) len = kChatPromptMax;
     TESetText(text != NULL ? text : "", len, g_te);
     TESetSelect(len, len, g_te);
+    inval(&g_r.input);
     prompt_grew_or_shrank();
 }
 
@@ -641,6 +642,10 @@ static void rebuild_model_popup(void)
     }
     if (g_model_sel < 0 && g_model_count > 0) {
         g_model_sel = 0;
+    }
+    /* The empty transcript labels the model catalog's readiness. */
+    if (chat_transcript_count(&g_transcript) == 0) {
+        inval(&g_r.transcript);
     }
     while (CountMenuItems(menu) > 0) {
         DeleteMenuItem(menu, 1);
@@ -1932,6 +1937,8 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
 
 static void draw_status_line(void)
 {
+    Str255 title;
+
     EraseRect(&g_r.status);
     if (g_status[0] == '\0') {
         return;
@@ -1939,8 +1946,10 @@ static void draw_status_line(void)
     TextFont(g_font);
     TextSize(9);
     TextFace(italic);
-    draw_at((short)(g_r.status.left + 2),
-            (short)(g_r.status.bottom - 3), g_status);
+    CopyCStringToPascal(g_status, title);
+    TruncString((short)(g_r.status.right - g_r.status.left - 4), title, truncEnd);
+    MoveTo((short)(g_r.status.left + 2), (short)(g_r.status.bottom - 3));
+    DrawString(title);
     TextFace(normal);
 }
 

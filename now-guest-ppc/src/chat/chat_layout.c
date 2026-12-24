@@ -76,6 +76,8 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
                      - kChatQueueCancelWidth), out->status.top,
              (short)(out->latest_button.left - kChatRowGap),
              out->status.bottom);
+    /* Status erases its own bounds after the Control Manager draws. */
+    out->status.right = (short)(out->queue_cancel_button.left - kChatRowGap);
 
     /* Second row: the sidebar's own toggle at the left edge it opens,
        then what the turn may do and where it is filed. */

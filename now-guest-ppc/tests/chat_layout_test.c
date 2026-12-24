@@ -73,6 +73,8 @@ static void check_lines(const Rect *body, int prompt_lines)
     no_overlap(&r.status, &r.input);
     no_overlap(&r.input, &r.send_button);
     no_overlap(&r.send_button, &r.stop_button);
+    no_overlap(&r.status, &r.queue_cancel_button);
+    no_overlap(&r.status, &r.latest_button);
     no_overlap(&r.queue_cancel_button, &r.latest_button);
 
     /* The classic one-pixel frame overlap, exactly. */
