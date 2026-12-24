@@ -7,6 +7,28 @@ search:
 
 # Open issues
 
+## Optional application relaunch tested on PowerPC (2026-12-24)
+
+The PowerPC guest advertises `updateRelaunch`. Connections preserves manual
+replacement for earlier guests. A Wallstreet running Mac OS 9.2.2 on
+`1555f7e3c372` saw only manual replacement, remained connected after
+installation and reported `455fb4181dd1` after a manual relaunch.
+
+Using the host's **Install and Relaunch** action then moved the Wallstreet
+from `455fb4181dd1` to `2ea2e3128856` without another manual launch.
+Connections confirmed a different session on the same machine with the
+full target fingerprint. Software inventory showed the canonical application
+running and an additional recovery copy in the Trash. The project catalog
+answered and the six-row test chat remained readable. The Swift listener
+and Connections model also verified this transition on a private Mac OS 9.1
+emulator. A host regression test checks a wrong build sharing the target's
+first twelve characters before accepting the real one.
+
+Recovery-copy retention was observed. Restoring it, a failed launch on
+hardware and initiating relaunch from the classic Connections page remain
+unverified. The pending target lives in the running host. Keep that host open
+through reconnection. The Extension still requires a separate restart.
+
 ## Partial PowerBook verification of development discovery and Chat (2026-12-24)
 
 The old host dropped hyphenated names from guest help. The new host uses
