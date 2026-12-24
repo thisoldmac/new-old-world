@@ -64,6 +64,8 @@ static WindowRef g_owner;
 static Rect g_body;                   /* kept for prompt-growth relayout */
 static ChatLayoutRects g_r;
 static int g_prompt_lines = 1;        /* TE line count, clamped, laid out */
+static ControlRef g_more_btn;
+static Boolean g_more;
 static ControlRef g_provider_popup;
 static ControlRef g_model_popup;
 static ControlRef g_mode_popup;
@@ -315,12 +317,10 @@ static void sync_scrollbar(void)
     SetControlValue(g_scroll, (short)g_top);
 }
 
-/* The idle hint may occupy space lent by hidden queue controls. Invalidate
-   the whole strip when text changes, including any previous, longer hint. */
 static void inval_status(void)
 {
     Rect row = g_r.status;
-    row.right = g_r.stop_button.left - kChatRowGap;
+    row.right = g_r.send_button.right;
     inval(&row);
 }
 
@@ -336,6 +336,7 @@ static void sync_latest_control(void)
     if (g_follow.unseen == 0) strcpy(latest, "Latest");
     CopyCStringToPascal(latest, title);
     SetControlTitle(g_latest_btn, title);
+    inval_status();
     SetControlVisibility(g_latest_btn,
                          g_visible && (!g_follow.following || g_older_page), true);
 }
@@ -354,9 +355,10 @@ static void sync_workbench_controls(void)
                                            && prompt_size() == 0
                                            ? "Run Queue" : "Send"), title);
         SetControlTitle(g_send_btn, title);
+        SetControlVisibility(g_send_btn, g_visible && (!in_codex() || !g_streaming || g_search), true);
     }
     if (g_stop_btn != NULL) {
-        SetControlVisibility(g_stop_btn, g_visible && g_streaming, true);
+        SetControlVisibility(g_stop_btn, g_visible && g_streaming && !(g_search && in_codex()), true);
     }
     sync_latest_control();
     inval_status();
@@ -725,7 +727,7 @@ static void rebuild_provider_popup(void)
     if (g_provider_popup != NULL) {
         SetControlMaximum(g_provider_popup, CountMenuItems(menu));
         SetControlValue(g_provider_popup, (short)(g_provider_sel + 1));
-        if (g_visible) {
+        if (g_visible && !in_codex() && g_more) {
             Draw1Control(g_provider_popup);
         }
     }
@@ -769,7 +771,7 @@ static void rebuild_model_popup(void)
         SetControlMaximum(g_model_popup, CountMenuItems(menu));
         SetControlValue(g_model_popup,
                         (short)(g_model_sel >= 0 ? g_model_sel + 1 : 1));
-        if (g_visible) {
+        if (g_visible && !in_codex() && !g_more) {
             Draw1Control(g_model_popup);
         }
     }
@@ -801,7 +803,7 @@ static void rebuild_skills_popup(void)
         SetControlValue(g_skills_popup, 1);
         HiliteControl(g_skills_popup,
                       (short)(g_skill_count > 0 ? 0 : 255));
-        if (g_visible) {
+        if (g_visible && !in_codex() && g_more) {
             Draw1Control(g_skills_popup);
         }
     }
@@ -852,7 +854,7 @@ static void rebuild_project_popup(void)
     if (g_project_popup != NULL) {
         SetControlMaximum(g_project_popup, CountMenuItems(menu));
         SetControlValue(g_project_popup, (short)(current + 1));
-        if (g_visible) {
+        if (g_visible && !in_codex() && g_more) {
             Draw1Control(g_project_popup);
         }
     }
@@ -885,16 +887,26 @@ static void opened_chat(int row);
 
 static void apply_layout(void);
 
-static void show_settings(void)
+static void composer_controls(void)
 {
     Boolean show = g_visible && !in_codex();
+    Str255 label;
+    CopyCStringToPascal(g_more ? "Done" : "More", label);
+    SetControlTitle(g_more_btn, label);
+    SetControlVisibility(g_more_btn, show, true);
+    SetControlVisibility(g_model_popup, show && !g_more, true);
+    SetControlVisibility(g_mode_popup, show && !g_more, true);
+    SetControlVisibility(g_provider_popup, show && g_more, true);
+    SetControlVisibility(g_project_popup, show && g_more, true);
+    SetControlVisibility(g_skills_popup, show && g_more, true);
+}
 
-    SetControlVisibility(g_provider_popup, show, true);
-    SetControlVisibility(g_model_popup, show, true);
-    SetControlVisibility(g_mode_popup, show, true);
-    SetControlVisibility(g_project_popup, show, true);
-    SetControlVisibility(g_skills_popup, show, true);
+static void show_settings(void)
+{
+    g_more = false;
     apply_layout();
+    composer_controls();
+    sync_workbench_controls();
 }
 
 /* Every listing this page wants is recorded as a WANT and issued here,
@@ -1628,6 +1640,11 @@ static void cancel_queue(void)
 static void send_or_queue(void)
 {
     if (g_search) { find_in_page(); return; }
+    if (g_more) {
+        g_more = false;
+        composer_controls();
+        inval(&g_body);
+    }
     if (g_opening >= 0 || g_history_loading || g_want_history
         || reading_only() || g_older_page || (in_codex() && g_streaming)) {
         SysBeep(1);
@@ -1765,6 +1782,9 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     CopyCStringToPascal("<", text);
     g_sidebar_toggle = now_control_new(owner, &g_r.sidebar_toggle, text,
                                   false, 0, 0, 1, pushButProc, 0);
+    CopyCStringToPascal("More", text);
+    g_more_btn = now_control_new(owner, &g_r.more_button, text, false, 0, 0, 1,
+                                pushButProc, 0);
     CopyCStringToPascal("New Chat", text);
     g_new_btn = now_control_new(owner, &g_r.new_button, text, false, 0, 0, 1,
                            pushButProc, 0);
@@ -1807,7 +1827,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
             TEAutoView(true, g_te);
         }
     }
-    if (g_provider_popup == NULL || g_model_popup == NULL
+    if (g_more_btn == NULL || g_provider_popup == NULL || g_model_popup == NULL
         || g_mode_popup == NULL || g_project_popup == NULL
         || g_skills_popup == NULL
         || g_sidebar_toggle == NULL
@@ -1844,6 +1864,7 @@ static void chat_dispose(void)
         TEDispose(g_te);              /* ours, not the window's */
         g_te = NULL;
     }
+    g_more_btn = NULL;
     g_provider_popup = NULL;
     g_model_popup = NULL;
     g_mode_popup = NULL;
@@ -1892,7 +1913,6 @@ static void chat_show(Boolean visible)
         }
         ShowControl(g_sidebar_toggle);
         ShowControl(g_new_btn);
-        ShowControl(g_send_btn);
         sync_workbench_controls();
         ShowControl(g_scroll);
         if (g_te != NULL) {
@@ -1910,6 +1930,7 @@ static void chat_show(Boolean visible)
         if (g_te != NULL) {
             TEDeactivate(g_te);       /* keys must not land in a hidden page */
         }
+        HideControl(g_more_btn);
         HideControl(g_provider_popup);
         HideControl(g_model_popup);
         HideControl(g_mode_popup);
@@ -1938,6 +1959,7 @@ static void apply_layout(void)
     SetControlTitle(g_sidebar_toggle, toggle);
     HiliteControl(g_sidebar_toggle,
                   g_body.right - g_body.left < kChatSidebarMinBodyWidth ? 255 : 0);
+    MoveControl(g_more_btn, g_r.more_button.left, g_r.more_button.top);
     MoveControl(g_provider_popup, g_r.provider_popup.left,
                 g_r.provider_popup.top);
     SizeControl(g_provider_popup,
@@ -2042,8 +2064,7 @@ static void prompt_grew_or_shrank(void)
     }
     g_prompt_lines = lines;
     apply_layout();
-    /* Everything below the popups moved or resized; the popup row did
-       not. Honest full damage for a geometry change. */
+    /* The transcript and editor share a moving edge. */
     moved = g_body;
     moved.top = g_r.transcript.top;
     inval(&moved);
@@ -2206,11 +2227,8 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
                                &band, true);
         } else {
             TextSize(kChatTextSize);
-            TextFace(bold);
-            draw_at(x, f.top + 26, in_codex() ? "Codex" : "New conversation");
-            TextSize(9);
             TextFace(normal);
-            draw_at(x, f.top + 46, empty);
+            draw_at(x, f.top + 26, empty);
         }
     }
     if (writer == NULL) {
@@ -2239,21 +2257,27 @@ static void draw_fitted(Rect bounds, const char *s)
 static void draw_status_line(void)
 {
     Rect bounds = g_r.status;
-    if (!in_codex() && !g_pending_prompt.pending)
-        bounds.right = g_follow.following ? g_r.stop_button.left - kChatRowGap
-                                          : g_r.latest_button.left - kChatRowGap;
+    const char *title = in_codex() ? g_thread.label
+        : g_chat_sel >= 0 && g_chat_sel < g_chat_count ? g_chats[g_chat_sel].label
+        : chat_transcript_count(&g_transcript) ? "Conversation" : "New conversation";
+    const char *notice = g_search == 'K' || g_search == 'F' ? "No match on this page"
+        : g_search == 'k' ? "Find a chat or project"
+        : g_search ? "Find in conversation"
+        : g_status[0] ? g_status
+        : g_older_page ? "Choose Latest to reply"
+        : NULL;
+    bounds.right = g_r.send_button.right;
+    if (g_streaming && !in_codex()) bounds.right = g_r.stop_button.left - kChatRowGap;
+    if (!g_follow.following || g_older_page) bounds.right = g_r.latest_button.left - kChatRowGap;
+    if (in_codex() ? g_history_more && !g_streaming && !g_history_loading
+                   : g_pending_prompt.pending)
+        bounds.right = g_r.queue_cancel_button.left - kChatRowGap;
     EraseRect(&bounds);
     TextFont(g_font);
-    TextSize(9);
+    TextSize(notice ? 9 : kChatTextSize);
+    TextFace(notice ? normal : bold);
+    draw_fitted(bounds, notice ? notice : title);
     TextFace(normal);
-    draw_fitted(bounds, g_search == 'K' || g_search == 'F' ? "No match on this page. Try again or press Esc."
-        : g_search == 'k' ? "Find a chat or project on this page     Esc to cancel"
-        : g_search ? "Find in conversation     Esc to cancel"
-        : g_status[0] ? g_status
-        : reading_only() ? "History only. Open the shared workspace to reply."
-        : g_older_page ? "Choose Latest to reply."
-        : g_streaming ? (in_codex() ? "Codex is working..." : "Working...    Return to queue")
-        : "Return to send     Shift-Return for a new line");
 }
 
 static void draw_input(void)
@@ -2333,20 +2357,6 @@ static void draw_sidebar(void)
 
 static void chat_draw(void)
 {
-    Rect heading = g_r.mode_popup;
-    TextFont(g_font);
-    TextSize(9);
-    TextFace(bold);
-    heading.left = g_r.new_button.left;
-    heading.right = g_r.sidebar_toggle.left;
-    if (!in_codex()) draw_fitted(heading, "Chats");
-    if (in_codex()) {
-        heading = g_r.provider_popup;
-        heading.right = g_r.queue_cancel_button.left - kChatRowGap;
-        TextSize(kChatTextSize);
-        draw_fitted(heading, g_thread.label);
-    }
-    TextFace(normal);
     emit_transcript(NULL);
     draw_sidebar();
     draw_status_line();
@@ -2529,6 +2539,14 @@ static Boolean chat_click(const EventRecord *event, Point local)
     part = FindControl(local, g_owner, &control);
     if (chat_sessions_view_owns(control) && part != 0) {
         chat_sessions_view_track(local);
+        return true;
+    }
+    if (control == g_more_btn && part != 0) {
+        if (TrackControl(g_more_btn, local, now_pump_action())) {
+            g_more = !g_more;
+            composer_controls();
+            inval(&g_body);
+        }
         return true;
     }
     if (control == g_provider_popup && part != 0) {
@@ -2981,6 +2999,7 @@ static void chat_activate(Boolean active)
         return;
     }
     if (active) {
+        ActivateControl(g_more_btn);
         ActivateControl(g_provider_popup);
         ActivateControl(g_model_popup);
         ActivateControl(g_new_btn);
@@ -2994,6 +3013,7 @@ static void chat_activate(Boolean active)
             TEActivate(g_te);
         }
     } else {
+        DeactivateControl(g_more_btn);
         DeactivateControl(g_provider_popup);
         DeactivateControl(g_model_popup);
         DeactivateControl(g_new_btn);
@@ -3116,7 +3136,20 @@ static void chat_idle(void)
 
 static const char *chat_header(Boolean title)
 {
-    if (!in_codex()) return NULL;
+    if (!in_codex()) {
+        static char context[90];
+        int i;
+        if (title || !g_provider_count || g_provider_sel < 0 || g_provider_sel >= g_provider_count)
+            return NULL;
+        for (i = 0; i < g_project_count; ++i) {
+            if (g_projects[i].current) {
+                snprintf(context, sizeof context, "%.40s   /   %.40s",
+                         g_providers[g_provider_sel].label, g_projects[i].label);
+                return context;
+            }
+        }
+        return g_providers[g_provider_sel].label;
+    }
     if (title) return "Codex";
     return *g_thread.detail ? g_thread.detail : "Shared workspace";
 }

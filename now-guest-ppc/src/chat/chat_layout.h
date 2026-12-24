@@ -30,14 +30,14 @@ enum {
     kChatModePopupWidth = 74,
     kChatSkillsPopupWidth = 84,
     kChatTopRowHeight = 20,           /* the two popups + New Chat */
-    kChatProviderPopupWidth = 120,
+    kChatProviderPopupWidth = 220,
     kChatTextSize = 12,
     kChatNewButtonWidth = 76,
     kChatStatusHeight = 20,           /* placard + native actions */
     kChatInputHeight = 46,            /* the prompt well at ONE line */
     kChatPromptMaxLines = 5,          /* the well grows this far, then
                                          TE scrolls inside it */
-    kChatSendButtonWidth = 90,
+    kChatSendButtonWidth = 74,
     kChatStopButtonWidth = 58,
     kChatLatestButtonWidth = 82,
     kChatQueueCancelWidth = 106,      /* 82 clips both ends in Charcoal */
@@ -57,13 +57,10 @@ typedef struct ChatLayoutSpec {
 } ChatLayoutSpec;
 
 typedef struct ChatLayoutRects {
-    Rect provider_popup;              /* who serves, top left */
-    Rect model_popup;                 /* which model, beside it */
-    Rect new_button;                  /* New Chat, above the list */
-    /* The second row: what this turn may do, and what it is filed
-       under. Their own row because at 640x480 the first one is full,
-       and because mode and project are chosen far less often than a
-       model - the row a person reads first stays the row they use. */
+    Rect new_button;
+    Rect more_button;                /* flips the composer toolbar */
+    Rect provider_popup;
+    Rect model_popup;
     Rect sidebar_toggle;              /* collapse/expand, leftmost */
     Rect mode_popup;
     Rect project_popup;
@@ -75,7 +72,7 @@ typedef struct ChatLayoutRects {
     int sidebar_visible;              /* slots that fit; <= the max */
     Rect transcript;                  /* the text pane, scrollbar excluded */
     Rect scrollbar;                   /* flush against the pane's right */
-    Rect status;                      /* one quiet line under the pane */
+    Rect status;                      /* title or activity above the pane */
     Rect latest_button;               /* shown only while browsing */
     Rect queue_cancel_button;         /* shown only with a pending item */
     Rect input;                       /* the prompt well */

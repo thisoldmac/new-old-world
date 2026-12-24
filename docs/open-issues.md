@@ -7,6 +7,21 @@ search:
 
 # Open issues
 
+## Platinum composer (2026-12-24)
+
+Build `ff19366b1cb1` reconnected after Install and Relaunch on the
+Wallstreet with the Open Transport changes included. More and Done
+swapped the native controls without moving the prompt. The remote
+control command returned an unknown outcome, so each action was checked
+by a new control observation and a screen capture. Avoid retrying a
+toggle solely because its acknowledgment was inconclusive.
+
+The provider name clipped at 1024 × 768 on the secondary row despite
+space next to it. The layout now shares available width between provider
+and project, with a cap on provider width. Narrow windows still truncate
+long labels. The provider is also shown in the Workshop header. Live
+inference and a long editing session remain outside the composer checks.
+
 ## PowerPC agent workspace (2026-12-24)
 
 **Unverified on hardware.** The emulator exposed a stale activity count

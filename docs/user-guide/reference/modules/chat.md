@@ -172,9 +172,15 @@ The Workshop page selects a host-provided model reference, sends a prompt, and
 renders deltas, typed activity, result, cancellation, and reset. It remains one
 page in the one Workshop window.
 
-**New Chat** sits above the saved conversations. Use the arrow beside
-**Chats** to fold the list away. Narrow windows fold it automatically.
-The conversation and prompt take the extra space.
+**New Chat** sits above the saved conversations. Use the adjacent arrow
+to fold the list away. Narrow windows fold it automatically.
+
+In an ordinary chat, choose the model and mode below your draft.
+**More** switches that row to provider, project and skills. Choose
+**Done** to return to the model and mode. Changing the provider fetches
+a fresh model list. The header shows the provider and selected project.
+Shared Codex threads use the host workspace settings and put **Send**
+beside the draft. **Stop** takes its place during a turn.
 
 The page groups consecutive lines by speaker. A blue inset marks your
 prompts. Replies use Geneva at 12 points, with bold Markdown headings and
@@ -183,7 +189,7 @@ a reply and choose **Edit > Copy** to copy the original selected lines,
 including their markup. The extra breaks used to fit the window stay on
 screen.
 
-The prompt grows to five lines. **Return** sends and **Shift-Return** adds
+The prompt grows from two to six lines. **Return** sends and **Shift-Return** adds
 a line. **Stop** appears during a turn. In a shared Codex thread, history
 controls appear beside its title.
 
@@ -230,7 +236,7 @@ apply to ordinary NOW chats. Sharing ends at disconnect or **Stop Sharing**.
 Previously displayed text may remain visible on the guest.
 
 In an ordinary NOW chat, **Send** becomes **Queue** during a turn.
-**Stop** stays separate. The host owns the one-item queue,
+**Stop** appears beside the conversation title. The host owns the one-item queue,
 so it survives a guest disconnect. Replacing, cancelling, and running that item
 are explicit operations shared with the Console. The prompt enters the live
 transcript only after the host accepts it, and remains available after a busy
@@ -275,8 +281,7 @@ The classic machine's Chat page draws the saved-chats list, the mode
 popup and the project popup, and the same capabilities are reachable
 from the Console (`chat --chats`, `--open`, `--history`, `--projects`,
 `--project`, `--mode`, and the queue operations) — the parity
-`CommandParityTests` enforces. None of the redesigned page is emulator- or
-metal-verified yet.
+`CommandParityTests` enforces.
 
 The Platinum transcript remains a bounded, prewrapped QuickDraw ring rather
 than MLTE. The available Retro68 MLTE library introduces a strong fragment
