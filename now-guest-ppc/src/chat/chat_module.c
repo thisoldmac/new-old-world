@@ -156,6 +156,8 @@ static Boolean g_history_more;
 static Boolean g_older_page;
 static Boolean g_history_loading;
 static int g_opening = -1;
+static char g_seen_handoff[kChatRefMax + 1];
+static Boolean g_want_handoff;
 static ChatRosterRow g_thread;  /* Snapshot independent of directory paging. */
 
 static Boolean in_codex(void)
@@ -831,6 +833,18 @@ static void ask_when_free(void)
     if (conn_phase() != kConnConnected) {
         return;                       /* every want survives the drop */
     }
+    if (g_want_handoff) {
+        /* A newly shared thread may claim a blank page once. Never
+           interrupt a draft, a selection or a restored queue. */
+        g_want_handoff = false;
+        if (g_chat_count > 0 && g_chat_sel < 0 && !in_codex()
+            && !g_pending_prompt.pending && prompt_size() == 0
+            && chat_transcript_count(&g_transcript) == 0
+            && strcmp(g_chats[0].ref, g_seen_handoff) == 0) {
+            open_chat(0);
+            return;
+        }
+    }
     if (g_want_history) {
         /* First: the person just opened a chat and is looking at an
            empty transcript. */
@@ -1112,6 +1126,11 @@ static void chat_note(int kind, const char *reply)
         } else {
             g_chats_state = kChatListIdle;
             chat_sessions_view_replace(g_chats, g_chat_count, g_chat_sel);
+            if (g_chat_count > 0 && strcmp(g_chats[0].origin, "codex") == 0
+                && strcmp(g_chats[0].ref, g_seen_handoff) != 0) {
+                strcpy(g_seen_handoff, g_chats[0].ref);
+                g_want_handoff = true;
+            }
             /* The roster is done, so the slot is free: now the projects.
                Chained rather than parallel, for the reason stated at the
                ask site. */
@@ -2219,10 +2238,9 @@ static void open_chat(int row)
     if (row < 0 || row >= g_chat_count || g_streaming
         || g_opening >= 0 || g_history_loading || now_wire_chat_ask_pending()) {
         chat_sessions_view_select(g_chat_sel);
-        if (g_streaming) {
-            strcpy(g_status, "Stop the answer first");
-            inval(&g_r.status);
-        }
+        strcpy(g_status, g_streaming ? "Stop the answer first"
+                                    : "Loading chats. Try again in a moment.");
+        inval(&g_r.status);
         return;
     }
     if (now_wire_chat_open(g_chats[row].ref, err, sizeof err) != 0) {
@@ -2724,6 +2742,8 @@ static void chat_idle(void)
         if (g_asked_catalog || in_codex() || g_chat_count > 0) {
             g_chat_count = 0;
             g_chat_sel = g_opening = -1;
+            g_seen_handoff[0] = 0;
+            g_want_handoff = false;
             g_chats_state = kChatListIdle;
             chat_sessions_view_replace(g_chats, 0, -1);
             g_want_lists = true;
@@ -2763,7 +2783,7 @@ static void chat_status_text(char *out, long cap)
     }
     if (in_codex()) {
         snprintf(out, (size_t)cap, "%s   /   %s", g_thread.label,
-                 reading_only() ? "History only" : "Codex workspace");
+                 reading_only() ? "History only" : "Connected");
         return;
     }
     if (g_model_count > 0) {

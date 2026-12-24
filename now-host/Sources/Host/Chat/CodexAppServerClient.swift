@@ -12,6 +12,7 @@ actor CodexAppServerClient {
         let continuation:
             AsyncThrowingStream<ChatStreamEvent, Error>.Continuation
         let temporaryDirectory: URL?
+        var hasMessage = false
     }
 
     private let transport: CodexAppServerTransport
@@ -274,6 +275,23 @@ actor CodexAppServerClient {
             if active.temporaryDirectory == nil {
                 allowed += ["commandExecution", "fileChange", "contextCompaction",
                             "plan", "compacted", "imageView"]
+                if method == "item/started" {
+                    switch type {
+                    case "agentMessage":
+                        // Commentary and the final response arrive as separate
+                        // messages, with no separator in the streamed deltas.
+                        if active.hasMessage { active.continuation.yield(.textDelta("\n")) }
+                        turns[turnID]?.hasMessage = true
+                        active.continuation.yield(.activity("Writing a response"))
+                    case "commandExecution":
+                        active.continuation.yield(.activity("Running a local command"))
+                    case "fileChange":
+                        active.continuation.yield(.activity("Editing the workspace"))
+                    case "contextCompaction":
+                        active.continuation.yield(.activity("Summarizing the conversation"))
+                    default: break
+                    }
+                }
             }
             if !type.isEmpty && !allowed.contains(type) {
                 failTurn(turnID, reason: "Codex attempted a disabled tool")

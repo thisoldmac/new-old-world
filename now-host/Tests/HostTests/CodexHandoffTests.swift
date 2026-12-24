@@ -2,6 +2,33 @@ import XCTest
 @testable import Host
 
 final class CodexHandoffTests: XCTestCase {
+    func testResumeRefusesNetworkOrAnotherWorkspaceBeforeStarting() async throws {
+        for (cwd, network) in [("/other", false), ("/fixture", true)] {
+            let transport = ScriptedCodexTransport(responses: [
+                "config/read": [["config": [
+                    "web_search": "disabled", "mcp_servers": [String: Any](),
+                    "features": ["plugins": false, "hooks": false, "apps": false],
+                ]]],
+                "model/list": [["data": [["id": "test", "isDefault": true]]]],
+                "thread/resume": [["thread": ["id": "one"], "cwd": cwd,
+                    "approvalPolicy": "never", "sandbox": [
+                        "type": "workspaceWrite", "networkAccess": network,
+                        "writableRoots": [String](),
+                    ]]],
+            ])
+            let client = CodexAppServerClient(transport: transport)
+            do {
+                _ = try await client.continueThread(
+                    CodexTarget(id: "one", cwd: "/fixture"), prompt: "new input")
+                XCTFail("Unexpected workspace or network permission")
+            } catch {
+                let methods = transport.messages.compactMap { $0["method"] as? String }
+                XCTAssertTrue(methods.contains("thread/resume"))
+                XCTAssertFalse(methods.contains("turn/start"))
+            }
+        }
+    }
+
     func testLiveFixture() async throws {
         guard let id = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE"],
               let root = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE_DIR"]
@@ -23,6 +50,16 @@ final class CodexHandoffTests: XCTestCase {
         XCTAssertTrue(reply.contains("BLUEBIRD"))
         XCTAssertEqual(try String(contentsOfFile: root + "/proof.txt", encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines), "BLUEBIRD")
+    }
+
+    func testHistoryWrapsEachSourceLineIndependently() throws {
+        let first = String(repeating: "x", count: 68)
+        let text = first + "\n- One short bullet.\n\nLast line."
+        let data = try CodexJSON.data(["data": [["items": [
+            ["type": "agentMessage", "phase": "final_answer", "text": text],
+        ]]]])
+        let rows = try CodexTarget.recent(data)
+        XCTAssertEqual(rows.map(\.text), [first, "- One short bullet.", "", "Last line."])
     }
 
     @MainActor func testLimitedHistory() throws {

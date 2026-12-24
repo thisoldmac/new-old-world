@@ -9,7 +9,7 @@ authority: [contract/asyncapi.yaml, docs/agent-integration.md]
 module_ids: [chat]
 source_dependencies: [contract/asyncapi.yaml, now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/Chat/ChatSessionEvent.swift, now-host/Sources/Host/Chat/ChatStore.swift, now-host/Sources/Host/Chat/ChatWorkspaceLane.swift, now-guest-ppc/src/chat, docs/agent-integration.md]
 media_ids: [chat-host, chat-ppc, chat-detail]
-last_verified: 2026-08-26
+last_verified: 2026-12-24
 ---
 
 <!-- now-doc-provenance: generated reviewed=false -->
@@ -175,9 +175,32 @@ page in the one Workshop window.
 Down its left side is a native flat Data Browser saved-chats list. It collapses
 with the button beside the mode popup—or automatically when the Workshop is
 narrow—to give the conversation the full width.
-Each row marks where that chat was typed — `*` for this machine, `-` for
-the modern Mac — and selecting one opens it, filling the page from the
-newest end as far back as you scroll.
+Classic-origin rows start with **Mac**. With an empty prompt, Up and Down
+select conversations. Control-0 refreshes the list. Control-1 through
+Control-9 open the corresponding rows.
+
+### Continue a Codex thread
+
+1. Pause work in the desktop thread. In **Connections**, select the connected
+   Mac, enter the local Codex thread ID and choose **Check Thread**.
+2. Check the workspace path. Optionally enable browsing across projects and,
+   separately, resuming threads in their own workspaces. Choose **Share This
+   Thread**. Only use this on a trusted LAN. The transport is plaintext.
+3. Reopen **Chat** on the PowerPC. A new share opens automatically on a
+   blank page. Choose **Codex workspace** to return to the pinned thread,
+   or **All Codex threads** for the directory. The directory
+   lists non-archived conversations by activity. **Back to Chats** returns
+   to the pinned thread and saved NOW chats.
+4. Use **Earlier** for older pages and **Latest** to return to the newest
+   messages before replying. Return sends the new prompt. Stop interrupts
+   a turn. Check the desktop thread before retrying an interrupted request.
+
+Codex owns this history. The guest displays user text and final responses.
+The host uses the CLI catalog's default model, allows workspace edits and
+local tests, and denies escalation and tool network access. Inference still
+requires the host connection. The provider, project, queue and skill controls
+apply to ordinary NOW chats. Sharing ends at disconnect or **Stop Sharing**.
+Previously displayed text may remain visible on the guest.
 
 Send, Stop, Latest, and Cancel Queue are fixed native controls rather than text
 inside the transcript. Return sends while idle and offers to queue while a turn

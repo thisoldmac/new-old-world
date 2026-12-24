@@ -41,15 +41,20 @@ struct CodexTarget: Equatable, Sendable {
                           item["phase"] as? String == "final_answer" {
                     text = item["text"] as? String ?? ""
                 } else { continue }
-                var rest = Substring(CloudText.displayable(text))
-                while !rest.isEmpty {
-                    var piece = rest.prefix(78)
-                    if piece.count < rest.count, let space = piece.lastIndex(of: " ") {
-                        piece = rest[...space]
-                    }
-                    rows.append(ChatTranscriptRow(kind: person ? "person" : "model",
-                                                  text: String(piece)))
-                    rest = rest[piece.endIndex...]
+                let lines = CloudText.displayable(text).split(
+                    omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                for line in lines {
+                    var rest = line
+                    repeat {
+                        var piece = rest.prefix(78)
+                        if piece.endIndex != rest.endIndex,
+                           let space = piece.lastIndex(of: " "), space != piece.startIndex {
+                            piece = rest[...space]
+                        }
+                        rows.append(ChatTranscriptRow(kind: person ? "person" : "model",
+                                                      text: String(piece)))
+                        rest = rest[piece.endIndex...]
+                    } while !rest.isEmpty
                 }
             }
         }

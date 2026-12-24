@@ -524,6 +524,49 @@ final class ChatServingTests: XCTestCase {
     }
 
     /// Opening pushes NOTHING; history pages from the end.
+    func testLiveCodexDirectoryAndContinuationOverWire() async throws {
+        guard let id = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE"],
+              let root = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE_DIR"]
+        else { throw XCTSkip("Requires an isolated local Codex thread") }
+        installChat(script: [])
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        let target = try await chatService.reader.lookup(id)
+        guard target.cwd == root else { return XCTFail("Wrong fixture") }
+        defer { chatService.revoke() }
+        chatService.share(target, with: key, browse: true, resumeAll: true)
+        try guest.send(.chatChats(ChatChats(id: 1)))
+        let home = try await roster(on: guest, id: 1)
+        let directory = try XCTUnwrap(home.chats.first { $0.origin == "browse" })
+        try guest.send(.chatOpen(ChatOpen(id: 2, ref: directory.ref)))
+        let listed = try await result(on: guest, id: 2)
+        XCTAssertTrue(listed.ok)
+        try guest.send(.chatChats(ChatChats(id: 3)))
+        let page = try await roster(on: guest, id: 3)
+        XCTAssertTrue(page.chats.contains { $0.origin == "codex" })
+        let ref = try XCTUnwrap(home.chats.first?.ref)
+        try guest.send(.chatOpen(ChatOpen(id: 4, ref: ref)))
+        let opened = try await result(on: guest, id: 4)
+        XCTAssertTrue(opened.ok)
+        try guest.send(.chatHistory(ChatHistory(id: 5)))
+        let history = try await transcriptPage(on: guest, id: 5)
+        XCTAssertTrue(history.rows.contains { $0.text.contains("BLUEBIRD") })
+        try guest.send(.chatSend(ChatSend(id: 6, ref: ref, mode: "build",
+            prompt: "Reply with the remembered code only. No tools.")))
+        try await waitUntil("Codex reply", timeout: 90) {
+            guest.received.contains { if case .chatResult(let r) = $0 { return r.id == 6 }; return false }
+        }
+        let finished = try await result(on: guest, id: 6)
+        XCTAssertTrue(finished.ok)
+        let answer = guest.received.compactMap { frame -> String? in
+            if case .chatDelta(let delta) = frame { return delta.text }
+            return nil
+        }.joined()
+        XCTAssertTrue(answer.contains("BLUEBIRD"))
+        XCTAssertTrue(try XCTUnwrap(store).list().isEmpty)
+        await chatService.reader.stopServer()
+    }
+
     func testCodexGrantBindsSessionModeAndRef() async throws {
         installChat(script: [])
         let guest = try await connectedGuest()

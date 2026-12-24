@@ -72,7 +72,7 @@ pre-Carbon NOW-68K ─ retained in source; excluded from alpha
 | Screenshots and streaming | included with stated limitations | not required | excluded from release |
 | [Web compatibility bridge](docs/user-guide/reference/modules/web.md): guest-loopback proxy over NOW's wire, host-side TLS/JS handling, classic HTML profiles, Reader and optional local AI layout | included; tested, not classic-browser verified | not required | unavailable |
 | [Projects and Development](docs/user-guide/reference/modules/development.md): host-owned project history, guest-native MPW builds, verified candidates, and exact-product launch | included; host-home loop metal-verified, varied autonomous loops emulator-verified | not required | unavailable |
-| [Chat](docs/user-guide/reference/modules/chat.md): durable background turns, stable activity, one host-owned queued prompt, saved conversations, projects and modes on both faces, the classic-Mac skill tree, and an optional coding-agent workspace on the modern Mac | experimental; redesigned workbench tested, not emulator- or metal-verified | not required | unavailable |
+| [Chat](docs/user-guide/reference/modules/chat.md): durable background turns, stable activity, one host-owned queued prompt, saved conversations, projects and modes on both faces, the classic-Mac skill tree, an optional coding-agent workspace and Codex thread handoff | experimental, Codex continuation tested on a Wallstreet running Mac OS 9.2.2 | not required | unavailable |
 | Deeper Mirror observation and interaction | experimental | provides the required classic-process access | unavailable |
 | In-context interaction, transitions, modal-safe liveness, drag, and cursor following | experimental | provides resident vehicles | unavailable |
 | [Guided PowerPC setup portal](docs/user-guide/how-to/set-up-new-mac.md) and fork-preserving HFS install image | included; tested, not metal-verified | bundled optional package selection | unavailable |
@@ -102,8 +102,12 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   builds are tested; the Open Transport listener remains runtime-unverified.
   Optional model weights are not distributed.
 - Development is PowerPC-only. The host-owned MPW build/run loop is metal-verified; guest-home promotion, typed tests, positive CodeKitten handoff receipts, semantic settlement, and authenticated HTTP MCP loops are tested or emulator-verified but have not been repeated together on metal. MPW is an optional onboarding dependency on CarbonLib's terms — one checksum-pinned download the host fetches and builds into a personalized setup image, never into a release output; the guest qualifies whatever a person registers, and it must be the copy on the hard disk rather than the mounted image.
-- Chat's workspace lane is a coding agent on the MODERN Mac, and it is the one
-  power this app does not audit. With it on — the default, reversible in
+- **Codex handoff** in Connections shares a local thread with one live
+  PowerPC session. You can also enable browsing and resuming threads across
+  projects. A resumed turn can edit files and run commands in its original
+  workspace outside NOW's tool audit. Use only on a trusted LAN. Pause
+  desktop work in that thread first. A disconnect ends the share.
+- Chat's separate workspace lane is a coding agent on the MODERN Mac. With it on — the default, reversible in
   Settings > Chat — a turn typed at the classic machine's Chat page runs a
   Claude runtime with its own file and command tools inside New Old World's own
   workspace folder here, governed by that folder's policy rather than by this

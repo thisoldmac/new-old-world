@@ -7,6 +7,25 @@ search:
 
 # Open issues
 
+## Codex handoff on PowerPC (2026-12-24)
+
+A Wallstreet running Mac OS 9.2.2 reconnected on guest build
+`5ca50ca25aa7`. In Workshop, a disposable Codex thread opened with its
+earlier messages. A prompt entered through guest input recalled a value
+from an older turn. A second prompt created a file and compared it with
+the original in the test workspace. The guest displayed the result and
+the host independently compared the two files. Earlier and Latest changed
+the visible page and disabled and restored Send. A separate desktop thread
+opened on the guest. The directory showed multiple workspaces and returned
+to the pinned conversation. No turn was sent into an active desktop thread.
+
+The previous guest build `dac9cfb4da40` passed an emulated Chat round trip
+with a scripted peer. The automatic open on a blank page was added after
+that run. One physical connection went silent and expired during testing.
+The cause is unknown. Reconnecting requires sharing again. Concurrent
+desktop writers, interrupted tool recovery, and an exhaustive sweep of
+other projects remain unverified. The LAN link remains plaintext.
+
 ## Optional application relaunch tested on PowerPC (2026-12-24)
 
 The PowerPC guest advertises `updateRelaunch`. Connections preserves manual
