@@ -29,6 +29,7 @@ void conn_init(void);
 
 /* Send bye + orderly disconnect and close. Call before quitting. */
 void conn_shutdown(void);
+void conn_trace_poll(int force);
 
 /* Pump the state machine. Call every event-loop pass (idle included). */
 void conn_service(void);

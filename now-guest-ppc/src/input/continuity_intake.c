@@ -21,6 +21,7 @@
 #include "now_continuity_keyboard_logic.h"
 #include "now_continuity_wire.h"
 #include "ot_carbon.h"
+#include "ot_trace.h"
 #include "peek.h"
 
 /* Five seconds of an armed epoch with not one datagram, on an endpoint that
@@ -387,7 +388,7 @@ static pascal void continuity_notifier(void *context, OTEventCode code,
                                        OTResult result, void *cookie)
 {
     (void)context;
-    (void)result;
+    ot_trace_event(kTraceUDP, code, result);
     (void)cookie;
     if (code == T_DATA) {
         /* Task time owns the shared receive buffers while it is draining.
@@ -444,6 +445,7 @@ static void close_udp(const char *reason)
         gNowOT.removeNotifier(gEndpoint);
         unbind_err = gNowOT.unbind(gEndpoint);
         close_err = gNowOT.closeProvider(gEndpoint);
+        ot_trace_close(kTraceUDP, unbind_err, close_err);
         gEndpoint = kOTInvalidEndpointRef;
         now_log(unbind_err == noErr && close_err == noErr
                     ? kLogInfo : kLogWarn,
@@ -492,6 +494,7 @@ static int open_udp(unsigned short port)
         return 0;
     }
     gEndpoint = gNowOT.openEndpoint(config, 0, &info, &err, gNowOTContext);
+    ot_trace_open(kTraceUDP, err, gEndpoint != kOTInvalidEndpointRef);
     if (err != noErr || gEndpoint == kOTInvalidEndpointRef) {
         gEndpoint = kOTInvalidEndpointRef;
         now_log(kLogError, "mirror", "UDP open endpoint failed: %ld",

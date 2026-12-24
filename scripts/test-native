@@ -907,6 +907,7 @@ run_py now-guest-ppc continuity_intake_lifecycle_source_test.py
 # repeat.
 run_py now-guest-ppc key_refusal_source_test.py
 run_py now-guest-ppc ot_connect_source_test.py
+run_py now-guest-ppc ot_trace_test.py
 # The other half of the Stop button, and the link teardown it shares a file
 # with. wire.c does not compile on the host (g_get is private to it, and
 # every path through it is Toolbox-bound), so what a host can check is what

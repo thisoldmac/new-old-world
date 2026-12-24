@@ -7,6 +7,7 @@
 
 #include "nowlog.h"
 #include "ot_carbon.h"
+#include "ot_trace.h"
 #include "wire.h"
 #include "web_accept.h"
 #include "web_proxy_request.h"
@@ -73,8 +74,12 @@ static void close_endpoint(EndpointRef *endpoint)
     if (*endpoint == kOTInvalidEndpointRef) return;
     gNowOT.removeNotifier(*endpoint);
     (void)gNowOT.sndOrderlyDisconnect(*endpoint);
-    (void)gNowOT.unbind(*endpoint);
-    (void)gNowOT.closeProvider(*endpoint);
+    {
+        OSStatus unbind = gNowOT.unbind(*endpoint);
+        OSStatus closed = gNowOT.closeProvider(*endpoint);
+        ot_trace_close(endpoint == &g_web.listener ? kTraceListener : kTraceWorker,
+                       unbind, closed);
+    }
     *endpoint = kOTInvalidEndpointRef;
 }
 
@@ -105,6 +110,7 @@ static OSStatus open_worker(void)
 
     g_web.worker = gNowOT.openEndpoint(
         OTCreateConfiguration(kTCPName), 0, NULL, &err, gNowOTContext);
+    ot_trace_open(kTraceWorker, err, g_web.worker != kOTInvalidEndpointRef);
     if (err != noErr || g_web.worker == kOTInvalidEndpointRef) return err;
     if ((err = gNowOT.installNotifier(
              g_web.worker, g_web.notifier, &g_web.worker)) != noErr
@@ -158,7 +164,8 @@ static pascal void web_notifier(void *context, OTEventCode code,
                                 OTResult result, void *cookie)
 {
     EndpointRef *which = (EndpointRef *)context;
-    (void)result;
+    ot_trace_event(which == &g_web.listener ? kTraceListener : kTraceWorker,
+                   code, result);
     (void)cookie;
     if (which == &g_web.listener) {
         if (code == T_LISTEN) {
@@ -234,6 +241,7 @@ int now_web_proxy_start(unsigned short port, char *reason, long cap)
     }
     g_web.listener = gNowOT.openEndpoint(
         OTCreateConfiguration(kTCPName), 0, NULL, &err, gNowOTContext);
+    ot_trace_open(kTraceListener, err, g_web.listener != kOTInvalidEndpointRef);
     if (err != noErr || g_web.listener == kOTInvalidEndpointRef) goto fail;
     if ((err = gNowOT.installNotifier(
              g_web.listener, g_web.notifier, &g_web.listener)) != noErr)

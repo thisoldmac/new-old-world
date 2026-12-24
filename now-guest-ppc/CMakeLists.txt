@@ -149,6 +149,7 @@ add_application(now-guest-ppc
     src/workshop/about_box.c
     src/workshop/receive_progress.c
     src/core/ot_carbon.c
+    src/core/ot_trace.c
     src/core/json.c
     src/core/screen_bounds.c
     src/core/loopstat.c

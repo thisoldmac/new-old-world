@@ -28,6 +28,7 @@
 #include "pixels.h"
 #include "contract.h"
 #include "ot_carbon.h"
+#include "ot_trace.h"
 #include "peek.h"
 #include "anchor_acquire.h"
 #include "peek_read.h"
@@ -140,6 +141,14 @@ typedef struct {
 
 static ConnState g;
 static OTNotifyUPP g_connect_notifier;
+/* The timeout clock is adjusted after starvation. Diagnostics need the
+   actual arrival time across backoff and reconnect attempts. */
+static unsigned long trace_last_rx;
+
+void conn_trace_poll(int force)
+{
+    ot_trace_poll(TickCount(), g.phase, trace_last_rx, force);
+}
 
 static void send_hello(void);
 /* The delta plane's memory of what this guest last handed a consumer.
@@ -302,6 +311,7 @@ static pascal void connect_notifier(void *context, OTEventCode code,
     if (state == NULL || state->ep == kOTInvalidEndpointRef) {
         return;
     }
+    ot_trace_event(kTraceWire, code, result);
     if (state->notify_data_era) {
         /* The link is up. Notice arrivals; acknowledge nothing. */
         if (code == T_DATA || code == T_EXDATA) {
@@ -451,8 +461,11 @@ static void close_endpoint(void)
             gNowOT.removeNotifier(g.ep);
             g.connect_notifier_installed = false;
         }
-        gNowOT.unbind(g.ep);
-        gNowOT.closeProvider(g.ep);
+        {
+            OSStatus unbind = gNowOT.unbind(g.ep);
+            OSStatus closed = gNowOT.closeProvider(g.ep);
+            ot_trace_close(kTraceWire, unbind, closed);
+        }
         g.ep = kOTInvalidEndpointRef;
     }
     g.rx_len = 0;
@@ -710,6 +723,7 @@ static void start_connect(void)
     }
     g.ep = gNowOT.openEndpoint(OTCreateConfiguration(kTCPName), 0, NULL,
                                &open_err, gNowOTContext);
+    ot_trace_open(kTraceWire, open_err, g.ep != kOTInvalidEndpointRef);
     if (open_err != noErr || g.ep == kOTInvalidEndpointRef) {
         fail("Could not open a TCP endpoint");
         return;
@@ -717,12 +731,14 @@ static void start_connect(void)
     g.notify_data_era = false;        /* the dial's era, until it lands */
     err = gNowOT.installNotifier(g.ep, g_connect_notifier, &g);
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "notifier", err);
         fail("Could not install networking callback");
         return;
     }
     g.connect_notifier_installed = true;
     err = gNowOT.bind(g.ep, NULL, NULL);      /* local operation, still sync */
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "bind", err);
         fail("Bind failed");
         return;
     }
@@ -733,11 +749,13 @@ static void start_connect(void)
        that way once already. */
     err = gNowOT.setAsynchronous(g.ep);
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "async", err);
         fail("Could not make connection asynchronous");
         return;
     }
     err = gNowOT.setNonBlocking(g.ep);
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "nonblocking", err);
         fail("Could not make connection nonblocking");
         return;
     }
@@ -957,6 +975,7 @@ static int pump_rx(void)
             }
             g.rx_len += got;
             g.last_rx_tick = TickCount();
+            trace_last_rx = g.last_rx_tick;
         } else if (got == kOTNoDataErr) {
             return 1;
         } else if (got == kOTLookErr) {
@@ -971,6 +990,7 @@ static int pump_rx(void)
             }
             return 1;
         } else {
+            ot_trace_error(kTraceWire, "receive", got);
             return 0;
         }
     }
@@ -1345,6 +1365,7 @@ static int service_ctl_tx(void)
         } else if (sent == kOTFlowErr || sent == kOTNoDataErr) {
             return 1;
         } else {
+            ot_trace_error(kTraceWire, "send-control", sent);
             return 0;
         }
     }
@@ -1522,6 +1543,7 @@ static void service_transfer(void)
         } else if (sent == kOTFlowErr || sent == kOTNoDataErr) {
             return;                   /* buffer full: retry next pass */
         } else {
+            ot_trace_error(kTraceWire, "send-bulk", sent);
             xfer_finish(false);
             return;
         }
