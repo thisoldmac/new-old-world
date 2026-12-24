@@ -12,6 +12,7 @@ final class CodexLibrary {
     private(set) var selection: CodexTarget?
     private var directory: [ChatRosterRow]?
     private var archives: [String: CodexTarget] = [:]
+    private var tokens: [String: String] = [:]
     private var stack: [String?] = []
     private var next: String?
     private var history: [ChatTranscriptRow] = []
@@ -27,8 +28,8 @@ final class CodexLibrary {
     }
 
     var pinned: [ChatRosterRow] {
-        var rows = [ChatRosterRow(ref: ref, label: "Codex workspace",
-            origin: "codex", current: writableRef == ref ? true : nil)]
+        var rows = [ChatRosterRow(ref: ref, label: target.title ?? ChatWireText.label(target.project),
+            origin: "codex", detail: ChatWireText.label(target.project), current: writableRef == ref ? true : nil)]
         if browse { rows.append(ChatRosterRow(ref: "browse", label: "All Codex threads...", origin: "browse")) }
         return rows
     }
@@ -64,13 +65,13 @@ final class CodexLibrary {
         archives = [:]
         for thread in threads {
             guard let id = thread["id"] as? String, let cwd = thread["cwd"] as? String else { continue }
-            let token = Self.mint()
-            let title = thread["name"] as? String ?? thread["preview"] as? String ?? "Untitled"
+            let token = tokens[id] ?? Self.mint()
+            tokens[id] = token
+            let title = CodexTarget.displayTitle(thread) ?? "Untitled"
             let project = URL(fileURLWithPath: cwd).lastPathComponent
-            let label = String(project.prefix(9)) + " / " + title.replacingOccurrences(of: "\n", with: " ")
             guard cwd.hasPrefix("/"), URL(fileURLWithPath: cwd).standardizedFileURL.path != "/" else { continue }
-            archives[token] = CodexTarget(id: id, cwd: cwd)
-            rows.append(ChatRosterRow(ref: token, label: ChatWireText.label(label), origin: resumeAll ? "codex" : "archive"))
+            archives[token] = CodexTarget(id: id, cwd: cwd, title: title)
+            rows.append(ChatRosterRow(ref: token, label: title, origin: resumeAll ? "codex" : "archive", detail: ChatWireText.label(project)))
         }
         next = result["nextCursor"] as? String
         if next != nil { rows.append(ChatRosterRow(ref: "next", label: "Older threads", origin: "browse")) }

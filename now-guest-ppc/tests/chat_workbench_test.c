@@ -68,7 +68,8 @@ int main(void)
     for (i = 0; i < 512; ++i) assert(pending.prompt[i] == 1);
     assert(pending.prompt[512] == '\0');
 
-    strcat(escaped, "\\u0001");
+    memset(escaped, 97, kChatPromptMax + 1);
+    escaped[kChatPromptMax + 1] = 0;
     snprintf(queued, sizeof queued,
              "{\"type\":\"chat.queued\",\"id\":11,\"pending\":{"
              "\"prompt\":\"%s\",\"mode\":\"chat\"}}", escaped);

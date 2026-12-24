@@ -29,6 +29,26 @@ final class CodexHandoffTests: XCTestCase {
         }
     }
 
+    func testLogicalLinesAndWorkspaceActivity() throws {
+        let long = String(repeating: "multi word ", count: 28)
+        let data = try CodexJSON.data(["data": [["items": [
+            ["type": "agentMessage", "phase": "final_answer", "text": long + "\nnext"],
+        ]]]])
+        let rows = try CodexTarget.recent(data)
+        XCTAssertNil(rows[0].continuation)
+        XCTAssertEqual(rows[1].continuation, true)
+        XCTAssertNil(rows.last?.continuation)
+        XCTAssertEqual(rows.dropLast().map(\.text).joined(), long)
+        let edit = CodexAppServerClient.workSummary(["type": "fileChange",
+            "changes": [["path": "/fixture/main.c"]], "status": "completed"])
+        XCTAssertEqual(edit?.text, "Edited main.c")
+        let cmd = CodexAppServerClient.workSummary(["type": "commandExecution",
+            "command": "ignored", "exitCode": 9])
+        XCTAssertEqual(cmd?.failed, true)
+        XCTAssertEqual(cmd?.text, "Local command - exit 9")
+        XCTAssertNil(CodexAppServerClient.workSummary(["type": "reasoning"]))
+    }
+
     func testLiveFixture() async throws {
         guard let id = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE"],
               let root = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE_DIR"]

@@ -3820,16 +3820,14 @@ components:
             never heard of modes gets.
         prompt:
           type: string
-          maxLength: 512
+          maxLength: 2048
           description: >
             The turn as typed, one turn only — the host keeps the
             conversation (see guestAsksChat). MacRoman-expressible by
             construction; the host transcodes toward its provider.
-            THE 512 IS THE PROMPT CAP'S ONE STATEMENT: 512 raw bytes
-            escape to at most 3072 on the wire plus envelope, inside
-            the 4 KB control cap — the exec chunk arithmetic. Both
-            halves read this number from here; a longer prompt is
-            refused by the sender before it reaches the wire.
+            Up to 2048 UTF-8 bytes, provided the JSON control message
+            fits. The sender must reject an oversized encoded prompt
+            before transmission and preserve the draft.
     ChatDelta:
       type: object
       required: [type, id, seq, text]
@@ -3882,7 +3880,8 @@ components:
             The activity lifecycle. Absent means the text-only liveness shape
             sent by an older host. Routine completed activity may clear without
             leaving a transcript row; failed, denied and interrupted may leave
-            one bounded marker.
+            one bounded marker. Completed workspace operations with an
+            outcome may leave one summary in the live activity timeline.
         verb:
           type: string
           maxLength: 31
@@ -3914,7 +3913,7 @@ components:
         prompt:
           type: string
           minLength: 1
-          maxLength: 512
+          maxLength: 2048
           description: Required with replace; the chat.send prompt cap.
         ref:
           type: string
@@ -3962,7 +3961,7 @@ components:
           required: [prompt, mode]
           additionalProperties: false
           properties:
-            prompt: { type: string, maxLength: 512 }
+            prompt: { type: string, maxLength: 2048 }
             mode: { enum: [chat, plan, build] }
             model:
               type: string
@@ -4086,7 +4085,7 @@ components:
               detail:
                 type: string
                 description: >
-                  One converted display-only sentence — when it was last
+                  One converted display-only sentence, such as the Codex project name or when it was last
                   touched, how many turns. Never transcript text.
               current:
                 type: boolean
@@ -4158,8 +4157,13 @@ components:
               kind:
                 enum: [person, model, tool, note]
                 description: >
-                  Who said it, which is a DRAWING fact: the page
-                  right-aligns a person's lines and marks the rest.
+                  Speaker or activity kind.
+              continuation:
+                type: boolean
+                description: >
+                  This piece continues the preceding row without a newline.
+                  An absent flag starts a logical line. A page may start
+                  in the middle of a line.
               text:
                 type: string
                 description: Converted by the host, as every string is.

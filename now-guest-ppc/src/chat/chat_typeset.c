@@ -36,15 +36,27 @@ static int wrap(const ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
     int style = p->style[i], row = 0;
     int limit = p->width - (style == kChatFence ? 36 : 0);
     const unsigned char *advance = metrics(w, style);
-    const char *s = chat_transcript_line(t, i);
-    if (chat_transcript_line_kind(t, i) == kChatLinePerson
-        && (!strncmp(s, "> ", 2) || !strncmp(s, "  ", 2))) s += 2;
+    if (chat_transcript_line_kind(t, i) == kChatLinePerson && limit >= 180)
+        limit -= (limit + 22) / 6;
+    /* The guest is cooperative. No pump or Toolbox calls while the
+       paragraph scratch area is borrowed. Storage seams are invisible. */
+    static char paragraph[(kChatMaxLines + 1) * kChatCols];
+    int end = chat_paragraph_end(t, i), j;
+    char *tail = paragraph;
+    const char *s = paragraph;
+    for (j = i; j < end; ++j) {
+        const char *piece = chat_transcript_line(t, j);
+        if (chat_transcript_line_kind(t, j) != kChatLineModel
+            && piece[0] && piece[1] == ' ') piece += 2;
+        strcpy(tail, piece);
+        tail += strlen(piece);
+    }
     if (style == kChatHeading) s += heading_prefix(s);
     if (style == kChatFence) s = s[3] ? s + 3 : "Code";
     if (style == kChatDetail && !strcmp(s, "```")) s = "";
     do {
         int n = 0, used = 0, space = -1;
-        while (s[n]) {
+        while (s[n] && n < kChatCols - 1) {
             used += advance[(unsigned char)s[n]];
             if (s[n] == ' ') space = n;
             if (used > limit && n) break;
@@ -71,12 +83,21 @@ void chat_page_fit(ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
     p->width = width;
     p->count = chat_transcript_count(t);
     p->start[0] = 0;
-    for (i = first; i < p->count; ++i) {
+    first = chat_paragraph_start(t, first);
+    for (i = first; i < p->count;) {
+        int end = chat_paragraph_end(t, i);
+        int height;
         kind = chat_transcript_line_kind(t, i);
         p->speaker[i] = kind != kChatLineMarker
             && (!i || kind != chat_transcript_line_kind(t, i-1));
         p->style[i] = style_for(p, t, i);
-        p->start[i+1] = p->start[i] + p->speaker[i] + wrap(p, t, w, i, -1, NULL);
+        height = p->start[i] + p->speaker[i] + wrap(p, t, w, i, -1, NULL);
+        while (++i < end) {
+            p->start[i] = height;
+            p->speaker[i] = 0;
+            p->style[i] = p->style[i - 1];
+        }
+        p->start[end] = height;
     }
 }
 

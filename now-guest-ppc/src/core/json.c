@@ -473,6 +473,11 @@ const char *now_json_next_object(const char *p, char *out, long cap)
     return NULL;                      /* truncated: refuse rather than guess */
 }
 
+int now_json_utf8_width(unsigned char c)
+{
+    return c < 128 ? 1 : k_macroman_high[c - 128] < 2048 ? 2 : 3;
+}
+
 void now_json_escape(const char *src, char *out, long cap)
 {
     long n = 0;

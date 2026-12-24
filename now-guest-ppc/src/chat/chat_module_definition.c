@@ -8,7 +8,7 @@ const WorkshopModuleDefinition *chat_module_definition(void)
         kWorkshopChat,
         "chat",
         "Chat",
-        "Conversations and coding sessions on your host Mac.",
+        "Find Chat  Cmd-K      Find  Cmd-F      Toggle Chats  Cmd-B",
         "Chat is not in this window yet.",
         "Ask Other Mac's model",
         141,

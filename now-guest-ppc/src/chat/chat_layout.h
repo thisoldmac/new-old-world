@@ -34,7 +34,7 @@ enum {
     kChatTextSize = 12,
     kChatNewButtonWidth = 76,
     kChatStatusHeight = 20,           /* placard + native actions */
-    kChatInputHeight = 30,            /* the prompt well at ONE line */
+    kChatInputHeight = 46,            /* the prompt well at ONE line */
     kChatPromptMaxLines = 5,          /* the well grows this far, then
                                          TE scrolls inside it */
     kChatSendButtonWidth = 90,

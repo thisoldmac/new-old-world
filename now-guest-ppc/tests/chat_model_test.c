@@ -471,6 +471,28 @@ static void test_a_selection_moves_with_the_rows_it_named(void)
     assert(chat_transcript_sel_anchor(&t) == -1);
 }
 
+static void test_history_seams(void)
+{
+    ChatTranscript source;
+    ChatHistoryRow history[2];
+    ChatPage page = {0};
+    ChatWidths widths;
+    char text[kChatCols];
+    int more;
+    memset(&widths, 5, sizeof widths);
+    assert(chat_parse_history("{\"rows\":[{\"kind\":\"model\",\"text\":\"Hello \"},"
+        "{\"kind\":\"model\",\"text\":\"world\",\"continuation\":true}]}",
+        history, 2, &more) == 2);
+    chat_transcript_reset(&source);
+    chat_prepend_history(&source, history + 1, 1);
+    chat_prepend_history(&source, history, 1);
+    chat_page_fit(&page, &source, &widths, 150, 0);
+    assert(page.start[2] == 2);
+    chat_page_text(&page, &source, &widths, 1, text);
+    assert(strcmp(text, "Hello world") == 0);
+    assert(chat_paragraph_end(&source, 0) == 2);
+}
+
 static void test_typeset(void)
 {
     ChatTranscript source;
@@ -532,6 +554,7 @@ static void test_typeset(void)
 int main(void)
 {
     test_typeset();
+    test_history_seams();
     test_providers_fill_rows_whatever_their_state();
     test_model_pages_carry_refs_and_more();
     test_delta_and_status_decode_their_text();

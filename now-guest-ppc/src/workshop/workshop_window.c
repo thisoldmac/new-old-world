@@ -289,6 +289,7 @@ Boolean workshop_open(void)
 
 void workshop_close(Boolean quitting)
 {
+    workshop_sidebar_focus_chat(false);
     int i;
 
     if (g_window == NULL) {
@@ -378,6 +379,10 @@ void workshop_select_module(WorkshopModuleID module)
     if (old_instance != NULL && old_ops != NULL && old_instance->created
         && old_ops->show != NULL) {
         old_ops->show(false);
+    }
+    if (g_selected == kWorkshopChat || module == kWorkshopChat) {
+        workshop_sidebar_focus_chat(module == kWorkshopChat);
+        workshop_resized();
     }
     g_selected = module;
     ensure_module_created(module);

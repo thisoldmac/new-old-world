@@ -779,7 +779,7 @@ struct ChatSend: Codable, Equatable, Sendable {
     /// What this turn may do. Absent means chat — the safest reading
     /// of silence, and what a guest predating modes sends.
     var mode: String? = nil
-    /// One turn, as typed; the contract's 512-byte cap is the SENDER's
+    /// One turn, as typed; the contract's byte cap is the SENDER's
     /// to honour and this side answers too-long rather than truncating.
     var prompt: String
 }
@@ -851,6 +851,7 @@ struct ChatTranscriptRow: Codable, Equatable, Sendable {
     /// fact rather than decoration.
     var kind: String
     var text: String
+    var continuation: Bool? = nil
 }
 
 struct ChatTranscript: Codable, Equatable, Sendable {

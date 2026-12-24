@@ -960,7 +960,7 @@ final class ChatServingTests: XCTestCase {
     func testOverlongPromptIsRefusedNotTruncated() async throws {
         installChat(script: [])
         let guest = try await connectedGuest()
-        let long = String(repeating: "x", count: 600)
+        let long = String(repeating: "x", count: ChatWireService.promptCap + 1)
         try guest.send(.chatSend(ChatSend(id: 4, ref: "m1", prompt: long)))
         let answer = try await result(on: guest, id: 4)
         XCTAssertEqual(answer.code, "too-long")

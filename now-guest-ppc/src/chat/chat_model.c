@@ -226,7 +226,7 @@ int chat_parse_history(const char *reply, ChatHistoryRow *rows, int max,
                        int *more)
 {
     const char *p;
-    char object[kChatCols + 128];
+    char object[kChatCols * 6 + 128];
     char kind[12];
     int count = 0;
 
@@ -252,6 +252,8 @@ int chat_parse_history(const char *reply, ChatHistoryRow *rows, int max,
                                 sizeof row->text)) {
             continue;
         }
+        row->continuation = now_json_find_bool(object, "continuation", 0) == 1;
+        kind[0] = 0;
         /* Anything but "person" draws as the model said it. A row whose
            kind this build has never heard of is still CONTENT - dropping
            it would put a hole in a transcript, and drawing it as the
@@ -359,6 +361,7 @@ void chat_feed_reset(ChatLineFeed *feed, ChatLineSink sink, void *ctx)
 {
     feed->open[0] = '\0';
     feed->open_len = 0;
+    feed->keep_breaks = feed->continued = 0;
     feed->sink = sink;
     feed->ctx = ctx;
 }
@@ -414,12 +417,16 @@ void chat_feed_text(ChatLineFeed *feed, const char *chunk)
     for (p = chunk; *p != '\0'; ++p) {
         if (*p == '\r' || *p == '\n') {
             feed_emit(feed);
+            feed->continued = 0;
             continue;
         }
         feed->open[feed->open_len++] = *p;
         feed->open[feed->open_len] = '\0';
         if (feed->open_len >= kChatWrapCols) {
-            feed_wrap(feed);
+            if (feed->keep_breaks) {
+                feed_emit(feed);
+                feed->continued = 1;
+            } else feed_wrap(feed);
         }
     }
 }
@@ -463,12 +470,14 @@ static void transcript_take_line(void *ctx, const char *line)
         memmove(t->lines[0], t->lines[1],
                 (size_t)(kChatMaxLines - 1) * kChatCols);
         memmove(t->kind, t->kind + 1, (size_t)(kChatMaxLines - 1));
+        memmove(t->continued, t->continued + 1, sizeof(Boolean) * (kChatMaxLines - 1));
         --t->count;
         ++t->dropped;
         selection_rolled(t);
     }
     strncpy(t->lines[t->count], line, kChatCols - 1);
     t->lines[t->count][kChatCols - 1] = '\0';
+    t->continued[t->count] = t->feed.continued;
     t->kind[t->count] = t->adding_kind;
     ++t->count;
 }
@@ -482,6 +491,7 @@ void chat_transcript_reset(ChatTranscript *t)
     t->sel_anchor = -1;
     t->sel_extent = -1;
     chat_feed_reset(&t->feed, transcript_take_line, t);
+    t->feed.keep_breaks = 1;
 }
 
 void chat_transcript_select(ChatTranscript *t, int anchor, int extent)
@@ -553,6 +563,7 @@ int chat_transcript_line_kind(const ChatTranscript *t, int index)
    reads as one. */
 typedef struct {
     ChatTranscript *transcript;
+    ChatLineFeed *feed;
     const char *prefix;
     size_t prefix_len;
     int first;
@@ -577,6 +588,7 @@ static void prefixed_take_line(void *ctx, const char *text)
     }
     strncat(line, text, sizeof line - strlen(line) - 1);
     transcript_take_line(state->transcript, line);
+    state->transcript->continued[state->transcript->count - 1] = state->feed->continued;
     state->first = 0;
 }
 
@@ -588,12 +600,14 @@ void chat_transcript_add(ChatTranscript *t, int kind, const char *prefix,
     ChatLineFeed feed;
     PrefixedSink state;
 
+    state.feed = &feed;
     state.transcript = t;
     state.prefix = prefix;
     state.prefix_len = prefix != NULL ? strlen(prefix) : 0;
     state.first = 1;
     t->adding_kind = (unsigned char)kind;
     chat_feed_reset(&feed, prefixed_take_line, &state);
+    feed.keep_breaks = 1;
     chat_feed_text(&feed, text != NULL ? text : "");
     chat_feed_flush(&feed);
     if (state.first) {
@@ -608,6 +622,7 @@ void chat_transcript_add(ChatTranscript *t, int kind, const char *prefix,
 void chat_transcript_begin_answer(ChatTranscript *t)
 {
     chat_feed_flush(&t->feed);
+    t->feed.continued = 0;
     t->answering = 1;
 }
 
@@ -620,4 +635,46 @@ void chat_transcript_end_answer(ChatTranscript *t)
 {
     chat_feed_flush(&t->feed);
     t->answering = 0;
+    t->feed.continued = 0;
+}
+
+static int joins(const ChatTranscript *t, int i)
+{
+    return i > 0 && i < chat_transcript_count(t)
+        && chat_transcript_line_kind(t, i) == chat_transcript_line_kind(t, i - 1)
+        && (i == t->count ? t->feed.continued : t->continued[i]);
+}
+
+int chat_paragraph_start(const ChatTranscript *t, int row)
+{
+    while (joins(t, row)) --row;
+    return row;
+}
+
+int chat_paragraph_end(const ChatTranscript *t, int row)
+{
+    while (joins(t, row + 1)) ++row;
+    return row + 1;
+}
+
+int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n)
+{
+    int keep, i;
+    if (n < 1 || n > kChatHistoryRows || t->answering) return 0;
+    keep = t->count < kChatMaxLines - n ? t->count : kChatMaxLines - n;
+    memmove(t->lines[n], t->lines[0], keep * sizeof t->lines[0]);
+    memmove(t->kind + n, t->kind, keep * sizeof t->kind[0]);
+    memmove(t->continued + n, t->continued, keep * sizeof t->continued[0]);
+    for (i = 0; i < n; ++i) {
+        int kind = rows[i].kind;
+        const char *prefix = kind == kChatLineModel ? "" :
+            kind == kChatLinePerson ? "> " : "* ";
+        strcpy(t->lines[i], prefix);
+        strncat(t->lines[i], rows[i].text, kChatCols - 1 - strlen(prefix));
+        t->kind[i] = kind;
+        t->continued[i] = rows[i].continuation;
+    }
+    t->count = keep + n;
+    chat_transcript_clear_selection(t);
+    return n;
 }

@@ -1,4 +1,5 @@
 #include "chat_module.h"
+#include "chat_editor.h"
 #include "control_kind.h"
 
 #include <stdio.h>
@@ -275,7 +276,7 @@ static void measure_font(unsigned char *widths, short font, short size, Style fa
 
 static int page_rows(void)
 {
-    int width = g_r.transcript.right - g_r.transcript.left - 32;
+    int width = g_r.transcript.right - g_r.transcript.left - 40;
     int count = chat_transcript_count(&g_transcript);
     if (g_page.count != count || g_page.width != width
         || g_open_length != g_transcript.feed.open_len
@@ -369,7 +370,7 @@ static Boolean row_rect(int from, int to, Rect *r)
     page_rows();
     if (from < 0 || from >= g_page.count || to <= from) return false;
     if (to > g_page.count) to = g_page.count;
-    first = g_page.start[from] - g_top;
+    first = g_page.start[chat_paragraph_start(&g_transcript, from)] - g_top;
     last = g_page.start[to] - g_top;
     if (first < 0) first = 0;
     if (last > visible_lines()) last = visible_lines();
@@ -421,7 +422,8 @@ static int sel_lo(void)
 
 static int sel_hi(void)
 {
-    return sel_anchor() > sel_extent() ? sel_anchor() : sel_extent();
+    int hi = sel_anchor() > sel_extent() ? sel_anchor() : sel_extent();
+    return hi < 0 ? -1 : chat_paragraph_end(&g_transcript, hi) - 1;
 }
 
 /* The band on screen now matches the state: either it was just drawn
@@ -501,6 +503,7 @@ static void prompt_key(short key)
 {
     RGBColor saved;
     begin_prompt(&saved);
+    if (key < 28 || key > 31) chat_editor_record(g_te);
     TEKey(key, g_te);
     RGBBackColor(&saved);
     prompt_grew_or_shrank();
@@ -579,7 +582,6 @@ static void commit_running_queue_prompt(void)
                         g_pending_prompt.prompt);
     chat_transcript_begin_answer(&g_transcript);
     g_running_queue_committed = true;
-    prompt_clear();
     chat_follow_latest(&g_follow);
     g_top = max_top();
     sync_scrollbar();
@@ -593,7 +595,6 @@ static void clear_queue_projection(void)
     g_queue_run_after_replace = false;
     g_last_failure_call[0] = '\0';
     g_last_failure_marker[0] = '\0';
-    prompt_clear();
     sync_workbench_controls();
 }
 
@@ -612,6 +613,8 @@ static void scroll_to(int top, Boolean from_person)
 {
     int limit = max_top();
 
+    if (top < 0 && from_person && g_history_more && !g_history_loading
+        && !g_streaming && !g_want_history) g_want_history = true;
     if (top < 0) {
         top = 0;
     }
@@ -1190,6 +1193,8 @@ static void chat_note(int kind, const char *reply)
         } else {
             g_chats_state = kChatListIdle;
             chat_sessions_view_replace(g_chats, g_chat_count, g_chat_sel);
+            if (g_chat_sel >= 0 && !in_codex())
+                chat_editor_bind(g_chats[g_chat_sel].ref);
             if (g_chat_count > 0 && strcmp(g_chats[0].origin, "codex") == 0
                 && strcmp(g_chats[0].ref, g_seen_handoff) != 0) {
                 strcpy(g_seen_handoff, g_chats[0].ref);
@@ -1243,33 +1248,37 @@ static void chat_note(int kind, const char *reply)
         break;
     }
     case kChatAnswerTranscript: {
-        ChatHistoryRow rows[kChatHistoryRows];
+        static ChatHistoryRow rows[kChatHistoryRows];
         int more = 0;
         int n = chat_parse_history(reply, rows, kChatHistoryRows, &more);
-        int i;
-
+        int anchor = chat_page_source(&g_page, g_top);
+        Boolean earlier = g_history_taken > 0;
         g_history_loading = false;
         g_status[0] = 0;
         if (n < 0) {
             sync_workbench_controls();
             break;
         }
-        /* Keep one bounded page, in reading order, on this machine. */
-        g_older_page = g_history_taken > 0;
-        reset_page();
-        g_top = 0;
-        for (i = 0; i < n; ++i) {
-            chat_transcript_add(&g_transcript, rows[i].kind,
-                                rows[i].kind == kChatLinePerson ? "> "
-                                    : (rows[i].kind == kChatLineMarker
-                                       ? "* " : NULL),
-                                rows[i].text);
-        }
+        if (!earlier) reset_page();
+        chat_prepend_history(&g_transcript, rows, n);
+        g_page.count = 0;
+        g_shown_lines = -1;
         g_history_taken += n;
-        g_history_more = more != 0;
+        g_history_more = n && more;
+        g_older_page = earlier;
+        page_rows();
+        if (earlier) {
+            int old = anchor < 0 ? 0 : anchor + n;
+            chat_follow_browse(&g_follow);
+            g_top = old < g_page.count
+                ? g_page.start[chat_paragraph_start(&g_transcript, old)] : max_top();
+            g_top -= visible_lines() - 1;
+            if (g_top < 0) g_top = 0;
+        } else {
+            chat_follow_latest(&g_follow);
+            g_top = max_top();
+        }
         sync_workbench_controls();
-        chat_follow_latest(&g_follow);
-        g_top = max_top();
         sync_scrollbar();
         inval(&g_r.transcript);
         break;
@@ -1297,6 +1306,11 @@ static void chat_note(int kind, const char *reply)
             }
             chat_activity_placard(&g_activity, g_status, sizeof g_status);
             chat_activity_marker(&g_activity, marker, sizeof marker);
+            if (g_activity.phase == kChatActivityCompleted && g_activity.outcome[0]) {
+                chat_transcript_end_answer(&g_transcript);
+                chat_transcript_add(&g_transcript, kChatLineMarker, "* ", g_activity.outcome);
+                chat_transcript_begin_answer(&g_transcript);
+            }
             if (marker[0] != '\0'
                 && (g_activity.call[0] == '\0'
                     ? strcmp(g_last_failure_marker, marker) != 0
@@ -1323,11 +1337,14 @@ static void chat_note(int kind, const char *reply)
         if (has >= 0) {
             g_pending_prompt = answered;
             if (has > 0) {
-                prompt_set(answered.prompt);
+                if (g_queue_op == 2) {
+                    static char draft[kChatPromptMax + 1];
+                    prompt_text(draft, sizeof draft);
+                    if (!strcmp(draft, answered.prompt)) prompt_clear();
+                }
                 snprintf(g_status, sizeof g_status, "Queued: %.110s",
                          answered.prompt);
             } else {
-                if (g_queue_op == 3 || g_queue_op == 1) prompt_clear();
                 g_status[0] = '\0';
             }
         }
@@ -1449,7 +1466,7 @@ static void send_prompt(void)
         return;
     }
     if (prompt_size() > kChatPromptMax) {
-        strcpy(g_status, "The prompt is longer than 512 characters");
+        strcpy(g_status, "Shorten the prompt before sending");
         inval_status();
         return;
     }
@@ -1599,6 +1616,8 @@ static void new_chat(void)
     show_settings();
     inval(&g_body);
     clear_queue_projection();
+    chat_editor_switch(g_te, "");
+    prompt_grew_or_shrank();
     reset_page();
     g_top = 0;
     chat_follow_latest(&g_follow);
@@ -1718,7 +1737,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         SetPortWindowPort(owner);
         CopyCStringToPascal("Monaco", monaco);
         GetFNum(monaco, &g_mono);
-        measure_font(g_widths.code, g_mono, 9, normal);
+        measure_font(g_widths.code, g_mono, kChatTextSize, normal);
         measure_font(g_widths.detail, g_font, 9, normal);
         measure_font(g_widths.heading, g_font, kChatTextSize, bold);
         /* TENew samples the current port's text state. */
@@ -1756,6 +1775,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
 
 static void chat_dispose(void)
 {
+    chat_editor_reset();
     /* The window owns the controls (DisposeWindow takes them); this
        module releases only what it constructed itself. */
     conn_set_chat_note(NULL);
@@ -1956,9 +1976,8 @@ static void prompt_grew_or_shrank(void)
     /* Classic TE omits the empty line after a final Return. */
     if (g_te && (*g_te)->teLength > 0
         && (*(*g_te)->hText)[(*g_te)->teLength - 1] == '\r') ++lines;
-    if (lines < 1) {
-        lines = 1;
-    }
+    if (lines > 1) --lines; /* The resting composer already fits two lines. */
+    if (lines < 1) lines = 1;
     if (lines > kChatPromptMaxLines) {
         lines = kChatPromptMaxLines;
     }
@@ -1982,7 +2001,6 @@ static void paint_message(Rect band, short y, int kind, int style,
 {
     RGBColor paper = { 0xffff, 0xffff, 0xffff };
     RGBColor wash = { 0xe400, 0xee00, 0xfa00 };
-    RGBColor blue = { 0x2200, 0x4300, 0x8200 };
     RGBColor ink = { 0x1400, 0x1800, 0x2200 };
     RGBColor muted = { 0x4200, 0x4800, 0x5300 };
     RGBColor code = { 0xf000, 0xf100, 0xf300 };
@@ -1990,24 +2008,23 @@ static void paint_message(Rect band, short y, int kind, int style,
     Boolean person = kind == kChatLinePerson;
     Boolean label = style == kChatSpeaker;
     Boolean detail = style == kChatDetail || style == kChatFence;
-    short x = band.left + 13;
+    short x = band.left + 16;
+    if (label && person) return;
 
     if (person || style == kChatCode || style == kChatFence) {
         Rect panel = band;
-        InsetRect(&panel, 5, 0);
-        if (label) panel.top += 2;
+        InsetRect(&panel, 9, 0);
+        if (person) {
+            panel.left += (panel.right - panel.left) / 6;
+            x = panel.left + 8;
+        }
         RGBBackColor(person ? &wash : &code);
         EraseRect(&panel);
-        if (person) {
-            panel.right = panel.left + 3;
-            RGBForeColor(&blue);
-            PaintRect(&panel);
-        }
     }
     TextFont(style == kChatCode ? g_mono : g_font);
-    TextSize(detail || label || style == kChatCode ? 9 : kChatTextSize);
+    TextSize(detail || label ? 9 : kChatTextSize);
     TextFace(label || style == kChatHeading ? bold : normal);
-    RGBForeColor(label ? (person ? &blue : &green) : detail ? &muted : &ink);
+    RGBForeColor(label ? &green : detail ? &muted : &ink);
     if (style == kChatFence) {
         TextFace(bold);
         draw_at(x, y - 1, "Code");
@@ -2253,18 +2270,12 @@ static void chat_draw(void)
     TextFace(bold);
     heading.left = g_r.new_button.left;
     heading.right = g_r.sidebar_toggle.left;
-    draw_fitted(heading, "Chats");
+    if (!in_codex()) draw_fitted(heading, "Chats");
     if (in_codex()) {
         heading = g_r.provider_popup;
         heading.right = g_r.queue_cancel_button.left - kChatRowGap;
         TextSize(kChatTextSize);
         draw_fitted(heading, g_thread.label);
-        TextSize(9);
-        TextFace(normal);
-        heading = g_r.mode_popup;
-        heading.right = g_r.skills_popup.right;
-        draw_fitted(heading, reading_only() ? "Codex   /   Read-only history"
-                    : "Codex   /   Local edits and tests   /   Network off");
     }
     TextFace(normal);
     emit_transcript(NULL);
@@ -2342,7 +2353,13 @@ static long chat_copy_text(char *out, long cap)
         }
         for (i = lo; i <= hi; ++i) {
             const char *text = chat_transcript_line(&g_transcript, i);
-            long n = (long)strlen(text);
+            long n;
+            if (i > lo && chat_paragraph_start(&g_transcript, i) < i) {
+                if (used > 0) --used;
+                if (chat_transcript_line_kind(&g_transcript, i) != kChatLineModel
+                    && strlen(text) >= 2) text += 2;
+            }
+            n = (long)strlen(text);
 
             if (used + n + 1 > cap - 1) {
                 break;                /* what fits, whole rows only */
@@ -2402,6 +2419,8 @@ static void opened_chat(int row)
     show_settings();
     inval(&g_body);
     clear_queue_projection();
+    chat_editor_switch(g_te, g_chats[row].ref);
+    prompt_grew_or_shrank();
     reset_page();
     g_history_taken = 0;
     g_history_more = false;
@@ -2630,6 +2649,10 @@ static Boolean chat_click(const EventRecord *event, Point local)
         return true;
     }
     if (PtInRect(local, &g_r.input)) {
+        if (has_selection()) {
+            invert_transcript_rows(sel_lo(), sel_hi() + 1);
+            chat_transcript_clear_selection(&g_transcript);
+        }
         if (g_te != NULL) {
             /* TEClick tracks selection until mouse-up without pumping
                the wire - the same brief, unavoidable stall as a thumb
@@ -2643,6 +2666,7 @@ static Boolean chat_click(const EventRecord *event, Point local)
     }
     if (PtInRect(local, &g_r.transcript)) {
         int line = transcript_line_at(local);
+        if (g_te) TESetSelect(prompt_size(), prompt_size(), g_te);
 
         /* Row selection. This tracking loop is OURS, so pump.h's rule
            binds it: every pass services the wire. Unlike TEClick above
@@ -2707,6 +2731,75 @@ static Boolean chat_click(const EventRecord *event, Point local)
     }
     (void)event;
     return false;
+}
+
+Boolean chat_edit_enabled(char key)
+{
+    if (!g_visible || !g_te) return false;
+    if (key == 'c') return (*g_te)->selEnd > (*g_te)->selStart;
+    if (key == 'b' || key == 'n' || key == 'f' || key == 'k') return true;
+    if (key == '.') return g_streaming;
+    if (reading_only()) return false;
+    if (key == 'x') return (*g_te)->selEnd > (*g_te)->selStart;
+    if (key == 'z') return chat_editor_undoable();
+    if (key == 'a') return prompt_size() > 0;
+    return key == 'v' || key == 'l';
+}
+
+Boolean chat_edit(char key)
+{
+    RGBColor saved;
+    if (!chat_edit_enabled(key)) return false;
+    if (key == 'b') { toggle_sidebar(); return true; }
+    if (key == 'n') { new_chat(); return true; }
+    if (key == '.') { stop_turn(); return true; }
+    if (key == 'l') {
+        clear_selection();
+        TEActivate(g_te);
+        TESelView(g_te);
+        return true;
+    }
+    if (key == 'f' || key == 'k') {
+        /* Search uses the current selection or draft. Never send the query. */
+        static char query[kChatPromptMax + 1];
+        int i, count = key == 'k' ? g_chat_count : chat_transcript_count(&g_transcript);
+        int from = key == 'k' ? g_chat_sel : sel_hi();
+        prompt_text(query, sizeof query);
+        if (!*query) {
+            strcpy(g_status, "Type a search in the prompt first.");
+            inval_status();
+            return true;
+        }
+        for (i = 1; i <= count; ++i) {
+            int j = (from + i) % count;
+            const char *s = key == 'k' ? g_chats[j].label
+                : chat_transcript_line(&g_transcript, j);
+            if (strstr(s, query)) {
+                if (key == 'k') {
+                    prompt_set("");
+                    open_chat(j);
+                } else {
+                    page_rows();
+                    scroll_to(g_page.start[chat_paragraph_start(&g_transcript, j)], true);
+                    chat_transcript_select(&g_transcript, j, j);
+                    inval(&g_r.transcript);
+                }
+                return true;
+            }
+        }
+        strcpy(g_status, "No match in the loaded page.");
+        inval_status();
+        return true;
+    }
+    begin_prompt(&saved);
+    if (!chat_editor_edit(g_te, key)) {
+        strcpy(g_status, "Check the clipboard text and prompt length.");
+        inval_status();
+    }
+    RGBBackColor(&saved);
+    prompt_grew_or_shrank();
+    inval(&g_r.input);
+    return true;
 }
 
 static Boolean chat_key(const EventRecord *event)
@@ -2871,6 +2964,7 @@ static void chat_idle(void)
         if (g_asked_catalog || in_codex() || g_chat_count > 0) {
             g_chat_count = 0;
             g_chat_sel = g_opening = -1;
+            chat_editor_reset();
             g_seen_handoff[0] = 0;
             g_want_handoff = false;
             g_chats_state = kChatListIdle;
@@ -2911,8 +3005,9 @@ static void chat_status_text(char *out, long cap)
         return;
     }
     if (in_codex()) {
-        snprintf(out, (size_t)cap, "%s   /   %s", g_thread.label,
-                 reading_only() ? "History only" : "Connected");
+        snprintf(out, (size_t)cap, "Codex    %s%s%s", g_thread.detail,
+                 g_thread.detail[0] ? "    /    " : "",
+                 reading_only() ? "Read only" : "Local edits and tests    /    Tool network off");
         return;
     }
     if (g_model_count > 0) {

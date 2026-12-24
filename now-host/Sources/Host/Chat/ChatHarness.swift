@@ -212,7 +212,7 @@ actor ChatHarness {
                     case .textDelta(let part):
                         text += part
                         events(.delta(part))
-                    case .activity(let line):
+                    case .activity(let line), .workSummary(let line, _):
                         events(.activity(line))
                     case .finished(let f):
                         finish = f

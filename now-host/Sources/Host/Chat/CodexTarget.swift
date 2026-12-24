@@ -3,6 +3,23 @@ import Foundation
 struct CodexTarget: Equatable, Sendable {
     let id: String
     let cwd: String
+    var title: String? = nil
+    var project: String { URL(fileURLWithPath: cwd).lastPathComponent }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.cwd == rhs.cwd
+    }
+
+    static func displayTitle(_ thread: [String: Any]) -> String? {
+        for field in ["name", "preview"] {
+            if let text = thread[field] as? String,
+               let line = text.split(whereSeparator: \.isNewline).first {
+                let title = line.trimmingCharacters(in: .whitespaces)
+                if !title.isEmpty { return ChatWireText.label(title) }
+            }
+        }
+        return nil
+    }
 
     static let unavailable = ChatFault.refuse(
         code: "provider-error", reason: "Check the thread and permissions on the host")
@@ -52,7 +69,8 @@ struct CodexTarget: Equatable, Sendable {
                             piece = rest[...space]
                         }
                         rows.append(ChatTranscriptRow(kind: person ? "person" : "model",
-                                                      text: String(piece)))
+                                                      text: String(piece),
+                                                      continuation: rest.startIndex == line.startIndex ? nil : true))
                         rest = rest[piece.endIndex...]
                     } while !rest.isEmpty
                 }
@@ -85,7 +103,7 @@ extension CodexAppServerClient {
         guard let thread = try CodexJSON.object(data)["thread"] as? [String: Any],
               thread["id"] as? String == id, let cwd = thread["cwd"] as? String,
               cwd.hasPrefix("/"), cwd != "/" else { throw CodexTarget.unavailable }
-        return CodexTarget(id: id, cwd: cwd)
+        return CodexTarget(id: id, cwd: cwd, title: CodexTarget.displayTitle(thread))
     }
 
     func recentHistory(_ target: CodexTarget) async throws -> [ChatTranscriptRow] {

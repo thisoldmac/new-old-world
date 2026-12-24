@@ -3442,7 +3442,32 @@ int now_wire_chat_send(const char *ref, const char *prompt,
    avoids permanently reserving two copies of the same seven-kilobyte scratch
    on a machine where that memory is part of the product contract. */
 static char g_chat_frame[kNowMaxControl];
-static char g_chat_escaped_prompt[512 * 6 + 1];
+#include "../chat/chat_model.h"
+static char g_chat_escaped_prompt[kNowMaxControl - 320 + 1];
+
+/* Reserve envelope space for the longest queue request and the reply.
+   Escaping MacRoman may cost six JSON bytes per character. */
+static int encode_chat_prompt(const char *prompt, char *err, long cap)
+{
+    const unsigned char *s = (const unsigned char *)prompt;
+    long bytes = 0, escaped = 0;
+    if (!s) return -1;
+    while (*s) {
+        bytes += now_json_utf8_width(*s);
+        escaped += *s < 32 || *s >= 127 ? 6 : (*s == '"' || *s == '\\') ? 2 : 1;
+        ++s;
+    }
+    if (bytes > kChatPromptMax) {
+        snprintf(err, (size_t)cap, "Prompt exceeds %d bytes", kChatPromptMax);
+        return -1;
+    }
+    if (escaped >= (long)sizeof g_chat_escaped_prompt) {
+        snprintf(err, (size_t)cap, "Too much escaped text. Shorten the prompt.");
+        return -1;
+    }
+    now_json_escape(prompt, g_chat_escaped_prompt, sizeof g_chat_escaped_prompt);
+    return 0;
+}
 
 static void chat_turn_begin(void)
 {
@@ -3455,26 +3480,13 @@ static void chat_turn_begin(void)
 int now_wire_chat_send_mode(const char *ref, const char *prompt,
                             const char *mode, char *err, long cap)
 {
-    /* 512 raw escapes to at most 3072 plus envelope — the exec chunk
-       arithmetic — so the frame buffer is the control cap itself. The
-       cap's one statement is the contract's (ChatSend.prompt); refusing
-       locally here costs nothing and saves the round trip. */
     char esc_ref[64];
-    /* No pump occurs before both buffers have been consumed, and chat is
-       one-in-flight by contract. Keep seven KiB off the event-loop stack. */
-
     if (g_chat.pending) {
-        snprintf(err, (size_t)cap,
-                 "an answer is still arriving - chat --stop first");
+        snprintf(err, (size_t)cap, "Stop the active turn first");
         return -1;
     }
-    if (strlen(prompt) > 512) {
-        snprintf(err, (size_t)cap, "prompt is over 512 bytes");
-        return -1;
-    }
+    if (encode_chat_prompt(prompt, err, cap)) return -1;
     now_json_escape(ref, esc_ref, sizeof esc_ref);
-    now_json_escape(prompt, g_chat_escaped_prompt,
-                    sizeof g_chat_escaped_prompt);
     ++g.offer_seq;
     /* Two whole frames rather than one assembled in pieces: the wire
        conformance reader matches a message against a SINGLE snprintf,
@@ -3604,13 +3616,12 @@ int now_wire_chat_queue(const char *op, const char *prompt,
     }
     ++g.offer_seq;
     if (strcmp(op, "replace") == 0) {
-        if (prompt == NULL || prompt[0] == '\0' || strlen(prompt) > 512
+        if (prompt == NULL || prompt[0] == '\0'
             || ref == NULL || ref[0] == '\0') {
             snprintf(err, (size_t)cap, "queue needs a model and prompt");
             return -1;
         }
-        now_json_escape(prompt, g_chat_escaped_prompt,
-                        sizeof g_chat_escaped_prompt);
+        if (encode_chat_prompt(prompt, err, cap)) return -1;
         now_json_escape(ref, esc_ref, sizeof esc_ref);
         now_json_escape(mode != NULL ? mode : "chat", esc_mode,
                         sizeof esc_mode);

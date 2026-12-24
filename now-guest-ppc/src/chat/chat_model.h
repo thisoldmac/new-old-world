@@ -24,11 +24,7 @@ enum {
     kChatMaxLines = 300,              /* transcript ring */
     kChatCols = 96,                   /* stored bytes per line */
     kChatWrapCols = 88,               /* wrap width for streamed text */
-    /* Mirrors the contract's ChatSend.prompt maxLength (the ONE
-       statement of the cap lives there): 512 raw bytes escape to at
-       most 3072 on the wire plus envelope, inside the 4 KB control
-       frame - the exec chunk arithmetic. */
-    kChatPromptMax = 512
+    kChatPromptMax = 2048            /* ChatSend.prompt, before JSON encoding */
 };
 
 /* Buffers hold the contract's maxLength PLUS the terminator - a
@@ -94,6 +90,7 @@ typedef struct {
    lines whether they were typed a second or a year ago. */
 typedef struct {
     int kind;
+    Boolean continuation;
     char text[kChatCols];
 } ChatHistoryRow;
 
@@ -155,6 +152,7 @@ typedef void (*ChatLineSink)(void *ctx, const char *line);
 typedef struct {
     char open[kChatCols];
     int open_len;
+    Boolean keep_breaks, continued;
     ChatLineSink sink;
     void *ctx;
 } ChatLineFeed;
@@ -182,6 +180,7 @@ enum {
 typedef struct {
     char lines[kChatMaxLines][kChatCols];
     unsigned char kind[kChatMaxLines];
+    Boolean continued[kChatMaxLines];
     unsigned char adding_kind;        /* what take_line stamps next */
     int count;
     unsigned long dropped;
@@ -196,6 +195,9 @@ typedef struct {
     int sel_extent;
 } ChatTranscript;
 
+int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n);
+int chat_paragraph_start(const ChatTranscript *t, int row);
+int chat_paragraph_end(const ChatTranscript *t, int row);
 void chat_transcript_reset(ChatTranscript *t);
 /* Lines visible now, the open tail included while answering. */
 int chat_transcript_count(const ChatTranscript *t);

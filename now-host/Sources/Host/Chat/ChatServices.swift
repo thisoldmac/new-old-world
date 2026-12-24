@@ -116,6 +116,10 @@ final class ChatWireService: ObservableObject {
                     switch event {
                     case .textDelta(let text): handle(.delta(text), key: key, on: asker)
                     case .activity(let line): handle(.activity(line), key: key, on: asker)
+                    case .workSummary(let line, let failed):
+                        flush(key: key, on: asker)
+                        status(line, phase: failed ? .failed : .completed, verb: "Workspace",
+                               outcome: line, key: key, on: asker)
                     case .finished: ok = true
                     }
                 }
@@ -196,10 +200,8 @@ final class ChatWireService: ObservableObject {
     private var refLabels: [GuestKey: [String: String]] = [:]
     private var minted: [GuestKey: Int] = [:]
 
-    /// The guest's own arithmetic: 512 raw bytes escape to at most
-    /// 3072 on the wire plus envelope, inside the 4 KB cap. Stated in
-    /// the contract on ChatSend.prompt; this mirrors it.
-    static let promptCap = 512
+    /// ChatSend.prompt, bounded independently of the encoded control frame.
+    static let promptCap = 2048
     /// Rows per chat.catalog models page — the contract's frame bound;
     /// `more` carries the rest.
     static let pageRows = 16

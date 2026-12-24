@@ -275,6 +275,10 @@ actor CodexAppServerClient {
             if active.temporaryDirectory == nil {
                 allowed += ["commandExecution", "fileChange", "contextCompaction",
                             "plan", "compacted", "imageView"]
+                if method == "item/completed", let item,
+                   let summary = Self.workSummary(item) {
+                    active.continuation.yield(.workSummary(summary.text, failed: summary.failed))
+                }
                 if method == "item/started" {
                     switch type {
                     case "agentMessage":
@@ -300,6 +304,30 @@ actor CodexAppServerClient {
             }
         default:
             break
+        }
+    }
+
+    // Keep shell arguments, command output and absolute paths off the placard.
+    static func workSummary(_ item: [String: Any]) -> (text: String, failed: Bool)? {
+        let status = item["status"] as? String
+        let exit = item["exitCode"] as? Int
+        let failed = status == "failed" || status == "declined" || (exit ?? 0) != 0
+        let done = status == "completed" || exit == 0
+        switch item["type"] as? String {
+        case "commandExecution":
+            let actions = item["commandActions"] as? [[String: Any]] ?? []
+            let names = actions.compactMap { ($0["path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } }
+            let name = names.first.map { "Read " + $0 } ?? "Local command"
+            let outcome = exit.map { "exit \($0)" } ?? status ?? "ended"
+            return (String("\(name) - \(outcome)".prefix(90)), failed)
+        case "fileChange":
+            let names = (item["changes"] as? [[String: Any]] ?? []).compactMap {
+                ($0["path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }
+            }
+            let action = failed ? "Edit failed" : done ? "Edited" : "File changes"
+            return (String((action + " " + names.joined(separator: ", ")).prefix(90)), failed)
+        case "plan": return ("Updated plan", failed)
+        default: return nil
         }
     }
 

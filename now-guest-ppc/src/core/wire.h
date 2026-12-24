@@ -501,7 +501,7 @@ ConnChatNote conn_set_chat_note(ConnChatNote fn);
 
 /* Each returns 0 once the question is on the wire; -1 with a reason in
    err — including the local refusals that save a round trip: a send
-   while a turn streams, or a prompt past the contract's 512-byte cap
+   while a turn streams, or a prompt past the contract's prompt cap
    (chat_model.h mirrors it as kChatPromptMax).
 
    Discovery is two-step and LAZY (the contract's own words): providers

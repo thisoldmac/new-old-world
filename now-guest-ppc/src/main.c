@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "confirm.h"
+#include "chat_module.h"
 #include "continuity_intake.h"
 #include "continuity_dragmgr.h"
 #include "carbon_warning.h"
@@ -71,28 +72,13 @@ static const unsigned char k_sharing_menu_item[] = {
     16, 'F', 'i', 'l', 'e', ' ', 'S', 'h', 'a', 'r', 'i', 'n', 'g',
     '.', '.', '.', ' '
 };
-/* The Edit menu carries Copy and Preferences, and that pairing is the
-   whole editing model this application has.
-
-   It used to carry Preferences alone, and the reason written here was
-   sound: this window has no keyboard-focus machinery (workshop_window.c
-   says why), the Chat and Console text fields are classic TextEdit each
-   owning its own TEHandle, so there was no "the focused field" for an
-   Edit command to act on, and four greyed items would have advertised an
-   editing model that did not exist.
-
-   Copy arrives by going around that problem rather than solving it. The
-   MODULE answers - `WorkshopModuleOps.copy_text`, "what is selected on
-   me, as plain text" - so there is no focused field to find and no
-   TEHandle to hand over. For most pages the honest answer is the whole
-   page as text, which is what a person reaching for Copy on a page of
-   facts actually wants. A page that has nothing worth handing someone
-   leaves the op NULL and the item greys, which is a true report rather
-   than a command that quietly does nothing.
-
-   Cut and Paste stay absent: they need a writable selection, which is
-   the focus problem again and not one Copy had to solve. Preferences is
-   where the era's HIG puts it, so it stays. */
+/* Chat owns its TextEdit selection. Other pages retain page-level Copy. */
+static const char k_chat_commands[] = "zxvafkbln.";
+static const char *const k_chat_labels[] = {
+    "Undo/Z", "Cut/X", "Paste/V", "Select All/A", "Find/F", "Find Chat/K",
+    "Toggle Chats/B", "Focus Prompt/L", "New Chat/N", "Stop/."
+};
+enum { kFirstChatCommand = 5 };
 static const unsigned char k_edit_menu_title[] = {
     4, 'E', 'd', 'i', 't'
 };
@@ -199,6 +185,15 @@ static void create_menu_bar(void)
     AppendMenu(edit_menu, k_edit_copy_item);
     AppendMenu(edit_menu, k_separator_menu_item);
     AppendMenu(edit_menu, k_edit_preferences_item);
+    AppendMenu(edit_menu, k_separator_menu_item);
+    {
+        int i;
+        for (i = 0; k_chat_commands[i]; ++i) {
+            Str255 item;
+            CopyCStringToPascal(k_chat_labels[i], item);
+            AppendMenu(edit_menu, item);
+        }
+    }
     InsertMenu(edit_menu, 0);
     /* View selects a Workshop module (the item number IS the module ID);
        no item carries a Cmd-key (I4a - the rail is the navigation).
@@ -334,7 +329,15 @@ static void adjust_menus(void)
     if (edit_menu == NULL) {
         return;
     }
-    if (workshop_can_copy()) {
+    {
+        int i;
+        for (i = 0; k_chat_commands[i]; ++i) {
+            if (chat_edit_enabled(k_chat_commands[i]))
+                EnableMenuItem(edit_menu, kFirstChatCommand + i);
+            else DisableMenuItem(edit_menu, kFirstChatCommand + i);
+        }
+    }
+    if (workshop_can_copy() || chat_edit_enabled('c')) {
         EnableMenuItem(edit_menu, kEditCopyItem);
     } else {
         DisableMenuItem(edit_menu, kEditCopyItem);
@@ -368,7 +371,10 @@ static void handle_menu_choice(long choice)
         }
     } else if (HiWord(choice) == kEditMenuID) {
         if (LoWord(choice) == kEditCopyItem) {
-            (void)workshop_copy();   /* greyed unless the page can answer */
+            if (!chat_edit('c')) (void)workshop_copy();
+        } else if (LoWord(choice) >= kFirstChatCommand &&
+                   LoWord(choice) < kFirstChatCommand + (int)sizeof k_chat_commands - 1) {
+            chat_edit(k_chat_commands[LoWord(choice) - kFirstChatCommand]);
         } else if (LoWord(choice) == kEditPreferencesItem) {
             if (workshop_open()) {
                 workshop_select_module(kWorkshopPreferences);
