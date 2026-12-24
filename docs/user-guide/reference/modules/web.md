@@ -32,8 +32,13 @@ The PowerPC guest listens on its own loopback at `127.0.0.1:5180` by default.
 The browser does not connect to the modern Mac's LAN address and no second
 browser-facing port is opened there.
 
-The PowerPC Workshop Web page saves only the guest-loopback port and reports
-relay status. The address it shows is the one Open Transport granted the
+The PowerPC Workshop Web page saves the port and **Enable browser proxy**
+setting. Clear the checkbox to close the listener and worker, including
+any current browser request. Chat and file transfers remain available.
+Re-enable it to listen on the saved port. Existing preferences default to
+enabled when upgrading.
+
+The page reports relay status. The address it shows is the one Open Transport granted the
 listener, not the one that was requested, and its status area names a refused
 browser connection and what the modern Mac last said about a page — so
 "nothing has connected yet" and "every connection was refused" cannot read

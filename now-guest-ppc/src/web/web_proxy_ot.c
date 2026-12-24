@@ -215,7 +215,7 @@ static int start_listener(unsigned short port, char *reason, long cap)
     TBind bound;
     char host_text[24];
 
-    if (g_web.running && g_web.port == port) return 0;
+    if (g_web.running && g_web.port == port && !now_provider_lost(kTraceListener)) return 0;
     stop_listener();
     memset(&g_web, 0, sizeof g_web);
     g_web.listener = g_web.worker = kOTInvalidEndpointRef;
@@ -288,7 +288,6 @@ static void stop_listener(void)
     } else {
         g_web.worker = g_web.listener = kOTInvalidEndpointRef;
     }
-    dispose_response();
     if (g_web.notifier != NULL) DisposeOTNotifyUPP(g_web.notifier);
     g_web.notifier = NULL;
     g_web.running = g_web.active = false;
@@ -299,8 +298,11 @@ static void stop_listener(void)
 
 int now_web_proxy_start(unsigned short port, char *reason, long cap)
 {
+    int rc;
     desired_port = port;
-    return start_listener(port, reason, cap);
+    rc = start_listener(port, reason, cap);
+    if (rc) snprintf(g_web.stage, sizeof g_web.stage, "%.80s. Retrying.", reason);
+    return rc;
 }
 
 void now_web_proxy_stop(void)
@@ -435,7 +437,7 @@ void now_web_proxy_service(void)
         now_web_proxy_response_end(g_web.request_id, false,
                                    "The host renderer did not answer");
     }
-    if (g_web.active && g_web.can_send) send_response();
+    if (g_web.active && g_web.can_send && !now_provider_lost(kTraceWorker)) send_response();
 }
 
 Boolean now_web_proxy_is_running(void) { return g_web.running; }

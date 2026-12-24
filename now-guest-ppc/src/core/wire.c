@@ -407,7 +407,8 @@ static int send_control(const char *json)
     Ptr frame;
     int slot;
 
-    if (g.ep == kOTInvalidEndpointRef || length > (unsigned long)kNowMaxControl) {
+    if (g.ep == kOTInvalidEndpointRef || now_provider_lost(kTraceWire)
+        || length > (unsigned long)kNowMaxControl) {
         return 0;
     }
     if (g_ctlq.count >= kCtlQueueSlots) {
@@ -443,7 +444,9 @@ static void close_endpoint(void)
     g_data_pending = false;
     if (now_provider_close(kTraceWire, &g.ep, false) != noErr) {
         g.want_connection = false;
-        now_log(kLogError, "net", "TCP release failed. Restart New Old World.");
+        g.phase = kConnIdle;
+        strcpy(g.status, "TCP release failed. Restart New Old World.");
+        now_log(kLogError, "net", "%s", g.status);
     }
     wire_reader_reset(&g.reader);
 }
@@ -650,6 +653,7 @@ static void start_connect(void)
 {
     OSStatus err, open_err = -1;
 
+    if (g.ep != kOTInvalidEndpointRef) link_drop_transfers();
     close_endpoint();
     g.pings_sent = 0;
     /* A fact about one link, and this is a different one. */
@@ -911,6 +915,7 @@ static int pump_rx(void)
                a file started arriving. */
             return 1;
         }
+        if (now_provider_lost(kTraceWire)) return 0;
         got = gNowOT.rcv(g.ep, g.reader.rx + g.reader.rx_len,
                          (OTByteCount)(kRxBufferSize - g.reader.rx_len), &flags);
         if (got > 0) {
@@ -1224,6 +1229,7 @@ static int service_ctl_tx(void)
         if (bulk_frame_partially_sent()) {
             return 1;                 /* finish that frame's bytes first */
         }
+        if (now_provider_lost(kTraceWire)) return 0;
         sent = gNowOT.snd(g.ep, frame + g_ctlq.sent,
                           (OTByteCount)(len - g_ctlq.sent), 0);
         if (sent > 0) {
@@ -1403,6 +1409,7 @@ static void service_transfer(void)
                     + (unsigned long)g_xfer.pace_ms * 60 / 1000 + 1;
             }
         }
+        if (now_provider_lost(kTraceWire)) return;
         sent = gNowOT.snd(g.ep, g_xfer.frame + g_xfer.frame_sent,
                           (OTByteCount)(g_xfer.frame_len - g_xfer.frame_sent),
                           0);
@@ -8571,7 +8578,7 @@ static void service_connected_io(void)
                    backoff. handle_frame set g.status to the specific
                    reason — keep it. */
                 snprintf(g.last_fail, sizeof g.last_fail, "%s", g.status);
-                gNowOT.sndOrderlyDisconnect(g.ep);
+                if (!now_provider_lost(kTraceWire)) gNowOT.sndOrderlyDisconnect(g.ep);
                 enter_backoff();
                 return;
             }
@@ -8925,7 +8932,7 @@ void conn_disconnect(void)
                 break;
             }
         }
-        gNowOT.sndOrderlyDisconnect(g.ep);
+        if (!now_provider_lost(kTraceWire)) gNowOT.sndOrderlyDisconnect(g.ep);
     }
     /* After the bye is flushed, not before: the queue drain above is the
        last thing this link is asked to carry. */

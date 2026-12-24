@@ -11,7 +11,7 @@ static void bulk(const unsigned char *bytes, long n)
 
 int main(void)
 {
-    WireReader r;
+    WireReader r = {0};
     char out[5];
     const unsigned char frames[] = {
         1,1,0,1,0,0,0,3,'a','b','c',
