@@ -524,6 +524,36 @@ final class ChatServingTests: XCTestCase {
     }
 
     /// Opening pushes NOTHING; history pages from the end.
+    func testCodexGrantBindsSessionModeAndRef() async throws {
+        installChat(script: [])
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        let other = GuestKey(machine: key.machine, session: UUID())
+        let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
+        chatService.share(target, with: other, browse: true)
+        try guest.send(.chatChats(ChatChats(id: 1)))
+        let denied = try await roster(on: guest, id: 1)
+        XCTAssertTrue(denied.chats.isEmpty)
+        chatService.sessionClosed(key: other)
+        XCTAssertNil(chatService.handoff)
+        chatService.share(target, with: key, browse: true)
+        try guest.send(.chatChats(ChatChats(id: 2)))
+        let granted = try await roster(on: guest, id: 2)
+        XCTAssertEqual(granted.chats.map(\.origin), ["codex", "browse"])
+        let ref = try XCTUnwrap(granted.chats.first?.ref)
+        try guest.send(.chatOpen(ChatOpen(id: 3, ref: ref)))
+        let opened = try await result(on: guest, id: 3)
+        XCTAssertTrue(opened.ok)
+        try guest.send(.chatSend(ChatSend(id: 4, ref: ref, mode: "chat", prompt: "no")))
+        let refused = try await result(on: guest, id: 4)
+        XCTAssertEqual(refused.code, "unknown-model")
+        chatService.revoke()
+        try guest.send(.chatSend(ChatSend(id: 5, ref: ref, mode: "build", prompt: "no")))
+        let stale = try await result(on: guest, id: 5)
+        XCTAssertEqual(stale.code, "unknown-model")
+        XCTAssertTrue(try XCTUnwrap(store).list().isEmpty)
+    }
+
     func testOpeningAChatSendsNoTranscriptAndHistoryPagesFromTheEnd()
         async throws {
         installChat(script: [])
@@ -852,6 +882,15 @@ final class ChatServingTests: XCTestCase {
         })
     }
 
+    func testListingQueueOnFirstShowDoesNotCreateEmptyChat() async throws {
+        installChat(script: [])
+        let guest = try await connectedGuest()
+        try guest.send(.chatQueue(ChatQueue(id: 6, op: .list)))
+        let reply = try await queued(on: guest, id: 6)
+        XCTAssertNil(reply.pending)
+        XCTAssertTrue(try XCTUnwrap(store).list().isEmpty)
+    }
+
     func testQueueCreationFailureAnswersInsteadOfTimingOut() async throws {
         installChat(script: [])
         let root = try XCTUnwrap(storeRoot)
@@ -860,7 +899,7 @@ final class ChatServingTests: XCTestCase {
         try Data("not a directory".utf8).write(to: chats)
         let guest = try await connectedGuest()
 
-        try guest.send(.chatQueue(ChatQueue(id: 6, op: .list)))
+        try guest.send(.chatQueue(ChatQueue(id: 6, op: .replace, prompt: "save me")))
         let refusal = try await result(on: guest, id: 6)
 
         XCTAssertFalse(refusal.ok)

@@ -74,7 +74,61 @@ enum ChatDeltaChunking {
 /// streaming at a time per connection, all of it through the same
 /// harness the host page drives.
 @MainActor
-final class ChatWireService {
+final class ChatWireService: ObservableObject {
+    @Published private(set) var handoff: CodexLibrary?
+    let reader = CodexAppServerClient()
+    private var opened: GuestKey? { handoff?.selection == nil ? nil : handoff?.key }
+    private var workspaceTurn: Task<Void, Never>?
+
+    func share(_ target: CodexTarget, with key: GuestKey, browse: Bool = false,
+               resumeAll: Bool = false) {
+        guard handoff == nil, workspaceTurn == nil else { return }
+        handoff = CodexLibrary(key: key, target: target, browse: browse, resumeAll: resumeAll)
+    }
+
+    func revoke() {
+        _ = handoff?.select(nil)
+        handoff = nil
+        workspaceTurn?.cancel()
+    }
+
+    private func continueCodex(_ request: ChatSend, key: GuestKey, on asker: Session) {
+        guard let grant = handoff, grant.key == key, request.ref == grant.writableRef,
+              let target = grant.selection, request.mode == "build", workspaceTurn == nil else {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                code: "unknown-model", message: "Reopen the shared thread in Chat")))
+            return
+        }
+        active[key] = ActiveTurn(requestID: request.id)
+        beat(key: key, on: asker, requestID: request.id)
+        handle(.activity("Resuming Codex"), key: key, on: asker)
+        workspaceTurn = Task {
+            defer { workspaceTurn = nil }
+            var ok = false
+            do {
+                guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
+                let client = try await reader.workspaceClient(target)
+                defer { Task { await client.stopServer() } }
+                try Task.checkCancellation()
+                let stream = try await client.continueThread(target, prompt: request.prompt)
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    switch event {
+                    case .textDelta(let text): handle(.delta(text), key: key, on: asker)
+                    case .activity(let line): handle(.activity(line), key: key, on: asker)
+                    case .finished: ok = true
+                    }
+                }
+            } catch { ok = false }
+            guard active[key]?.requestID == request.id else { return }
+            if !Task.isCancelled { flush(key: key, on: asker) }
+            ok = ok && !Task.isCancelled
+            result(ChatResult(id: request.id, ok: ok, code: ok ? nil : "provider-error",
+                message: ok ? nil : "Turn stopped. Check Codex before retrying."),
+                key: key, on: asker, clearActive: true)
+        }
+    }
+
     private let harness: ChatHarness
     /// Cached at construction from the harness, because reading it is
     /// an actor hop and a slash command is answered on the main actor.
@@ -293,6 +347,7 @@ final class ChatWireService {
            disk. What goes is this connection's view of it: the working
            copy and every ref minted for it, because a ref is a promise
            about one connection's listing and nothing else. */
+        if handoff?.key == key { revoke() }
         conversations[key] = nil
         currentChat[key] = nil
         loadedSkills[key] = nil
@@ -325,6 +380,7 @@ final class ChatWireService {
                 key: key, on: asker, clearActive: false)
             return
         }
+        if opened == key { return continueCodex(request, key: key, on: asker) }
         guard let wireModelID = refs[key]?[request.ref] else {
             result(
                 ChatResult(id: request.id, ok: false, code: "unknown-model",
@@ -457,6 +513,7 @@ final class ChatWireService {
                 message: nil)))
             return
         }
+        if opened == key { workspaceTurn?.cancel(); return }
         Task { [harness] in
             _ = await harness.cancel(conversation: key.text)
             // The cancelled run's finished(cancelled) event sends the
@@ -472,6 +529,7 @@ final class ChatWireService {
                 message: "Cancel the streaming answer first")))
             return
         }
+        if opened == key { _ = handoff?.select(nil) }
         conversations[key] = []
         /* A blank page is now a NEW CHAT rather than an erasure: the
            one it replaces is on disk and listed a moment later. It
@@ -570,6 +628,15 @@ final class ChatWireService {
     private func serveQueue(_ request: ChatQueue, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if opened == key {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                code: "provider-error", message: "Queue unavailable in Codex")))
+            return
+        }
+        if request.op == .list, currentChat[key] == nil {
+            asker.send(.chatQueued(ChatQueued(id: request.id)))
+            return
+        }
         guard let chatID = ensureCurrent(key, store: store) else {
             asker.send(.chatResult(ChatResult(
                 id: request.id, ok: false, code: "provider-error",
@@ -752,10 +819,18 @@ final class ChatWireService {
                 message: "The saved chats could not be read")))
             return
         }
-        let start = min(max(0, request.cursor ?? 0), all.count)
-        let page = all[start..<min(start + Self.rosterRows, all.count)]
+        let grant = handoff.flatMap { $0.key == key ? $0 : nil }
+        let offset = max(0, request.cursor ?? 0)
+        if let listing = grant?.listing {
+            asker.send(.chatRoster(ChatRoster(id: request.id, chats: listing, more: false)))
+            return
+        }
+        let pinned = grant?.pinned ?? []
+        var rows = offset == 0 ? pinned : []
+        let start = min(max(0, offset - pinned.count), all.count)
+        let page = all[start..<min(start + Self.rosterRows - rows.count, all.count)]
         let current = currentChat[key]
-        let rows = page.map { summary -> ChatRosterRow in
+        rows += page.map { summary -> ChatRosterRow in
             let ref = mintChatRef(summary.id, key: key)
             var detail = summary.turnCount == 0
                 ? "empty" : "\(summary.turnCount) turns"
@@ -784,6 +859,27 @@ final class ChatWireService {
                 message: "Cancel the streaming answer first")))
             return
         }
+        if let grant = handoff, grant.key == key {
+            if grant.browse && ["browse", "home", "next", "back"].contains(request.ref) {
+                Task {
+                    do {
+                        try await grant.navigate(request.ref, reader: reader)
+                        guard handoff === grant else { throw CodexTarget.unavailable }
+                        asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                    } catch {
+                        asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                            code: "provider-error", message: "Could not load Codex threads")))
+                    }
+                }
+                return
+            }
+            if grant.select(request.ref) {
+                currentChat[key] = nil
+                conversations[key] = nil
+                asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                return
+            }
+        }
         guard let id = chatRefs[key]?[request.ref],
               let summary = try? store.summary(id) else {
             asker.send(.chatResult(ChatResult(
@@ -795,6 +891,7 @@ final class ChatWireService {
            the conversation to answer, the guest asks for the rows it can
            draw. Opening a long chat therefore costs one read on this
            side and nothing on the wire. */
+        if opened == key { _ = handoff?.select(nil) }
         currentChat[key] = summary.id
         conversations[key] = (try? store.loadTranscript(summary.id))?.turns ?? []
         asker.send(.chatResult(ChatResult(
@@ -804,6 +901,19 @@ final class ChatWireService {
     private func serveHistory(_ request: ChatHistory, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if opened == key, let grant = handoff, grant.key == key {
+            Task {
+                do {
+                    let page = try await grant.page(request, reader: reader)
+                    guard opened == key, handoff === grant else { throw CodexTarget.unavailable }
+                    asker.send(.chatTranscript(page))
+                } catch {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                        code: "provider-error", message: "Reopen Codex from the host")))
+                }
+            }
+            return
+        }
         guard let id = currentChat[key],
               let transcript = try? store.loadTranscript(id) else {
             // A conversation nobody has saved yet has no history, and
@@ -855,6 +965,7 @@ final class ChatWireService {
                 id: request.id, ok: ok, code: code,
                 message: message.map(CloudText.displayable))))
         }
+        if opened == key { return answer(false, "provider-error", "Codex owns this workspace") }
         guard let chat = ensureCurrent(key, store: store) else {
             return answer(false, "provider-error", "This chat could not be saved")
         }

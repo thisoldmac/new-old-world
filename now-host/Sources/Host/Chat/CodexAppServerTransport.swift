@@ -13,6 +13,7 @@ final class SystemCodexAppServerTransport: CodexAppServerTransport,
     @unchecked Sendable {
     private let lock = NSLock()
     private let executable: URL?
+    private let arguments: [String]
     private let environment: [String: String]
     private var process: Process?
     private var input: FileHandle?
@@ -21,8 +22,10 @@ final class SystemCodexAppServerTransport: CodexAppServerTransport,
 
     init(
         executable: URL? = ChatRuntimeLocator.executable(named: "codex"),
-        environment: [String: String] = ChatSubprocessEnvironment.minimal()
+        environment: [String: String] = ChatSubprocessEnvironment.minimal(),
+        arguments: [String] = SystemCodexAppServerTransport.arguments
     ) {
+        self.arguments = arguments
         self.executable = executable
         self.environment = environment
     }
@@ -40,7 +43,7 @@ final class SystemCodexAppServerTransport: CodexAppServerTransport,
         let stdout = Pipe()
         let stderr = Pipe()
         process.executableURL = executable
-        process.arguments = Self.arguments
+        process.arguments = arguments
         process.environment = environment
         process.standardInput = stdin
         process.standardOutput = stdout

@@ -45,7 +45,7 @@ enum {
     kChatSidebarMinBodyWidth = 540,
     kChatScrollBarWidth = 16,
     kChatRowGap = 6,
-    kChatLineHeight = 12              /* transcript rows, 9pt Geneva */
+    kChatLineHeight = 15              /* Geneva 12 on wide screens */
 };
 
 /* What the page looks like right now, passed in rather than read from

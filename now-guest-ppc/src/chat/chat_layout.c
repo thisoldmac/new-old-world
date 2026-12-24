@@ -123,7 +123,9 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
         int fits;
 
         set_rect(&out->sidebar, left, y,
-                 (short)(left + kChatSidebarWidth), list_bottom);
+                 (short)(left + (right - left >= 740 ? 214
+                                  : right - left >= 620 ? 176
+                                  : kChatSidebarWidth)), list_bottom);
         pane_left = (short)(out->sidebar.right + kChatRowGap);
         /* One row of inset at each end, so the frame is not a row's
            top pixel — the rail's own arithmetic. */

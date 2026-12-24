@@ -29,9 +29,11 @@ static OSStatus item_data(ControlRef browser, DataBrowserItemID item,
     {
         char label[40];
 
-        snprintf(label, sizeof label, "%s %.34s",
-                 strcmp(g_rows[item - 1].origin, "guest") == 0 ? "*" : "-",
-                 g_rows[item - 1].label);
+        const ChatRosterRow *row = &g_rows[item - 1];
+
+        snprintf(label, sizeof label, "%s%.31s",
+                 strcmp(row->origin, "guest") == 0 ? "Mac: " : "",
+                 row->label);
         text = CFStringCreateWithCString(NULL, label,
                                          kCFStringEncodingMacRoman);
     }
@@ -110,6 +112,7 @@ OSErr chat_sessions_view_create(WindowRef owner, const Rect *bounds,
         return noErr;
     }
     SetDataBrowserListViewHeaderBtnHeight(g_browser, 0);
+    SetDataBrowserTableViewRowHeight(g_browser, 19);
     SetDataBrowserHasScrollBars(g_browser, false, true);
     SetDataBrowserSelectionFlags(g_browser,
                                  kDataBrowserSelectOnlyOne

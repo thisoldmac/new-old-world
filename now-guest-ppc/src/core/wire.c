@@ -3915,7 +3915,8 @@ static void chat_result_answer(const char *reply)
        stale and cannot release the current slot. */
     if (g_chatask.pending
         && (g_chatask.kind == kChatAnswerResult
-            || (g_chatask.kind == kChatAnswerQueued
+            || ((g_chatask.kind == kChatAnswerQueued
+                 || g_chatask.kind == kChatAnswerTranscript)
                 && !now_json_find_bool(reply, "ok", 1)))
         && id == g_chatask.id) {
         g_chatask.pending = false;

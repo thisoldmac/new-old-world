@@ -3802,7 +3802,10 @@ components:
           maxLength: 8
           description: >
             A model's host-minted ref from this connection's catalog
-            pages. Unknown or stale refs are answered chat.result
+            pages, or the active codex row's own ref after chat.open.
+            That ref requires build mode, the same live session and an
+            explicit host grant for that thread. No queue or fallback.
+            Unknown or stale refs are answered chat.result
             ok:false unknown-model — a well-formed refusal, never a
             protocol error, which is what keeps the catalog additive.
         mode:
@@ -4059,8 +4062,16 @@ components:
                   The chat's title FOR HUMANS, converted by the host
                   (MacRoman-expressible, <= 31 bytes).
               origin:
-                enum: [guest, host]
+                enum: [guest, host, codex, archive, browse]
                 description: >
+                  codex is a temporary host-authorized continuation,
+                  outside the saved chat store. Open it for recent visible
+                  text only. Its opaque ref also selects the thread on send.
+                  archive opens a read-only Codex thread. browse opens
+                  a directory page: repeat chat.chats from cursor zero,
+                  leaving the active conversation unchanged. Both require
+                  explicit host approval to browse across workspaces.
+                  For ordinary saved chats this records
                   WHERE THIS CHAT WAS TYPED. guest means at a classic
                   machine, host means at the modern Mac. Carried rather
                   than inferred because both are listed to both faces

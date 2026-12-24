@@ -221,6 +221,15 @@ int main(void)
     body.right = 744;
     check(&body);
 
+    {
+        ChatLayoutRects r;
+        ChatLayoutSpec spec = spec_of(1, 1);
+        body.right = body.left + 840;
+        chat_layout_compute(&body, &spec, &r);
+        assert(r.sidebar.right - r.sidebar.left >= 200);
+        assert(r.transcript.right - r.transcript.left >= 540);
+        check(&body);
+    }
     puts("chat_layout_test: all passed");
     return 0;
 }

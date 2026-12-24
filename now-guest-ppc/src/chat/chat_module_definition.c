@@ -8,8 +8,7 @@ const WorkshopModuleDefinition *chat_module_definition(void)
         kWorkshopChat,
         "chat",
         "Chat",
-        "A model running on Other Mac, answering about this Mac. "
-            "Its access is what MCP grants.",
+        "Up and Down open chats with an empty prompt. Control-0 refreshes the list.",
         "Chat is not in this window yet.",
         "Ask Other Mac's model",
         141,

@@ -11,7 +11,7 @@ actor CodexAppServerClient {
         let threadID: String
         let continuation:
             AsyncThrowingStream<ChatStreamEvent, Error>.Continuation
-        let workingDirectory: URL
+        let temporaryDirectory: URL?
     }
 
     private let transport: CodexAppServerTransport
@@ -138,7 +138,7 @@ actor CodexAppServerClient {
         incomingTask = task
     }
 
-    private func request(method: String, params: [String: Any]) async throws
+    func request(method: String, params: [String: Any]) async throws
         -> Data {
         try await ensureStarted()
         return try await rawRequest(method: method, params: params, timeout: 20)
@@ -270,7 +270,11 @@ actor CodexAppServerClient {
         case "item/started", "item/completed":
             let item = params["item"] as? [String: Any]
             let type = item?["type"] as? String ?? ""
-            let allowed = ["agentMessage", "reasoning", "userMessage"]
+            var allowed = ["agentMessage", "reasoning", "userMessage"]
+            if active.temporaryDirectory == nil {
+                allowed += ["commandExecution", "fileChange", "contextCompaction",
+                            "plan", "compacted", "imageView"]
+            }
             if !type.isEmpty && !allowed.contains(type) {
                 failTurn(turnID, reason: "Codex attempted a disabled tool")
                 Task { try? await interrupt(
@@ -279,6 +283,34 @@ actor CodexAppServerClient {
         default:
             break
         }
+    }
+
+    func stopServer() { transport.stop() }
+
+    func continueThread(_ target: CodexTarget, prompt: String) async throws
+        -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        try await prepareWorkspace(target)
+        try Task.checkCancellation()
+        let data = try await request(method: "turn/start", params: [
+            "threadId": target.id, "cwd": target.cwd,
+            "input": [["type": "text", "text": prompt]],
+            "approvalPolicy": "never",
+            "sandboxPolicy": ["type": "workspaceWrite", "networkAccess": false,
+                              "writableRoots": [String]()] as [String: Any],
+        ])
+        guard let turn = try CodexJSON.object(data)["turn"] as? [String: Any],
+              let id = turn["id"] as? String else { throw CodexTarget.unavailable }
+        let token = UUID()
+        let (stream, sink) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
+        turns[id] = ActiveTurn(token: token, threadID: target.id,
+                               continuation: sink, temporaryDirectory: nil)
+        turnByToken[token] = id
+        sink.onTermination = { _ in Task { await self.cancelTurn(token: token) } }
+        for (method, params) in earlyTurnEvents.removeValue(forKey: id) ?? [] {
+            deliver(method: method, params: params, turnID: id)
+        }
+        if Task.isCancelled { cancelTurn(token: token) }
+        return stream
     }
 
     private func beginTurn(
@@ -335,7 +367,7 @@ actor CodexAppServerClient {
             }
             turns[turnID] = ActiveTurn(
                 token: token, threadID: threadID,
-                continuation: continuation, workingDirectory: directory)
+                continuation: continuation, temporaryDirectory: directory)
             turnByToken[token] = turnID
             let early = earlyTurnEvents.removeValue(forKey: turnID) ?? []
             early.forEach { deliver(method: $0.0, params: $0.1,
@@ -384,7 +416,9 @@ actor CodexAppServerClient {
     private func removeTurn(_ turnID: String) {
         guard let active = turns.removeValue(forKey: turnID) else { return }
         turnByToken.removeValue(forKey: active.token)
-        try? FileManager.default.removeItem(at: active.workingDirectory)
+        if let directory = active.temporaryDirectory {
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     private func cancelLogin(_ loginID: String) {
