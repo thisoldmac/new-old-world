@@ -191,6 +191,7 @@ static void test_roles(void)
         { checkBoxProc,                  "checkbox" },
         { radioButProc,                  "radio" },
         { popupMenuProc,                 "popup" },
+        { popupMenuProc + popupFixedWidth, "popup" },
         { scrollBarProc,                 "scrollbar" },
         { kControlScrollBarLiveProc,     "scrollbar" },
         { kControlGroupBoxTextTitleProc, "group" },

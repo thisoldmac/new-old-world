@@ -241,6 +241,7 @@ const char *now_control_role(ControlRef control)
         case radioButProc:
             return "radio";
         case popupMenuProc:
+        case popupMenuProc + popupFixedWidth:
             return "popup";
         case scrollBarProc:
         case kControlScrollBarLiveProc:

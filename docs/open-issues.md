@@ -7,6 +7,21 @@ search:
 
 # Open issues
 
+## Platinum Chat workbench (2026-12-24)
+
+**Unverified on hardware.** The redesigned PowerPC page needs a physical
+check for text metrics, selection and Copy, and repaint speed during long
+replies. The earlier Wallstreet handoff check below predates this layout.
+A history page can begin inside a code block, so Monaco styling depends on
+seeing the opening fence. The guest retains line breaks from the host.
+
+The first emulator sweep exposed stale page bounds after a direct Window
+Manager resize. Workshop now checks for that change before idling its pages.
+An emulated Mac OS 9 guest on build bf548b870a62 reflowed the transcript,
+folded the list at 620 × 444 and restored it when widened. A scripted peer
+exercised Codex history, sending, and ordinary Chat with an active queue
+button. This checks the guest UI independently of live inference.
+
 ## Codex handoff on PowerPC (2026-12-24)
 
 A Wallstreet running Mac OS 9.2.2 reconnected on guest build

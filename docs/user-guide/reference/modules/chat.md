@@ -172,9 +172,21 @@ The Workshop page selects a host-provided model reference, sends a prompt, and
 renders deltas, typed activity, result, cancellation, and reset. It remains one
 page in the one Workshop window.
 
-Down its left side is a native flat Data Browser saved-chats list. It collapses
-with the button beside the mode popup—or automatically when the Workshop is
-narrow—to give the conversation the full width.
+**New Chat** sits above the saved conversations. Use the arrow beside
+**Chats** to fold the list away. Narrow windows fold it automatically.
+The conversation and prompt take the extra space.
+
+The page groups consecutive lines by speaker. A blue inset marks your
+prompts. Replies use Geneva at 12 points, with bold Markdown headings and
+Monaco for fenced code. Long lines wrap to the available width. Drag across
+a reply and choose **Edit > Copy** to copy the original selected lines,
+including their markup. The extra breaks used to fit the window stay on
+screen.
+
+The prompt grows to five lines. **Return** sends and **Shift-Return** adds
+a line. **Stop** appears during a turn. In a shared Codex thread, history
+controls appear beside its title.
+
 Classic-origin rows start with **Mac**. With an empty prompt, Up and Down
 select conversations. Control-0 refreshes the list. Control-1 through
 Control-9 open the corresponding rows.
@@ -202,9 +214,8 @@ requires the host connection. The provider, project, queue and skill controls
 apply to ordinary NOW chats. Sharing ends at disconnect or **Stop Sharing**.
 Previously displayed text may remain visible on the guest.
 
-Send, Stop, Latest, and Cancel Queue are fixed native controls rather than text
-inside the transcript. Return sends while idle and offers to queue while a turn
-is active; Shift-Return inserts a line break. The host owns the one-item queue,
+In an ordinary NOW chat, **Send** becomes **Queue** during a turn.
+**Stop** stays separate. The host owns the one-item queue,
 so it survives a guest disconnect. Replacing, cancelling, and running that item
 are explicit operations shared with the Console. The prompt enters the live
 transcript only after the host accepts it, and remains available after a busy

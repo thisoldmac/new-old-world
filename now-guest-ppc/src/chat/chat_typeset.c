@@ -34,6 +34,7 @@ static int wrap(const ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
                 int i, int wanted, char *out)
 {
     int style = p->style[i], row = 0;
+    int limit = p->width - (style == kChatFence ? 36 : 0);
     const unsigned char *advance = metrics(w, style);
     const char *s = chat_transcript_line(t, i);
     if (chat_transcript_line_kind(t, i) == kChatLinePerson
@@ -46,7 +47,7 @@ static int wrap(const ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
         while (s[n]) {
             used += advance[(unsigned char)s[n]];
             if (s[n] == ' ') space = n;
-            if (used > p->width && n) break;
+            if (used > limit && n) break;
             ++n;
         }
         if (s[n] && space > 0 && style != kChatCode) n = space;

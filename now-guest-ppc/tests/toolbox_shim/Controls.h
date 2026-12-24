@@ -34,6 +34,7 @@ enum {
     checkBoxProc                  = 1,
     radioButProc                  = 2,
     scrollBarProc                 = 16,
+    popupFixedWidth               = 1 << 0,
     popupMenuProc                 = 1008
 };
 

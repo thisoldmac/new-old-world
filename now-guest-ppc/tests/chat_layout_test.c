@@ -248,6 +248,13 @@ int main(void)
         assert(r.transcript.right - r.transcript.left >= 540);
         check(&body);
     }
+    /* Exercise either side of each automatic list / width change. */
+    body.bottom = body.top + 383;
+    for (int width = 492; width <= 900; ++width) {
+        body.right = body.left + width;
+        check_lines(&body, 1);
+        check_lines(&body, kChatPromptMaxLines);
+    }
     puts("chat_layout_test: all passed");
     return 0;
 }

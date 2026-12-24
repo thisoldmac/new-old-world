@@ -59,7 +59,7 @@ typedef struct ChatLayoutSpec {
 typedef struct ChatLayoutRects {
     Rect provider_popup;              /* who serves, top left */
     Rect model_popup;                 /* which model, beside it */
-    Rect new_button;                  /* New Chat, top right */
+    Rect new_button;                  /* New Chat, above the list */
     /* The second row: what this turn may do, and what it is filed
        under. Their own row because at 640x480 the first one is full,
        and because mode and project are chosen far less often than a

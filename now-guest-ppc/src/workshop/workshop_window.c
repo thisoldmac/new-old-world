@@ -639,6 +639,18 @@ void workshop_idle(void)
     if (g_window == NULL) {
         return;
     }
+    /* A direct Window Manager resize (including winact) bypasses the
+       grow-box event. Reconcile here, outside nested wire tracking loops,
+       before any page computes damage against the previous bounds. */
+    {
+        Rect bounds;
+        GetWindowPortBounds(g_window, &bounds);
+        if (bounds.right != g_lay.status.right
+            || bounds.bottom != g_lay.status.bottom) {
+            SetPortWindowPort(g_window);
+            workshop_resized();
+        }
+    }
     workshop_sidebar_idle();
     workshop_sidebar_tag_idle();
     peer[0] = '\0';

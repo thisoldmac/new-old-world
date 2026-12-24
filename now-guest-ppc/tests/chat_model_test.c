@@ -507,6 +507,26 @@ static void test_typeset(void)
     for (i = 0; i < 50; ++i) chat_transcript_feed(&source, "W");
     chat_page_fit(&page, &source, &widths, 240, 6);
     assert(page.start[7] == page.start[6] + 3);
+
+    /* At capacity a new answer may change neither the visible count
+       nor the tail length. A discarded source row still forces reflow. */
+    chat_transcript_reset(&source);
+    chat_transcript_add(&source, kChatLinePerson, "> ", "old");
+    for (i = 1; i < kChatMaxLines; ++i)
+        chat_transcript_add(&source, kChatLineModel, NULL, "body");
+    chat_page_fit(&page, &source, &widths, 240, 0);
+    assert(page.speaker[1]);
+    assert(source.dropped == 0);
+    chat_transcript_add(&source, kChatLineModel, NULL, "more");
+    assert(source.dropped == 1);
+    chat_transcript_begin_answer(&source);
+    chat_transcript_feed(&source, "tail");
+    chat_page_fit(&page, &source, &widths, 240, 0);
+    assert(page.count == kChatMaxLines + 1);
+    assert(!page.speaker[1]);
+    assert(chat_page_source(&page, page.start[page.count] - 1) == kChatMaxLines);
+    chat_transcript_reset(&source);
+    assert(source.dropped == 0);
 }
 
 int main(void)
