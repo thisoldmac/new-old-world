@@ -47,7 +47,7 @@ final class AgentIntegrationCapabilityLedger {
     /// not free and a guest's command table does not change mid-session.
     private struct CommandTableRecord {
         let sessionID: UUID
-        let names: [String]?
+        let table: GuestCommandTable?
     }
 
     private let listener: GuestListener
@@ -70,7 +70,7 @@ final class AgentIntegrationCapabilityLedger {
             return .guestUnavailable
         }
 
-        let names = await commandNames(sessionID: sessionID)
+        let table = await commands(sessionID: sessionID)
         guard currentSessionID() == sessionID else {
             return .guestUnavailable
         }
@@ -85,11 +85,11 @@ final class AgentIntegrationCapabilityLedger {
         return .available(.init(
             sessionID: sessionID,
             observedAt: clock(),
-            commandTable: names,
-            commandTableEvidence: names == nil
+            commandTable: table?.names.sorted(),
+            commandTableEvidence: table == nil
                 ? .commandTableUnavailable : .commandTable,
             families: families,
-            tools: toolReport(commandNames: names, families: families),
+            tools: toolReport(commands: table, families: families),
             probedCostly: probeCostly))
     }
 
@@ -101,28 +101,15 @@ final class AgentIntegrationCapabilityLedger {
 
     // MARK: - Commands
 
-    private func commandNames(sessionID: UUID) async -> [String]? {
+    private func commands(sessionID: UUID) async -> GuestCommandTable? {
         if let commandTable, commandTable.sessionID == sessionID {
-            return commandTable.names
+            return commandTable.table
         }
         let result = await runHelp()
         guard currentSessionID() == sessionID else { return nil }
-        // The first column of `help`'s list form is the command names —
-        // the one structural promise that output makes (contract, `help`).
-        // Everything else in there is prose for a human.
-        let names: [String]? = {
-            guard result.ok, let rows = result.output?["help"] else {
-                return nil
-            }
-            let parsed = rows.compactMap { $0.first }
-                .filter { name in
-                    !name.isEmpty && name != "..."
-                        && name.allSatisfy { $0.isLetter || $0.isNumber }
-                }
-            return parsed.isEmpty ? nil : parsed.sorted()
-        }()
-        commandTable = .init(sessionID: sessionID, names: names)
-        return names
+        let table = GuestCommandTable(result)
+        commandTable = .init(sessionID: sessionID, table: table)
+        return table
     }
 
     /// `runCommand` carries no watchdog — the console lives with that,
@@ -400,7 +387,7 @@ final class AgentIntegrationCapabilityLedger {
     /// UNAVAILABLE, in typed form, and that is a complete answer — never a
     /// weaker version of the tool that skips the part it cannot do.
     private func toolReport(
-        commandNames: [String]?,
+        commands: GuestCommandTable?,
         families: [AgentIntegrationFamilyCapability]
     ) -> [AgentIntegrationToolCapability] {
         let byName = Dictionary(
@@ -414,13 +401,13 @@ final class AgentIntegrationCapabilityLedger {
                 let current: AgentIntegrationCapabilityState
                 if let family = byName[requirement] {
                     current = family.state
-                } else if let commandNames {
+                } else if let commands {
                     // The fall-through that makes `familyPolicy` load-bearing:
                     // a message family reaching here is absent from every
                     // command table by construction, so it resolves
                     // `unavailable` for the rest of the connection's life.
-                    current = commandNames.contains(requirement)
-                        ? .available : .unavailable
+                    current = commands.names.contains(requirement)
+                        ? .available : (commands.truncated ? .unproven : .unavailable)
                 } else {
                     current = .unproven
                 }

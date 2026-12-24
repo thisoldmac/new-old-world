@@ -1260,6 +1260,31 @@ enum JSONValue: Codable, Equatable, Sendable {
     }
 }
 
+/// Only the first help column is structural. A truncated list proves
+/// presence for the rows received, but cannot prove absence.
+struct GuestCommandTable {
+    private static let maximumNameBytes = 96
+    let names: Set<String>
+    let truncated: Bool
+
+    init?(_ result: CommandResult) {
+        guard result.ok, let rows = result.output?["help"] else { return nil }
+        let labels = rows.compactMap(\.first)
+        truncated = labels.contains("...")
+        names = Set(labels.filter { $0 != "..." && Self.isValidName($0) })
+        guard !names.isEmpty else { return nil }
+    }
+
+    static func isValidName(_ command: String) -> Bool {
+        !command.isEmpty
+            && command.utf8.count <= maximumNameBytes
+            && command.unicodeScalars.allSatisfy {
+                $0.isASCII && (CharacterSet.alphanumerics.contains($0)
+                    || "._-".unicodeScalars.contains($0))
+            }
+    }
+}
+
 struct CommandResult: Codable, Equatable, Sendable {
     struct CommandError: Codable, Equatable, Sendable {
         var code: String

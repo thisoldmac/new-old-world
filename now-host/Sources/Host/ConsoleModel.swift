@@ -381,18 +381,9 @@ final class ConsoleModel: ObservableObject {
         }
     }
 
-    /// The first column of `help`'s list form is the command names — the one
-    /// structural promise that output makes (see the contract's `help`
-    /// entry). Anything else in there is prose for a human.
     private func absorbCompletions(_ result: CommandResult) {
-        guard result.ok, let rows = result.output?["help"] else { return }
-        let names = rows.compactMap { $0.first }
-            .filter { name in
-                !name.isEmpty && name != "..."
-                    && name.allSatisfy { $0.isLetter || $0.isNumber }
-            }
-        guard !names.isEmpty else { return }
-        completions = names.sorted()
+        guard let table = GuestCommandTable(result) else { return }
+        completions = table.names.sorted()
     }
 
     /// A new machine has its own commands, so the old list goes. Called by

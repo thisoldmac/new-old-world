@@ -19,7 +19,7 @@ enum NOWAPIConsoleCommandHTTPCodec {
         let allowed = Set(["command", "arguments", "argumentLine"])
         guard Set(fields.keys).isSubset(of: allowed),
               let command = fields["command"] as? String,
-              isValidCommandName(command) else {
+              GuestCommandTable.isValidName(command) else {
             return .failure(.init(code: "invalid_command",
                                   message: "Command names must be bounded ASCII identifiers."))
         }
@@ -84,15 +84,6 @@ enum NOWAPIConsoleCommandHTTPCodec {
         }
         return .success(.init(command: command, arguments: arguments,
                               argumentLine: argumentLine))
-    }
-
-    static func isValidCommandName(_ command: String) -> Bool {
-        !command.isEmpty
-            && command.utf8.count <= NOWAPIConsoleCommandService.maximumCommandNameBytes
-            && command.unicodeScalars.allSatisfy {
-                $0.isASCII && (CharacterSet.alphanumerics.contains($0)
-                    || "._-".unicodeScalars.contains($0))
-            }
     }
 
     static func render(_ requestID: UUID,

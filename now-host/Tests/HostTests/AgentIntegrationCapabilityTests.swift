@@ -103,6 +103,42 @@ final class AgentIntegrationCapabilityTests: XCTestCase {
         report.families.first { $0.family == family }?.state
     }
 
+    func testPowerPCHelpPreservesDevelopmentAndFutureCommandNames() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer { guest.connection.cancel(); listener.stop() }
+        let advertised = try CommandRegistryTests.documented().union(["future-2"])
+        installPartialGuest(on: guest, commands: advertised.sorted() + [
+            "help", "", "...", "bad name", "bad/path", "é", String(repeating: "a", count: 97)
+        ], serves: [])
+        let adapter = AgentIntegrationHostAdapter(listener: listener)
+        let report = try capabilities(await adapter.sessionCapabilities())
+        XCTAssertEqual(report.commandTable, advertised.sorted())
+        XCTAssertEqual(state(report, tool: "now_development"), .available)
+    }
+
+    func testTruncatedHelpDoesNotProveMissingCommandsAbsent() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer { guest.connection.cancel(); listener.stop() }
+        installPartialGuest(on: guest, commands: ["development", "..."], serves: [])
+        let adapter = AgentIntegrationHostAdapter(listener: listener)
+        let report = try capabilities(await adapter.sessionCapabilities())
+        XCTAssertEqual(report.commandTable, ["development"])
+        XCTAssertEqual(state(report, tool: "now_development_environment"), .available)
+        XCTAssertEqual(state(report, tool: "now_development"), .unproven)
+    }
+
+    func testIncompleteDevelopmentTableNamesOnlyMissingCommand() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer { guest.connection.cancel(); listener.stop() }
+        let advertised = try CommandRegistryTests.documented().subtracting(["development-run"])
+        installPartialGuest(on: guest, commands: advertised.sorted(), serves: [])
+        let adapter = AgentIntegrationHostAdapter(listener: listener)
+        let report = try capabilities(await adapter.sessionCapabilities())
+        XCTAssertEqual(state(report, tool: "now_development"), .unavailable)
+        XCTAssertEqual(report.tools.first { $0.tool == "now_development" }?.missing,
+                       ["development-run"])
+    }
+
     // MARK: - The partial guest
 
     /// The case the whole arc exists for: a guest implementing a small part

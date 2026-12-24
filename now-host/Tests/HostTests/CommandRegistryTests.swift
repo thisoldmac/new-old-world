@@ -101,8 +101,8 @@ final class CommandRegistryTests: XCTestCase {
     /// Names the guest's doc table marks as served over the wire — the rows
     /// `help` answers with, and therefore the only discovery surface there
     /// is now that this side keeps no list.
-    private func documented() throws -> Set<String> {
-        let text = try read("now-guest-ppc/src/commands/cmd_help.c")
+    static func documented() throws -> Set<String> {
+        let text = try GateSource.guestC("now-guest-ppc/src/commands/cmd_help.c")
         guard let table = text.range(of: "const NowCommandDoc kNowCommandDocs[]")
         else {
             XCTFail("no doc table in cmd_help.c")
@@ -237,7 +237,7 @@ final class CommandRegistryTests: XCTestCase {
             .subtracting(Self.notOnThePowerPCGuest.keys)
             .subtracting(Self.servedByNoGuestYet.keys)
         let answered = try answered()
-        let documented = try documented()
+        let documented = try Self.documented()
 
         XCTAssertEqual(declared, answered, """
             The contract and the guest disagree. Declared but unanswered \
