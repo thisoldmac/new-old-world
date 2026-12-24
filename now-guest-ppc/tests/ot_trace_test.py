@@ -72,6 +72,15 @@ assert main.index("now_continuity_shutdown();") < main.index("conn_trace_poll(1)
 for path, opens in (("core/wire.c", 1), ("input/continuity_intake.c", 1),
                     ("web/web_proxy_ot.c", 2)):
     source = (src / path).read_text()
-    assert source.count("ot_trace_open(") == source.count("gNowOT.openEndpoint(") == opens, path
-    assert source.count("ot_trace_close(") == source.count("gNowOT.closeProvider(") == 1, path
-    assert "ot_trace_event(" in source, path
+    assert source.count("now_provider_open(") == opens, path
+    assert source.count("now_provider_close(") == 1, path
+    assert "now_provider_event(" in source, path
+    assert "gNowOT.openEndpoint(" not in source and "gNowOT.closeProvider(" not in source
+provider = (core / "ot_provider.c").read_text()
+assert "ot_trace_open(owner, *err, ep" in provider
+assert "ot_trace_close(owner, unbind, closed)" in provider
+assert "ot_trace_event(owner, event, result)" in provider
+assert main.index("now_continuity_shutdown();") < main.index("now_ot_shutdown();")
+udp = (src / "input/continuity_intake.c").read_text().split("static int open_udp(")[1].split("\n}")[0]
+assert udp.index("gNowOT.bind(") < udp.index("gNowOT.setAsynchronous(")
+assert "now_peek_withdraw_endpoint();" in (core / "wire.c").read_text().split("void conn_shutdown(void)")[1].split("\n}")[0]

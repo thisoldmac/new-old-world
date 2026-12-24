@@ -9,6 +9,7 @@
 #include "continuity_dragmgr.h"
 #include "carbon_warning.h"
 #include "nowlog.h"
+#include "ot_carbon.h"
 #include "fileshare.h"
 #include "product_identity.h"
 #include "proc_actions.h"
@@ -808,6 +809,7 @@ int main(void)
     now_log_flush();
     conn_shutdown();
     now_continuity_shutdown();
+    now_ot_shutdown();
     conn_trace_poll(1);
     now_continuity_dragmgr_shutdown();
 

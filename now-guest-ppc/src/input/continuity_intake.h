@@ -58,6 +58,7 @@ int now_continuity_modifiers(unsigned long epoch, unsigned long generation,
 unsigned long now_continuity_host_modifiers(void);
 void now_continuity_disconnect(void);
 void now_continuity_shutdown(void);
+void now_continuity_check_provider(void);
 int now_continuity_take_report(NowContinuityReport *out);
 /* The epoch this application is currently armed for, or 0 for none.
 

@@ -136,6 +136,7 @@ typedef struct {
        QEMU that is 10.0.2.2, while hardware needs the host Mac's LAN
        address. A separate address here would let the two silently drift. */
     unsigned short web_proxy_port;
+    Boolean web_proxy_enabled;
     short web_profile;        /* NowWebProfile; stored raw, model sanitizes */
     short web_lens;           /* NowWebLens; stored raw, model sanitizes */
 

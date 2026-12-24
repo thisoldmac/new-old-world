@@ -7,7 +7,7 @@
 
 #include "nowlog.h"
 #include "ot_carbon.h"
-#include "ot_trace.h"
+#include "ot_provider.h"
 #include "wire.h"
 #include "web_accept.h"
 #include "web_proxy_request.h"
@@ -68,19 +68,14 @@ typedef struct {
 } WebProxyState;
 
 static WebProxyState g_web;
+static void stop_listener(void);
+static unsigned short desired_port;
+static unsigned long retry_at;
 
 static void close_endpoint(EndpointRef *endpoint)
 {
-    if (*endpoint == kOTInvalidEndpointRef) return;
-    gNowOT.removeNotifier(*endpoint);
-    (void)gNowOT.sndOrderlyDisconnect(*endpoint);
-    {
-        OSStatus unbind = gNowOT.unbind(*endpoint);
-        OSStatus closed = gNowOT.closeProvider(*endpoint);
-        ot_trace_close(endpoint == &g_web.listener ? kTraceListener : kTraceWorker,
-                       unbind, closed);
-    }
-    *endpoint = kOTInvalidEndpointRef;
+    OTTraceOwner owner = endpoint == &g_web.listener ? kTraceListener : kTraceWorker;
+    (void)now_provider_close(owner, endpoint, owner == kTraceWorker && g_web.active);
 }
 
 static void dispose_response(void)
@@ -108,12 +103,9 @@ static OSStatus open_worker(void)
 {
     OSStatus err = -1;
 
-    g_web.worker = gNowOT.openEndpoint(
-        OTCreateConfiguration(kTCPName), 0, NULL, &err, gNowOTContext);
-    ot_trace_open(kTraceWorker, err, g_web.worker != kOTInvalidEndpointRef);
+    g_web.worker = now_provider_open(kTraceWorker, NULL, &err);
     if (err != noErr || g_web.worker == kOTInvalidEndpointRef) return err;
-    if ((err = gNowOT.installNotifier(
-             g_web.worker, g_web.notifier, &g_web.worker)) != noErr
+    if ((err = now_provider_listen(kTraceWorker, g_web.notifier)) != noErr
         || (err = gNowOT.bind(g_web.worker, NULL, NULL)) != noErr
         || (err = gNowOT.setAsynchronous(g_web.worker)) != noErr
         || (err = gNowOT.setNonBlocking(g_web.worker)) != noErr) {
@@ -138,7 +130,7 @@ static void finish_client(void)
     if (g_web.running && open_worker() != noErr) {
         snprintf(g_web.stage, sizeof g_web.stage,
                  "The loopback listener could not re-arm.");
-        now_web_proxy_stop();
+        stop_listener();
     }
 }
 
@@ -163,11 +155,8 @@ static void refuse_call(void)
 static pascal void web_notifier(void *context, OTEventCode code,
                                 OTResult result, void *cookie)
 {
-    EndpointRef *which = (EndpointRef *)context;
-    ot_trace_event(which == &g_web.listener ? kTraceListener : kTraceWorker,
-                   code, result);
     (void)cookie;
-    if (which == &g_web.listener) {
+    if (now_provider_event(kTraceListener, context, code, result)) {
         if (code == T_LISTEN) {
             OTMemzero(&g_web.call, sizeof g_web.call);
             g_web.call.addr.buf = (UInt8 *)&g_web.peer;
@@ -175,7 +164,8 @@ static pascal void web_notifier(void *context, OTEventCode code,
             if (gNowOT.listen(g_web.listener, &g_web.call) != noErr) return;
             {
                 Boolean worker_open =
-                    (Boolean)(g_web.worker != kOTInvalidEndpointRef);
+                    (Boolean)(g_web.worker != kOTInvalidEndpointRef
+                              && !now_provider_lost(kTraceWorker));
                 NowWebAcceptDecision decision = now_web_proxy_should_accept(
                     (unsigned long)g_web.peer.fHost, g_web.active,
                     worker_open,
@@ -200,7 +190,7 @@ static pascal void web_notifier(void *context, OTEventCode code,
         }
         return;
     }
-    if (which != &g_web.worker) return;
+    if (!now_provider_event(kTraceWorker, context, code, result)) return;
     if (code == T_PASSCON) {
         g_web.active = true;
         g_web.accepted = false;
@@ -216,7 +206,7 @@ static pascal void web_notifier(void *context, OTEventCode code,
     }
 }
 
-int now_web_proxy_start(unsigned short port, char *reason, long cap)
+static int start_listener(unsigned short port, char *reason, long cap)
 {
     OSStatus err = -1;
     InetAddress address;
@@ -226,7 +216,7 @@ int now_web_proxy_start(unsigned short port, char *reason, long cap)
     char host_text[24];
 
     if (g_web.running && g_web.port == port) return 0;
-    now_web_proxy_stop();
+    stop_listener();
     memset(&g_web, 0, sizeof g_web);
     g_web.listener = g_web.worker = kOTInvalidEndpointRef;
     g_web.port = port;
@@ -239,12 +229,9 @@ int now_web_proxy_start(unsigned short port, char *reason, long cap)
         snprintf(reason, (size_t)cap, "Not enough memory for Web Proxy");
         return -1;
     }
-    g_web.listener = gNowOT.openEndpoint(
-        OTCreateConfiguration(kTCPName), 0, NULL, &err, gNowOTContext);
-    ot_trace_open(kTraceListener, err, g_web.listener != kOTInvalidEndpointRef);
+    g_web.listener = now_provider_open(kTraceListener, NULL, &err);
     if (err != noErr || g_web.listener == kOTInvalidEndpointRef) goto fail;
-    if ((err = gNowOT.installNotifier(
-             g_web.listener, g_web.notifier, &g_web.listener)) != noErr)
+    if ((err = now_provider_listen(kTraceListener, g_web.notifier)) != noErr)
         goto fail;
     OTInitInetAddress(&address, port, (InetHost)kLoopbackHost);
     OTMemzero(&bind, sizeof bind);
@@ -286,11 +273,11 @@ int now_web_proxy_start(unsigned short port, char *reason, long cap)
 fail:
     snprintf(reason, (size_t)cap, "Could not open loopback proxy (OT %ld)",
              (long)err);
-    now_web_proxy_stop();
+    stop_listener();
     return -1;
 }
 
-void now_web_proxy_stop(void)
+static void stop_listener(void)
 {
     if (g_web.request_id > 0 && g_web.deadline != 0) {
         now_wire_web_cancel(g_web.request_id);
@@ -305,6 +292,23 @@ void now_web_proxy_stop(void)
     if (g_web.notifier != NULL) DisposeOTNotifyUPP(g_web.notifier);
     g_web.notifier = NULL;
     g_web.running = g_web.active = false;
+    g_web.accepted = false;
+    clear_exchange();
+    retry_at = TickCount() + 600UL;
+}
+
+int now_web_proxy_start(unsigned short port, char *reason, long cap)
+{
+    desired_port = port;
+    return start_listener(port, reason, cap);
+}
+
+void now_web_proxy_stop(void)
+{
+    desired_port = 0;
+    stop_listener();
+    memset(&g_web, 0, sizeof g_web);
+    g_web.listener = g_web.worker = kOTInvalidEndpointRef;
 }
 
 static void read_request(void)
@@ -405,7 +409,19 @@ static void send_response(void)
 
 void now_web_proxy_service(void)
 {
-    if (!g_web.running) return;
+    if (now_provider_lost(kTraceListener)) {
+        stop_listener();
+        strcpy(g_web.stage, "Proxy disconnected. Retrying in 10 seconds.");
+    }
+    if (!g_web.running) {
+        if (desired_port && (long)(TickCount() - retry_at) >= 0) {
+            char reason[96];
+            if (start_listener(desired_port, reason, sizeof reason) != 0)
+                snprintf(g_web.stage, sizeof g_web.stage, "%.60s. Retrying.", reason);
+        }
+        return;
+    }
+    if (now_provider_lost(kTraceWorker)) { finish_client(); return; }
     if (g_web.peer_closed) { finish_client(); return; }
     if (g_web.active && (g_web.data_ready || g_web.request_id == 0)) {
         read_request();
