@@ -174,7 +174,8 @@ void chat_feed_flush(ChatLineFeed *feed);
 enum {
     kChatLineModel = 0,
     kChatLinePerson = 1,
-    kChatLineMarker = 2
+    kChatLineMarker = 2,
+    kChatLineWork = 3
 };
 
 typedef struct {

@@ -103,7 +103,7 @@ work; it does not mean NOW-68K ships in the alpha.
 
 <!-- derived-doc v1
 sources: docs/module-manifest.yaml now-host/Sources/Host/ModuleRegistry.swift now-guest-ppc/src/workshop/workshop_module.h now-guest-68k/src/commands/commands68.c scripts/docs-inventory tools/docs-gate
-sources-sha1: 12ed908f946f6b11f133d653734e585c3bdcde95
+sources-sha1: 2d866af4a199105840397648ed2e568ddbd5db1c
 derive module-map sha256=03dd8a0eabf715800bf6f0c52d475342279647d27fef813faa4a4bb5f4b49062 lines=17
     scripts/docs-inventory
 rederived: pending
@@ -355,4 +355,5 @@ rederived: 2026-12-24T17:28:33-0500 6e941c1d unchanged
 rederived: 2026-12-24T17:29:58-0500 502bcfec unchanged
 rederived: 2026-12-24T17:45:31-0500 45008b9b unchanged
 rederived: 2026-12-24T17:53:39-0500 efcf8e27 unchanged
+rederived: 2026-12-24T18:07:16-0500 9839155e sources
 -->

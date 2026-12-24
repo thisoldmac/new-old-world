@@ -493,6 +493,31 @@ static void test_history_seams(void)
     assert(chat_paragraph_end(&source, 0) == 2);
 }
 
+static void test_activity_group(void)
+{
+    ChatTranscript t;
+    ChatPage page = {0};
+    ChatWidths widths;
+    char text[kChatCols];
+    memset(&widths, 5, sizeof widths);
+    chat_transcript_reset(&t);
+    chat_transcript_add(&t, kChatLineWork, "* ", "Read file");
+    chat_transcript_add(&t, kChatLineWork, "* ", "Edited file");
+    chat_page_fit(&page, &t, &widths, 240, 0);
+    chat_transcript_add(&t, kChatLineMarker, "* ", "Failure");
+    chat_page_fit(&page, &t, &widths, 240, 1);
+    assert(chat_page_text(&page, &t, &widths, 0, text) == kChatSteps);
+    assert(!strcmp(text, "Show activity (2 steps)"));
+    assert(chat_page_damage_start(&page, &t, 1) == 0);
+    assert(chat_page_source(&page, 1) == 2);
+    page.show_steps = 1;
+    chat_page_fit(&page, &t, &widths, 240, 0);
+    assert(chat_page_text(&page, &t, &widths, 1, text) == kChatDetail);
+    assert(!strcmp(text, "Edited file"));
+    assert(chat_page_damage_start(&page, &t, 1) == 1);
+    assert(chat_page_source(&page, 2) == 2);
+}
+
 static void test_typeset(void)
 {
     ChatTranscript source;
@@ -553,6 +578,7 @@ static void test_typeset(void)
 
 int main(void)
 {
+    test_activity_group();
     test_typeset();
     test_history_seams();
     test_providers_fill_rows_whatever_their_state();

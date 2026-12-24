@@ -7,6 +7,24 @@ search:
 
 # Open issues
 
+## PowerPC agent workspace (2026-12-24)
+
+**Unverified on hardware.** The emulator exposed a stale activity count
+when several steps arrived without increasing the displayed row count.
+The repaint now starts at the beginning of the group. A scripted guest
+peer exercised directory selection, leaving a running Codex thread and
+returning to it, history refresh, and draft restoration through Find and
+Find Chat. A separate host loopback test covers resume IDs and sequence
+numbers. These checks use synthetic data and do not establish live
+inference or PowerBook performance.
+
+Find searches loaded text and can miss a phrase spanning storage rows.
+The activity list reflects the live stream. Reopening history retrieves
+user and final messages. Switching during a run resumes new output, then
+reloads history after success. The connection owns the share and drafts.
+An interrupted connection still requires checking the thread on the host
+and sharing again. New Chat creates an ordinary NOW chat.
+
 ## Platinum Chat workbench (2026-12-24)
 
 **Unverified on hardware.** The redesigned PowerPC page needs a physical

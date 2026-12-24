@@ -52,6 +52,8 @@ typedef struct WorkshopModuleOps {
        for the local scrap has already served the wire half. Text only;
        no PICT, no styles, no flavor negotiation. */
     long (*copy_text)(char *out, long cap);
+    /* Optional context for the two lines of the Workshop placard. */
+    const char *(*header)(Boolean title);
 } WorkshopModuleOps;
 
 typedef enum {

@@ -77,24 +77,52 @@ enum ChatDeltaChunking {
 final class ChatWireService: ObservableObject {
     @Published private(set) var handoff: CodexLibrary?
     let reader = CodexAppServerClient()
+    struct WorkspaceStream {
+        let events: AsyncThrowingStream<ChatStreamEvent, Error>
+        let stop: @Sendable () async -> Void
+    }
+    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String) async throws -> WorkspaceStream
+    private let openWorkspace: OpenWorkspace
+
+    private static func resumeWorkspace(reader: CodexAppServerClient, target: CodexTarget,
+                                        prompt: String) async throws -> WorkspaceStream {
+        guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
+        let client = try await reader.workspaceClient(target)
+        do {
+            try Task.checkCancellation()
+            let stream = try await client.continueThread(target, prompt: prompt)
+            return WorkspaceStream(events: stream, stop: { await client.stopServer() })
+        } catch {
+            await client.stopServer()
+            throw error
+        }
+    }
     private var opened: GuestKey? { handoff?.selection == nil ? nil : handoff?.key }
-    private var workspaceTurn: Task<Void, Never>?
+    // Only the front thread owns a wire stream. Suspended delivery never
+    // suspends inference or redirects its output into another transcript.
+    private struct WorkspaceJob {
+        let request: Int
+        let task: Task<Void, Never>
+    }
+    private var jobs: [String: WorkspaceJob] = [:]
+    private var parked: [String: ActiveTurn] = [:]
 
     func share(_ target: CodexTarget, with key: GuestKey, browse: Bool = false,
                resumeAll: Bool = false) {
-        guard handoff == nil, workspaceTurn == nil else { return }
+        guard handoff == nil, jobs.isEmpty else { return }
         handoff = CodexLibrary(key: key, target: target, browse: browse, resumeAll: resumeAll)
     }
 
     func revoke() {
         _ = handoff?.select(nil)
         handoff = nil
-        workspaceTurn?.cancel()
+        for job in jobs.values { job.task.cancel() }
+        parked.removeAll()
     }
 
     private func continueCodex(_ request: ChatSend, key: GuestKey, on asker: Session) {
         guard let grant = handoff, grant.key == key, request.ref == grant.writableRef,
-              let target = grant.selection, request.mode == "build", workspaceTurn == nil else {
+              let target = grant.selection, request.mode == "build", jobs[target.id] == nil else {
             asker.send(.chatResult(ChatResult(id: request.id, ok: false,
                 code: "unknown-model", message: "Reopen the shared thread in Chat")))
             return
@@ -102,17 +130,21 @@ final class ChatWireService: ObservableObject {
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
         handle(.activity("Resuming Codex"), key: key, on: asker)
-        workspaceTurn = Task {
-            defer { workspaceTurn = nil }
+        let task = Task { @MainActor in
+            defer {
+                jobs[target.id] = nil
+                parked[target.id] = nil
+            }
             var ok = false
             do {
-                guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
-                let client = try await reader.workspaceClient(target)
-                defer { Task { await client.stopServer() } }
-                try Task.checkCancellation()
-                let stream = try await client.continueThread(target, prompt: request.prompt)
+                let workspace = try await openWorkspace(reader, target, request.prompt)
+                defer { Task { await workspace.stop() } }
+                let stream = workspace.events
                 for try await event in stream {
                     try Task.checkCancellation()
+                    if case .finished = event { ok = true }
+                    guard handoff === grant, grant.selection == target,
+                          active[key]?.requestID == request.id else { continue }
                     switch event {
                     case .textDelta(let text): handle(.delta(text), key: key, on: asker)
                     case .activity(let line): handle(.activity(line), key: key, on: asker)
@@ -124,12 +156,38 @@ final class ChatWireService: ObservableObject {
                     }
                 }
             } catch { ok = false }
+            if parked[target.id] != nil {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: ok && !Task.isCancelled,
+                    code: ok && !Task.isCancelled ? nil : "provider-error",
+                    message: "Background turn ended")))
+                return
+            }
             guard active[key]?.requestID == request.id else { return }
             if !Task.isCancelled { flush(key: key, on: asker) }
             ok = ok && !Task.isCancelled
             result(ChatResult(id: request.id, ok: ok, code: ok ? nil : "provider-error",
                 message: ok ? nil : "Turn stopped. Check Codex before retrying."),
                 key: key, on: asker, clearActive: true)
+        }
+        jobs[target.id] = WorkspaceJob(request: request.id, task: task)
+    }
+
+    private func switchStream(from old: CodexTarget?, to target: CodexTarget?,
+                              key: GuestKey, request: ChatOpen, on asker: Session) {
+        if let old, let turn = active[key], jobs[old.id]?.request == turn.requestID {
+            flush(key: key, on: asker)
+            parked[old.id] = active.removeValue(forKey: key)
+        }
+        var answer = ChatResult(id: request.id, ok: true)
+        if let target, let resumed = parked.removeValue(forKey: target.id) {
+            active[key] = resumed
+            active[key]?.heartbeatGeneration += 1
+            answer.runningID = resumed.requestID
+            answer.nextSeq = resumed.seq
+        }
+        asker.send(.chatResult(answer))
+        if let id = answer.runningID {
+            beat(key: key, on: asker, requestID: id)
         }
     }
 
@@ -181,6 +239,7 @@ final class ChatWireService: ObservableObject {
         var lastActivity: String = ""
         /// When a frame for this turn last left. The heartbeat measures
         /// silence from here, so a talkative turn costs no extra frames.
+        var heartbeatGeneration = 0
         var lastFrameAt: Date = .init()
         var nextCall = 0
         var callRefs: [String: String] = [:]
@@ -238,6 +297,7 @@ final class ChatWireService: ObservableObject {
         runtimeRegistry suppliedRuntimeRegistry:
             ChatSessionRuntimeRegistry? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
+        openWorkspace: OpenWorkspace? = nil,
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
     ) {
@@ -250,6 +310,7 @@ final class ChatWireService: ObservableObject {
             ChatSessionRuntimeRegistry(store: $0, defaults: .standard)
         }
         self.heartbeatInterval = heartbeatInterval
+        self.openWorkspace = openWorkspace ?? Self.resumeWorkspace
         self.mintLinkedProject = mintLinkedProject
     }
 
@@ -515,7 +576,10 @@ final class ChatWireService: ObservableObject {
                 message: nil)))
             return
         }
-        if opened == key { workspaceTurn?.cancel(); return }
+        if opened == key, let target = handoff?.selection {
+            jobs[target.id]?.task.cancel()
+            return
+        }
         Task { [harness] in
             _ = await harness.cancel(conversation: key.text)
             // The cancelled run's finished(cancelled) event sends the
@@ -855,13 +919,20 @@ final class ChatWireService: ObservableObject {
     private func serveOpen(_ request: ChatOpen, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
-        guard active[key] == nil else {
+        let previous = opened == key ? handoff?.selection : nil
+        guard active[key] == nil || (previous != nil && request.background == true) else {
             asker.send(.chatResult(ChatResult(
                 id: request.id, ok: false, code: "busy",
                 message: "Cancel the streaming answer first")))
             return
         }
         if let grant = handoff, grant.key == key {
+            if request.background != true, let target = grant.resolve(request.ref),
+               jobs[target.id] != nil {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                    code: "busy", message: "This thread is running")))
+                return
+            }
             if grant.browse && ["browse", "home", "next", "back"].contains(request.ref) {
                 Task {
                     do {
@@ -878,7 +949,8 @@ final class ChatWireService: ObservableObject {
             if grant.select(request.ref) {
                 currentChat[key] = nil
                 conversations[key] = nil
-                asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                switchStream(from: previous, to: grant.selection, key: key,
+                             request: request, on: asker)
                 return
             }
         }
@@ -896,8 +968,7 @@ final class ChatWireService: ObservableObject {
         if opened == key { _ = handoff?.select(nil) }
         currentChat[key] = summary.id
         conversations[key] = (try? store.loadTranscript(summary.id))?.turns ?? []
-        asker.send(.chatResult(ChatResult(
-            id: request.id, ok: true, code: nil, message: nil)))
+        switchStream(from: previous, to: nil, key: key, request: request, on: asker)
     }
 
     private func serveHistory(_ request: ChatHistory, on asker: Session) {
@@ -1229,13 +1300,14 @@ final class ChatWireService: ObservableObject {
     /// is carried so a beat left over from a finished turn cannot speak
     /// for the next one.
     private func beat(key: GuestKey, on asker: Session, requestID: Int) {
+        let generation = active[key]?.heartbeatGeneration
         Task { @MainActor [weak self, weak asker] in
             let interval = self?.heartbeatInterval
                 ?? ChatWireService.heartbeat
             try? await Task.sleep(
                 nanoseconds: UInt64(interval * 1_000_000_000))
             guard let self, let asker,
-                  let turn = self.active[key],
+                  let turn = self.active[key], turn.heartbeatGeneration == generation,
                   turn.requestID == requestID else { return }
             if Date().timeIntervalSince(turn.lastFrameAt) >= interval {
                 let line = turn.lastActivity.isEmpty

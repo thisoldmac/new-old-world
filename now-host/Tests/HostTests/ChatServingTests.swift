@@ -56,6 +56,7 @@ final class ChatServingTests: XCTestCase {
     private func installChat(
         script: [[ChatStreamEvent]], hangsWhenDry: Bool = false,
         saved: Bool = true,
+        openWorkspace: ChatWireService.OpenWorkspace? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
         providers: [ChatCatalogProvider] = [
             ChatCatalogProvider(
@@ -85,6 +86,7 @@ final class ChatServingTests: XCTestCase {
             models: { models[$0] },
             store: store,
             heartbeatInterval: heartbeatInterval,
+            openWorkspace: openWorkspace,
             mintLinkedProject: mintLinkedProject)
         listener.chatService = chatService
     }
@@ -565,6 +567,54 @@ final class ChatServingTests: XCTestCase {
         XCTAssertTrue(answer.contains("BLUEBIRD"))
         XCTAssertTrue(try XCTUnwrap(store).list().isEmpty)
         await chatService.reader.stopServer()
+    }
+
+    func testCodexSwitchParksAndReattachesOnlyTheOriginalStream() async throws {
+        let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
+        let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
+        defer { output.finish() }
+        installChat(script: [], openWorkspace: { _, selected, _ in
+            XCTAssertEqual(selected, target)
+            return .init(events: stream, stop: {})
+        })
+        let saved = try XCTUnwrap(store)
+        _ = try saved.createChat(title: "Other", origin: .host)
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        chatService.share(target, with: key)
+        defer { chatService.revoke() }
+        try guest.send(.chatChats(ChatChats(id: 1)))
+        let list = try await roster(on: guest, id: 1)
+        let first = try XCTUnwrap(list.chats.first { $0.origin == "codex" })
+        let second = try XCTUnwrap(list.chats.first { $0.label == "Other" })
+        func open(_ id: Int, _ ref: String, background: Bool = true) async throws -> ChatResult {
+            try guest.send(.chatOpen(ChatOpen(id: id, ref: ref, background: background)))
+            return try await result(on: guest, id: id)
+        }
+        let original = try await open(2, first.ref)
+        XCTAssertTrue(original.ok)
+        try guest.send(.chatSend(ChatSend(id: 3, ref: first.ref, mode: "build", prompt: "Build")))
+        output.yield(.textDelta("before"))
+        try await waitUntil("first delta") {
+            guest.received.contains { if case .chatDelta(let d) = $0 { return d.id == 3 }; return false }
+        }
+        let refused = try await open(4, second.ref, background: false)
+        XCTAssertEqual(refused.code, "busy")
+        let other = try await open(5, second.ref)
+        XCTAssertTrue(other.ok)
+        XCTAssertNil(other.runningID)
+        let resumed = try await open(6, first.ref)
+        XCTAssertEqual(resumed.runningID, 3)
+        XCTAssertEqual(resumed.nextSeq, 1)
+        output.yield(.textDelta("after"))
+        output.yield(.finished(.endTurn))
+        output.finish()
+        let finished = try await result(on: guest, id: 3)
+        XCTAssertTrue(finished.ok)
+        XCTAssertTrue(guest.received.contains {
+            if case .chatDelta(let d) = $0 { return d.id == 3 && d.seq == 1 && d.text == "after" }
+            return false
+        })
     }
 
     func testCodexGrantBindsSessionModeAndRef() async throws {

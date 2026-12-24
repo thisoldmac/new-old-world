@@ -1,5 +1,6 @@
 #include "chat_typeset.h"
 #include <string.h>
+#include <stdio.h>
 
 static int heading_prefix(const char *s)
 {
@@ -12,7 +13,7 @@ static int style_for(const ChatPage *page, const ChatTranscript *t, int i)
 {
     const char *s = chat_transcript_line(t, i);
     int kind = chat_transcript_line_kind(t, i);
-    if (kind == kChatLineMarker) return kChatDetail;
+    if (kind == kChatLineMarker || kind == kChatLineWork) return kChatDetail;
     if (kind == kChatLinePerson) return kChatBody;
     if (i && (page->style[i-1] == kChatCode || page->style[i-1] == kChatFence))
         return !strncmp(s, "```", 3) ? kChatDetail : kChatCode;
@@ -75,6 +76,18 @@ static int wrap(const ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
     return row;
 }
 
+/* A new step changes the count on the first row of its group even
+   though the last step occupies no additional screen space. */
+int chat_page_damage_start(const ChatPage *p, const ChatTranscript *t, int from)
+{
+    int first = chat_paragraph_start(t, from);
+    if (!p->show_steps)
+        while (first > 0 && first < p->count
+               && chat_transcript_line_kind(t, first) == kChatLineWork
+               && chat_transcript_line_kind(t, first - 1) == kChatLineWork) --first;
+    return first;
+}
+
 void chat_page_fit(ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
                    int width, int first)
 {
@@ -83,15 +96,21 @@ void chat_page_fit(ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
     p->width = width;
     p->count = chat_transcript_count(t);
     p->start[0] = 0;
-    first = chat_paragraph_start(t, first);
+    first = chat_page_damage_start(p, t, first);
     for (i = first; i < p->count;) {
         int end = chat_paragraph_end(t, i);
         int height;
         kind = chat_transcript_line_kind(t, i);
-        p->speaker[i] = kind != kChatLineMarker
+        p->speaker[i] = kind != kChatLineMarker && kind != kChatLineWork
             && (!i || kind != chat_transcript_line_kind(t, i-1));
         p->style[i] = style_for(p, t, i);
-        height = p->start[i] + p->speaker[i] + wrap(p, t, w, i, -1, NULL);
+        if (kind == kChatLineWork && !p->show_steps) {
+            while (end < p->count && chat_transcript_line_kind(t, end) == kind) ++end;
+            p->style[i] = kChatSteps;
+            height = p->start[i] + 1;
+        } else {
+            height = p->start[i] + p->speaker[i] + wrap(p, t, w, i, -1, NULL);
+        }
         while (++i < end) {
             p->start[i] = height;
             p->speaker[i] = 0;
@@ -120,6 +139,15 @@ int chat_page_text(const ChatPage *p, const ChatTranscript *t,
     if (i < 0 || row < 0 || row >= p->start[p->count]) return kChatBody;
     row -= p->start[i] + p->speaker[i];
     if (row < 0) return kChatSpeaker;
+    if (p->style[i] == kChatSteps) {
+        int n = 0;
+        do {
+            ++n;
+            i = chat_paragraph_end(t, i);
+        } while (i < p->count && chat_transcript_line_kind(t, i) == kChatLineWork);
+        snprintf(out, kChatCols, "Show activity (%d step%s)", n, n == 1 ? "" : "s");
+        return kChatSteps;
+    }
     wrap(p, t, w, i, row, out);
     return p->style[i];
 }

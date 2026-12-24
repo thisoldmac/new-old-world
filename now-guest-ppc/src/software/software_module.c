@@ -1740,7 +1740,8 @@ static const WorkshopModuleOps k_ops = {
     software_idle,
     software_status_text,
     software_describe_scene,
-    software_copy_text
+    software_copy_text,
+    NULL    /* header */
 };
 
 const WorkshopModuleOps *software_module_ops(void)

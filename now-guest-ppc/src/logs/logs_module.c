@@ -602,7 +602,8 @@ static const WorkshopModuleOps k_ops = {
     logs_describe_scene,
     /* copy_text: a log would copy well, but this page already writes to
        disk, which is the route people actually use for one. */
-    NULL
+    NULL,
+    NULL    /* header */
 };
 
 const WorkshopModuleOps *logs_module_ops(void)

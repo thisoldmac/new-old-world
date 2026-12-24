@@ -199,7 +199,7 @@ Control-9 open the corresponding rows.
    separately, resuming threads in their own workspaces. Choose **Share This
    Thread**. Only use this on a trusted LAN. The transport is plaintext.
 3. Reopen **Chat** on the PowerPC. A new share opens automatically on a
-   blank page. Choose **Codex workspace** to return to the pinned thread,
+   blank page. Choose the pinned thread by title to return to it,
    or **All Codex threads** for the directory. The directory
    lists non-archived conversations by activity. **Back to Chats** returns
    to the pinned thread and saved NOW chats.
@@ -207,7 +207,22 @@ Control-9 open the corresponding rows.
    messages before replying. Return sends the new prompt. Stop interrupts
    a turn. Check the desktop thread before retrying an interrupted request.
 
-Codex owns this history. The guest displays user text and final responses.
+Use **Edit → Find Chat** (Command-K) for a title or project on the loaded
+page, or **Find** (Command-F) for text in the loaded conversation. Type in
+the prompt area and press Return. Escape restores your draft. Command-B
+toggles the conversation list when the window is wide enough. Command-L
+returns to the prompt. The editor keeps up to twelve inactive drafts on
+this connection. A prompt can contain up to 2,048 UTF-8 bytes and must
+also fit the wire frame after escaping.
+
+You can open another conversation while a Codex turn runs. Return to its
+thread to resume live output. Once the turn finishes, the guest reloads
+history to fill in what you missed. Choose **Show activity** to inspect
+completed steps. Click an expanded step to fold them again. Errors stay
+visible. The live activity list is temporary. Codex owns saved history,
+which shows user text and final responses. Disconnecting or stopping the
+share requests cancellation of active Codex turns. Check the desktop
+thread before retrying. **New Chat** starts an ordinary NOW conversation.
 The host uses the CLI catalog's default model, allows workspace edits and
 local tests, and denies escalation and tool network access. Inference still
 requires the host connection. The provider, project, queue and skill controls

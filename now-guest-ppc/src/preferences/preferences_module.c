@@ -288,7 +288,8 @@ static const WorkshopModuleOps k_ops = {
     NULL,
     prefs_status_line,
     prefs_describe_scene,
-    NULL   /* copy_text: two sentences about how to use the rail */
+    NULL,   /* copy_text: two sentences about how to use the rail */
+    NULL    /* header */
 };
 
 const WorkshopModuleOps *preferences_module_ops(void)

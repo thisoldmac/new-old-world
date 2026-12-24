@@ -25,6 +25,7 @@ final class CodexLibrary {
         self.target = target
         self.browse = browse
         self.resumeAll = browse && resumeAll
+        if self.resumeAll { tokens[target.id] = ref }
     }
 
     var pinned: [ChatRosterRow] {
@@ -65,6 +66,7 @@ final class CodexLibrary {
         archives = [:]
         for thread in threads {
             guard let id = thread["id"] as? String, let cwd = thread["cwd"] as? String else { continue }
+            if id == target.id && cwd != target.cwd { continue }
             let token = tokens[id] ?? Self.mint()
             tokens[id] = token
             let title = CodexTarget.displayTitle(thread) ?? "Untitled"
@@ -80,8 +82,12 @@ final class CodexLibrary {
     }
 
     private(set) var writableRef: String?
+    func resolve(_ token: String) -> CodexTarget? {
+        token == ref ? target : archives[token]
+    }
+
     func select(_ token: String?) -> Bool {
-        let selected = token == ref ? target : token.flatMap { archives[$0] }
+        let selected = token.flatMap { resolve($0) }
         guard token == nil || selected != nil else { return false }
         generation += 1
         selection = selected

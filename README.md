@@ -106,7 +106,9 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   PowerPC session. You can also enable browsing and resuming threads across
   projects. A resumed turn can edit files and run commands in its original
   workspace outside NOW's tool audit. Use only on a trusted LAN. Pause
-  desktop work in that thread first. A disconnect ends the share.
+  desktop work in that thread first. Workshop can switch away from a
+  running Codex turn and rejoin it on the same connection. Disconnecting
+  ends the share and requests cancellation of its active turns.
 - Chat's separate workspace lane is a coding agent on the MODERN Mac. With it on — the default, reversible in
   Settings > Chat — a turn typed at the classic machine's Chat page runs a
   Claude runtime with its own file and command tools inside New Old World's own

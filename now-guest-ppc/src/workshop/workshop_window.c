@@ -398,6 +398,15 @@ void workshop_select_module(WorkshopModuleID module)
     invalidate_pane();
 }
 
+static char g_workspace[96];
+
+static const char *header_line(const WorkshopModuleDefinition *definition, Boolean title)
+{
+    const WorkshopModuleOps *ops = selected_ops();
+    const char *line = ops && ops->header ? ops->header(title) : NULL;
+    return line ? line : (title ? definition->title : definition->blurb);
+}
+
 static void draw_header(void)
 {
     const WorkshopModuleDefinition *definition = selected_definition();
@@ -413,12 +422,12 @@ static void draw_header(void)
     workshop_sidebar_draw_toggle();
     UseThemeFont(kThemeEmphasizedSystemFont, smSystemScript);
     MoveTo(g_lay.header_text_left, (short)(g_lay.header.top + 16));
-    CopyCStringToPascal(definition->title, text);
+    CopyCStringToPascal(header_line(definition, true), text);
     DrawString(text);
 
     UseThemeFont(kThemeSmallSystemFont, smSystemScript);
     MoveTo(g_lay.header_text_left, (short)(g_lay.header.top + 31));
-    CopyCStringToPascal(definition->blurb, text);
+    CopyCStringToPascal(header_line(definition, false), text);
     TruncString((short)(right_edge - g_lay.header_text_left - 90), text,
                 truncEnd);
     DrawString(text);
@@ -662,6 +671,13 @@ void workshop_idle(void)
     if (conn_is_connected()) {
         conn_peer_label(peer, sizeof peer);
     }
+    if (selected_definition() && selected_ops() && selected_ops()->header) {
+        const char *workspace = header_line(selected_definition(), false);
+        if (strcmp(workspace, g_workspace)) {
+            snprintf(g_workspace, sizeof g_workspace, "%s", workspace);
+            InvalWindowRect(g_window, &g_lay.header);
+        }
+    }
     if (strcmp(peer, g_shown_peer) != 0) {
         strcpy(g_shown_peer, peer);
         InvalWindowRect(g_window, &g_lay.header);
@@ -807,13 +823,13 @@ void workshop_describe_scene(const WorkshopSceneWriter *writer)
             (short)(g_lay.header.right - 12),
             (short)(g_lay.header.top + 19));
     workshop_scene_add(writer, kWorkshopSceneStaticText,
-                       definition->title, &text, true);
+                       header_line(definition, true), &text, true);
     SetRect(&text, (short)(g_lay.header.left + 12),
             (short)(g_lay.header.top + 19),
             (short)(g_lay.header.right - 102),
             (short)(g_lay.header.top + 35));
     workshop_scene_add(writer, kWorkshopSceneStaticText,
-                       definition->blurb, &text, true);
+                       header_line(definition, false), &text, true);
     if (conn_is_connected()) {
         conn_peer_label(peer, sizeof peer);
         SetRect(&text, (short)(g_lay.header.right - 132),

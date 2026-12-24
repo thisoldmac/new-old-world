@@ -1277,7 +1277,9 @@ operations:
       and answers from there. A reconnect therefore starts a fresh
       conversation implicitly; chat.reset exists so a person can get a
       blank page without dropping the link. One turn streams at a time
-      per connection: a chat.send while one is unfinished is answered
+      per connection. A shared Codex task can continue on the host when
+      the guest switches its foreground stream with chat.open. A chat.send
+      while the selected conversation is still streaming is answered
       chat.result ok:false busy — the answer sink is one transcript,
       the exec-busy rule.
 
@@ -3981,6 +3983,12 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.result }
+        runningID:
+          type: integer
+          description: Original send id on reattaching an active Codex thread.
+        nextSeq:
+          type: integer
+          description: Next delta sequence on reattachment, paired with runningID.
         id: { type: integer, description: Echoes the request id. }
         ok: { type: boolean }
         code:
@@ -4104,6 +4112,13 @@ components:
       properties:
         type: { const: chat.open }
         id: { type: integer }
+        background:
+          type: boolean
+          description: >
+            The guest supports switching away from an active Codex task.
+            Only a successful conversation switch detaches the old stream.
+            Directory navigation keeps it attached. A task remains bound
+            to this grant and ends on cancellation, disconnect or revocation.
         ref:
           type: string
           maxLength: 8
@@ -4115,8 +4130,9 @@ components:
         Make a saved chat this connection's current conversation. The
         answer is a chat.result and NOTHING ELSE: no transcript is
         pushed, because the guest decides how much of it it can draw.
-        Refused busy while a turn streams (cancel first) — the
-        chat.reset rule, for the same race.
+        Refused busy during ordinary streaming. With background support
+        a Codex task keeps running and selecting it again resumes delivery
+        at the returned sequence. A detached result retains its send id.
     ChatHistory:
       type: object
       required: [type, id]

@@ -619,7 +619,8 @@ static const WorkshopModuleOps k_ops = {
     console_idle,
     console_status_text,
     console_describe_scene,
-    console_copy_text
+    console_copy_text,
+    NULL    /* header */
 };
 
 const WorkshopModuleOps *console_module_ops(void)

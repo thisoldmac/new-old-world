@@ -1759,7 +1759,8 @@ static const WorkshopModuleOps k_ops = {
     cloud_idle,
     cloud_status_text,
     cloud_describe_scene,
-    cloud_copy_text
+    cloud_copy_text,
+    NULL    /* header */
 };
 
 const WorkshopModuleOps *cloud_module_ops(void)

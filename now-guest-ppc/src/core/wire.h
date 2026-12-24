@@ -487,6 +487,7 @@ typedef enum {
     kChatAnswerModels,                /* reply = one models page */
     kChatAnswerDelta,                 /* reply = the chat.delta frame */
     kChatAnswerStatus,                /* reply = the chat.status frame */
+    kChatAnswerSwitch,
     kChatAnswerResult,                /* reply = the chat.result frame */
     kChatAnswerGap,                   /* reply = a reason; turn continues */
     kChatAnswerError,                 /* reply = a reason; turn is over */
@@ -526,6 +527,7 @@ int now_wire_chat_reset(char *err, long cap);
    transcript except now_wire_chat_history, and that one page at a
    time from the END. */
 int now_wire_chat_chats(long cursor, char *err, long cap);
+int now_wire_chat_switch(const char *ref, Boolean directory, char *err, long cap);
 int now_wire_chat_open(const char *ref, char *err, long cap);
 int now_wire_chat_history(long cursor, char *err, long cap);
 int now_wire_chat_projects(long cursor, char *err, long cap);

@@ -762,7 +762,8 @@ static const WorkshopModuleOps k_ops = {
     NULL,
     diagnostics_status_text,
     diagnostics_describe_scene,
-    diagnostics_copy_text
+    diagnostics_copy_text,
+    NULL    /* header */
 };
 
 const WorkshopModuleOps *diagnostics_module_ops(void)

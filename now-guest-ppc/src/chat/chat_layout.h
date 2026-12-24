@@ -41,7 +41,7 @@ enum {
     kChatStopButtonWidth = 58,
     kChatLatestButtonWidth = 82,
     kChatQueueCancelWidth = 106,      /* 82 clips both ends in Charcoal */
-    kChatSidebarMinBodyWidth = 540,
+    kChatSidebarMinBodyWidth = 580,
     kChatScrollBarWidth = 16,
     kChatRowGap = 6,
     kChatLineHeight = 17

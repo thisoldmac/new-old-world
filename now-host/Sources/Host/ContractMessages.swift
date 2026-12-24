@@ -838,6 +838,7 @@ struct ChatRoster: Codable, Equatable, Sendable {
 struct ChatOpen: Codable, Equatable, Sendable {
     var id: Int
     var ref: String
+    var background: Bool? = nil
 }
 
 struct ChatHistory: Codable, Equatable, Sendable {
@@ -971,6 +972,8 @@ struct ChatQueued: Codable, Equatable, Sendable {
 }
 
 struct ChatResult: Codable, Equatable, Sendable {
+    var runningID: Int? = nil
+    var nextSeq: Int? = nil
     var id: Int
     var ok: Bool
     var code: String?
