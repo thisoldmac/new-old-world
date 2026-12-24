@@ -185,6 +185,12 @@ typedef struct {
     short mirror_enabled;
 } PrefsRecordV29;
 
+/* Preserve the full prefix so a previous guest can still read its settings. */
+typedef struct {
+    PrefsRecordV29 v29;
+    unsigned short web_proxy_disabled;
+} PrefsRecordV30;
+
 /* Format 16 reuses the V15 layout, bumping only the number to mark that
    Networking joined as nav id 9 (Logs and Connection shifted down
    again). It adds no persisted field, like formats 10, 11 and 14 before
@@ -295,6 +301,7 @@ static void set_defaults(NowPrefs *prefs)
        which side is asked. */
     prefs->mirror_enabled = true;
     prefs->web_proxy_port = 5180;
+    prefs->web_proxy_enabled = true;
     prefs->web_profile = 1;            /* Classilla */
     prefs->web_lens = 1;               /* Compatible Page */
     /* Every existing machine already launches with the window open; a
@@ -313,7 +320,8 @@ void now_prefs_load(NowPrefs *prefs)
 {
     FSSpec spec;
     short ref;
-    long count = sizeof(PrefsRecordV29);
+    long count = sizeof(PrefsRecordV30);
+    PrefsRecordV30 v30;
     PrefsRecordV29 v29;
     PrefsRecordV28 v28;
     PrefsRecordV27 v27;
@@ -339,8 +347,9 @@ void now_prefs_load(NowPrefs *prefs)
     if (FSpOpenDF(&spec, fsRdPerm, &ref) != noErr) {
         return;
     }
-    memset(&v29, 0, sizeof v29);
-    err = FSRead(ref, &count, &v29);
+    memset(&v30, 0, sizeof v30);
+    err = FSRead(ref, &count, &v30);
+    v29 = v30.v29;
     FSClose(ref);
     v28 = v29.v28;
     v27 = v28.v27;
@@ -612,6 +621,8 @@ void now_prefs_load(NowPrefs *prefs)
         if (record.format >= 29 && count >= (long)sizeof(PrefsRecordV29)) {
             prefs->mirror_enabled = v29.mirror_enabled != 0;
         }
+        if (record.format >= 30 && count >= (long)sizeof(PrefsRecordV30))
+            prefs->web_proxy_enabled = v30.web_proxy_disabled == 0;
     } else if (record.console_open != 0) {
         /* Seed from the old window session: someone who kept the
            Console window open wants the Console page, not Screenshots.
@@ -624,7 +635,8 @@ OSErr now_prefs_save(const NowPrefs *prefs)
 {
     FSSpec spec;
     short ref;
-    long count = sizeof(PrefsRecordV29);
+    long count = sizeof(PrefsRecordV30);
+    PrefsRecordV30 v30;
     PrefsRecordV29 v29;
     PrefsRecordV28 v28;
     PrefsRecordV27 v27;
@@ -644,7 +656,7 @@ OSErr now_prefs_save(const NowPrefs *prefs)
 
     memset(&record, 0, sizeof record);
     record.magic = kPrefsMagic;
-    record.format = 29;               /* one master Mirror consent */
+    record.format = 30;               /* persistent browser proxy switch */
     record.port = prefs->port;
     strncpy(record.host, prefs->host, sizeof record.host - 1);
     record.shot_depth = prefs->shot_depth;
@@ -746,7 +758,10 @@ OSErr now_prefs_save(const NowPrefs *prefs)
     memset(&v29, 0, sizeof v29);
     v29.v28 = v28;
     v29.mirror_enabled = prefs->mirror_enabled ? 1 : 0;
-    err = FSWrite(ref, &count, &v29);
+    memset(&v30, 0, sizeof v30);
+    v30.v29 = v29;
+    v30.web_proxy_disabled = !prefs->web_proxy_enabled;
+    err = FSWrite(ref, &count, &v30);
     if (err == noErr) {
         SetEOF(ref, count);           /* what we wrote, not an older record */
     }

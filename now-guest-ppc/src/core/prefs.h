@@ -131,11 +131,10 @@ typedef struct {
     char toolchain_root[128];
     Boolean toolchain_qualified;
 
-    /* Web is a direct connection to the host listener in the pre-alpha.
-       The address deliberately remains the Connection page's host: on
-       QEMU that is 10.0.2.2, while hardware needs the host Mac's LAN
-       address. A separate address here would let the two silently drift. */
+    /* The browser connects to guest loopback. The host relay shares
+       the main wire. Disabling the proxy preserves its port. */
     unsigned short web_proxy_port;
+    Boolean web_proxy_enabled;
     short web_profile;        /* NowWebProfile; stored raw, model sanitizes */
     short web_lens;           /* NowWebLens; stored raw, model sanitizes */
 
@@ -182,7 +181,8 @@ typedef struct {
    (shared guest-log retention count), v26 (pending Extension activation
    identity and the CarbonLib warning choice), and v27 (whether the
    Workshop was open when the session last ended), and v28 (the chosen
-   active project's opaque identity). */
+   active project's opaque identity), v29 (Mirror consent), and v30
+   (browser proxy enabled). */
 void now_prefs_load(NowPrefs *prefs);
 OSErr now_prefs_save(const NowPrefs *prefs);
 

@@ -22,6 +22,26 @@ folded the list at 620 × 444 and restored it when widened. A scripted peer
 exercised Codex history, sending, and ordinary Chat with an active queue
 button. This checks the guest UI independently of live inference.
 
+## PowerPC Open Transport recovery (2026-12-24)
+
+On Mac OS 9.2.2, a Wallstreet running build `5fe64b02fb6c` reconnected
+after three host listener interruptions. The guest logged five wire opens
+and four successful closes with one connection still live. Some unbinds
+returned -3155 before successful closes. The enabled browser proxy held
+one listener and one worker. Mirror input UDP was idle.
+
+On Mac OS 9.1 in QEMU, disabling **Enable browser proxy** in Web released
+both proxy providers. They stayed closed across relaunch. Re-enabling
+the proxy restored the saved port. The same build passed five reconnect
+cycles and the full census sweep.
+
+**Unverified.** The intermittent system-wide Aironet outage remains
+unexplained. Host listener interruptions do not reproduce radio or driver
+loss. Compare longer runs on wireless and Ethernet, with and without
+the proxy, and check browser transfers and active Mirror input across
+an outage. Compare the last local network snapshots with connectivity
+in another application before restarting the machine.
+
 ## Codex handoff on PowerPC (2026-12-24)
 
 A Wallstreet running Mac OS 9.2.2 reconnected on guest build

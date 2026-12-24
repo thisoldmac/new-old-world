@@ -63,5 +63,6 @@ extern OTClientContextPtr gNowOTContext;
 
 /* InitOpenTransportInContext, run once lazily; noErr when OT is up. */
 OSStatus now_ot_ensure_inited(void);
+void now_ot_shutdown(void);
 
 #endif

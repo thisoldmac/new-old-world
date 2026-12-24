@@ -9,6 +9,7 @@
 #include "continuity_dragmgr.h"
 #include "carbon_warning.h"
 #include "nowlog.h"
+#include "ot_carbon.h"
 #include "fileshare.h"
 #include "product_identity.h"
 #include "proc_actions.h"
@@ -723,6 +724,7 @@ int main(void)
            write there would change the timing of the thing it measures.
            mirror_log.h carries the boundary in full. */
         now_mirror_log_idle();
+        conn_trace_poll(0);
         ask_about_replacing();
         ask_about_replacing_incoming();
         /* NEVER SLEEP ZERO. A zero sleep tells WaitNextEvent to return
@@ -807,6 +809,8 @@ int main(void)
     now_log_flush();
     conn_shutdown();
     now_continuity_shutdown();
+    now_ot_shutdown();
+    conn_trace_poll(1);
     now_continuity_dragmgr_shutdown();
 
     now_log(kLogInfo, "app", "quit: stopping pump");

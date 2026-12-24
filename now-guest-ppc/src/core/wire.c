@@ -28,6 +28,7 @@
 #include "pixels.h"
 #include "contract.h"
 #include "ot_carbon.h"
+#include "ot_provider.h"
 #include "peek.h"
 #include "anchor_acquire.h"
 #include "peek_read.h"
@@ -42,6 +43,7 @@
 #include "development_candidate.h"
 #include "peer_name.h"
 #include "wire_sleep.h"
+#include "wire_session.h"
 #include "sha256.h"
 #include "update_install.h"
 #include "update_activation.h"
@@ -76,15 +78,7 @@ enum {
     /* Diagnostic threshold only. A normal scene is sub-second even on the
        PowerBook; two seconds is already a visible application stall and far
        below the 13-25 second gaps this instrument exists to attribute. */
-    kSlowSceneLogMs = 2000,
-    kBackoffMinTicks = 60 * 2,        /* 2s, doubling... */
-    kBackoffMaxTicks = 60 * 30,       /* ...to 30s */
-    kRetryFloorTicks = 60 * 1,        /* the contract's only cadence rule */
-    /* Big enough for the largest legal control frame (the contract caps
-       control JSON at 4096). Bulk is never buffered whole — see
-       next_frame — because one bulk frame is larger than anything this
-       machine should hold in RAM merely to frame it. */
-    kRxBufferSize = 4608
+    kSlowSceneLogMs = 2000
 };
 
 typedef struct {
@@ -99,7 +93,6 @@ typedef struct {
     TCall connect_call;
     volatile OSStatus connect_result;
     volatile Boolean connect_done;
-    Boolean connect_notifier_installed;
     /* The same notifier serves two eras of one endpoint. During the dial
        it acknowledges the connect; afterwards it does nothing but notice
        that bytes arrived. It is ONE notifier because OT allows one per
@@ -107,13 +100,7 @@ typedef struct {
        without tearing the endpoint down between them. */
     volatile Boolean notify_data_era;
 
-    unsigned char rx[kRxBufferSize];
-    long rx_len;
-    long discard_remaining;           /* bytes of a message too big to
-                                         hold, being thrown away */
-    long bulk_remaining;              /* payload left in the bulk frame
-                                         being consumed; 0 when none */
-
+    WireReader reader;
     unsigned long phase_deadline;     /* connect/hello timeout */
     unsigned long last_rx_tick;       /* any inbound bytes */
     /* When this loop last ran. A long gap here means the APPLICATION was
@@ -140,6 +127,14 @@ typedef struct {
 
 static ConnState g;
 static OTNotifyUPP g_connect_notifier;
+/* The timeout clock is adjusted after starvation. Diagnostics need the
+   actual arrival time across backoff and reconnect attempts. */
+static unsigned long trace_last_rx;
+
+void conn_trace_poll(int force)
+{
+    ot_trace_poll(TickCount(), g.phase, trace_last_rx, force);
+}
 
 static void send_hello(void);
 /* The delta plane's memory of what this guest last handed a consumer.
@@ -296,10 +291,10 @@ static unsigned long wide_delta_us(const UnsignedWide *then,
 static pascal void connect_notifier(void *context, OTEventCode code,
                                     OTResult result, void *cookie)
 {
-    ConnState *state = (ConnState *)context;
+    ConnState *state = &g;
 
     (void)cookie;
-    if (state == NULL || state->ep == kOTInvalidEndpointRef) {
+    if (!now_provider_event(kTraceWire, context, code, result)) {
         return;
     }
     if (state->notify_data_era) {
@@ -412,7 +407,8 @@ static int send_control(const char *json)
     Ptr frame;
     int slot;
 
-    if (g.ep == kOTInvalidEndpointRef || length > (unsigned long)kNowMaxControl) {
+    if (g.ep == kOTInvalidEndpointRef || now_provider_lost(kTraceWire)
+        || length > (unsigned long)kNowMaxControl) {
         return 0;
     }
     if (g_ctlq.count >= kCtlQueueSlots) {
@@ -446,17 +442,13 @@ static void close_endpoint(void)
        shut rather than a half-closed provider. */
     g.notify_data_era = false;
     g_data_pending = false;
-    if (g.ep != kOTInvalidEndpointRef) {
-        if (g.connect_notifier_installed) {
-            gNowOT.removeNotifier(g.ep);
-            g.connect_notifier_installed = false;
-        }
-        gNowOT.unbind(g.ep);
-        gNowOT.closeProvider(g.ep);
-        g.ep = kOTInvalidEndpointRef;
+    if (now_provider_close(kTraceWire, &g.ep, false) != noErr) {
+        g.want_connection = false;
+        g.phase = kConnIdle;
+        strcpy(g.status, "TCP release failed. Restart New Old World.");
+        now_log(kLogError, "net", "%s", g.status);
     }
-    g.rx_len = 0;
-    g.bulk_remaining = 0;
+    wire_reader_reset(&g.reader);
 }
 
 /* THE PLANES THIS HOST HAS ASKED TO HAVE ARMED, remembered across
@@ -565,25 +557,7 @@ static void enter_backoff(void)
         NowPrefs prefs;
 
         now_prefs_load(&prefs);
-        if (prefs.retry_secs > 0) {
-            /* Fixed cadence from the Connection dialog: predictable
-               reconnects beat adaptive politeness on a private LAN. */
-            g.backoff_ticks = (unsigned long)prefs.retry_secs * 60;
-        } else if (g.backoff_ticks == 0) {
-            g.backoff_ticks = kBackoffMinTicks;
-        } else {
-            g.backoff_ticks *= 2;
-            if (g.backoff_ticks > kBackoffMaxTicks) {
-                g.backoff_ticks = kBackoffMaxTicks;
-            }
-        }
-        /* The contract's one cadence obligation: >= 1s between dials, so a
-           bad prefs record cannot make this a connect flood. Enforced here
-           rather than trusted from the loader, because the loader's range
-           check is about a plausible record and this is about the wire. */
-        if (g.backoff_ticks < kRetryFloorTicks) {
-            g.backoff_ticks = kRetryFloorTicks;
-        }
+        g.backoff_ticks = wire_retry_ticks(g.backoff_ticks, prefs.retry_secs);
     }
     g.backoff_until = TickCount() + g.backoff_ticks;
     g.phase = kConnBackoff;
@@ -679,13 +653,13 @@ static void start_connect(void)
 {
     OSStatus err, open_err = -1;
 
+    if (g.ep != kOTInvalidEndpointRef) link_drop_transfers();
     close_endpoint();
-    g.rx_len = 0;
-    g.bulk_remaining = 0;
     g.pings_sent = 0;
     /* A fact about one link, and this is a different one. */
     g_told_known = false;
 
+    if (!g.want_connection) return;
     if (!parse_ipv4(g.host, &g.address)) {
         fail("Enter a numeric address like 10.0.2.2");
         return;
@@ -708,21 +682,21 @@ static void start_connect(void)
             return;
         }
     }
-    g.ep = gNowOT.openEndpoint(OTCreateConfiguration(kTCPName), 0, NULL,
-                               &open_err, gNowOTContext);
+    g.ep = now_provider_open(kTraceWire, NULL, &open_err);
     if (open_err != noErr || g.ep == kOTInvalidEndpointRef) {
         fail("Could not open a TCP endpoint");
         return;
     }
     g.notify_data_era = false;        /* the dial's era, until it lands */
-    err = gNowOT.installNotifier(g.ep, g_connect_notifier, &g);
+    err = now_provider_listen(kTraceWire, g_connect_notifier);
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "notifier", err);
         fail("Could not install networking callback");
         return;
     }
-    g.connect_notifier_installed = true;
     err = gNowOT.bind(g.ep, NULL, NULL);      /* local operation, still sync */
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "bind", err);
         fail("Bind failed");
         return;
     }
@@ -733,11 +707,13 @@ static void start_connect(void)
        that way once already. */
     err = gNowOT.setAsynchronous(g.ep);
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "async", err);
         fail("Could not make connection asynchronous");
         return;
     }
     err = gNowOT.setNonBlocking(g.ep);
     if (err != noErr) {
+        ot_trace_error(kTraceWire, "nonblocking", err);
         fail("Could not make connection nonblocking");
         return;
     }
@@ -781,7 +757,7 @@ static void service_connecting(void)
         finish_connect();
         return;
     }
-    if (TickCount() > g.phase_deadline) {
+    if (wire_due(TickCount(), g.phase_deadline)) {
         fail("No answer (10s)");
     }
 }
@@ -932,15 +908,16 @@ static int pump_rx(void)
         }
     }
     for (;;) {
-        if (g.rx_len >= kRxBufferSize) {
+        if (g.reader.rx_len >= kRxBufferSize) {
             /* Full is not broken. A bulk stream fills this buffer every
                pass by design; the caller drains it and reads again.
                Returning failure here tore the connection down the moment
                a file started arriving. */
             return 1;
         }
-        got = gNowOT.rcv(g.ep, g.rx + g.rx_len,
-                         (OTByteCount)(kRxBufferSize - g.rx_len), &flags);
+        if (now_provider_lost(kTraceWire)) return 0;
+        got = gNowOT.rcv(g.ep, g.reader.rx + g.reader.rx_len,
+                         (OTByteCount)(kRxBufferSize - g.reader.rx_len), &flags);
         if (got > 0) {
             /* The measurement this arc turns on: how long the bytes sat
                readable before this loop came round to them. Taken on the
@@ -955,8 +932,9 @@ static int pump_rx(void)
                 Microseconds(&now);
                 loopstat_add(&g_wake_stat, wide_delta_us(&then, &now));
             }
-            g.rx_len += got;
+            g.reader.rx_len += got;
             g.last_rx_tick = TickCount();
+            trace_last_rx = g.last_rx_tick;
         } else if (got == kOTNoDataErr) {
             return 1;
         } else if (got == kOTLookErr) {
@@ -971,103 +949,22 @@ static int pump_rx(void)
             }
             return 1;
         } else {
+            ot_trace_error(kTraceWire, "receive", got);
             return 0;
         }
     }
 }
 
-/* Extracts one complete control frame into payload_out; returns 1 if one was
-   dequeued, 0 if the buffer holds no full frame yet, -1 on a malformed
-   frame (fatal). */
-static int next_frame(char *payload_out, long cap)
+static int next_frame(char *payload, long cap)
 {
-    unsigned long length;
-    long total;
-    unsigned char channel;
-
-    /* A bulk frame already under way: hand over whatever has arrived and
-       wait for the rest. Bulk is NEVER buffered whole. One frame is
-       larger than this buffer, and demanding the whole thing deadlocks:
-       the buffer fills, the guest stops reading, TCP closes the window,
-       and the sender waits forever on a transfer that has no way to
-       finish. */
-    if (g.discard_remaining > 0) {
-        long take = g.rx_len;
-
-        if (take <= 0) {
-            return 0;
-        }
-        if (take > g.discard_remaining) {
-            take = g.discard_remaining;
-        }
-        memmove(g.rx, g.rx + take, g.rx_len - take);
-        g.rx_len -= take;
-        g.discard_remaining -= take;
-        payload_out[0] = '\0';
-        return 0;
-    }
-
-    if (g.bulk_remaining > 0) {
-        long take = g.rx_len;
-
-        if (take <= 0) {
-            return 0;
-        }
-        if (take > g.bulk_remaining) {
-            take = g.bulk_remaining;
-        }
-        take_bulk_in(g.rx, take);
-        memmove(g.rx, g.rx + take, g.rx_len - take);
-        g.rx_len -= take;
-        g.bulk_remaining -= take;
-        payload_out[0] = '\0';
-        return 1;
-    }
-
-    if (g.rx_len < kNowFrameHeaderBytes) {
-        return 0;
-    }
-    channel = g.rx[0];
-    length = ((unsigned long)g.rx[4] << 24) | ((unsigned long)g.rx[5] << 16)
-        | ((unsigned long)g.rx[6] << 8) | (unsigned long)g.rx[7];
-    if (length > kNowMaxPayload) {
-        return -1;
-    }
-    if (channel != kNowChannelControl) {
-        /* Take the header now; the payload streams in above. */
-        memmove(g.rx, g.rx + kNowFrameHeaderBytes,
-                g.rx_len - kNowFrameHeaderBytes);
-        g.rx_len -= kNowFrameHeaderBytes;
-        g.bulk_remaining = (long)length;
-        payload_out[0] = '\0';
-        return 1;
-    }
-    if (length + 1 > (unsigned long)cap) {
-        /* Bigger than we can hold. Skipping it costs one message;
-           dropping the connection costs everything in flight and looks
-           like a network fault instead of a message we could not read.
-           The peer is told nothing: it asked something reasonable and
-           our buffer is our problem. */
-        memmove(g.rx, g.rx + kNowFrameHeaderBytes,
-                g.rx_len - kNowFrameHeaderBytes);
-        g.rx_len -= kNowFrameHeaderBytes;
-        g.discard_remaining = (long)length;
+    int rc = wire_reader_next(&g.reader, payload, cap, take_bulk_in);
+    if (rc == kFrameSkipped) {
         snprintf(g.status, sizeof g.status,
-                 "Ignored a %lu-byte message (too big to read)", length);
-        now_log(kLogWarn, "wire", "skipped a %lu-byte control frame: bigger "
-                "than this buffer holds", length);
-        payload_out[0] = '\0';
-        return 0;
+                 "Ignored a %ld-byte message (too big to read)", g.reader.discard_remaining);
+        now_log(kLogWarn, "wire", "%s", g.status);
+        return kFrameReady;
     }
-    total = kNowFrameHeaderBytes + (long)length;
-    if (g.rx_len < total) {
-        return 0;
-    }
-    memcpy(payload_out, g.rx + kNowFrameHeaderBytes, length);
-    payload_out[length] = '\0';
-    memmove(g.rx, g.rx + total, g.rx_len - total);
-    g.rx_len -= total;
-    return 1;
+    return rc;
 }
 
 /* Returns 0 when the host's hello is refused and the caller must tear the
@@ -1332,6 +1229,7 @@ static int service_ctl_tx(void)
         if (bulk_frame_partially_sent()) {
             return 1;                 /* finish that frame's bytes first */
         }
+        if (now_provider_lost(kTraceWire)) return 0;
         sent = gNowOT.snd(g.ep, frame + g_ctlq.sent,
                           (OTByteCount)(len - g_ctlq.sent), 0);
         if (sent > 0) {
@@ -1345,6 +1243,7 @@ static int service_ctl_tx(void)
         } else if (sent == kOTFlowErr || sent == kOTNoDataErr) {
             return 1;
         } else {
+            ot_trace_error(kTraceWire, "send-control", sent);
             return 0;
         }
     }
@@ -1510,6 +1409,7 @@ static void service_transfer(void)
                     + (unsigned long)g_xfer.pace_ms * 60 / 1000 + 1;
             }
         }
+        if (now_provider_lost(kTraceWire)) return;
         sent = gNowOT.snd(g.ep, g_xfer.frame + g_xfer.frame_sent,
                           (OTByteCount)(g_xfer.frame_len - g_xfer.frame_sent),
                           0);
@@ -1522,6 +1422,7 @@ static void service_transfer(void)
         } else if (sent == kOTFlowErr || sent == kOTNoDataErr) {
             return;                   /* buffer full: retry next pass */
         } else {
+            ot_trace_error(kTraceWire, "send-bulk", sent);
             xfer_finish(false);
             return;
         }
@@ -8654,14 +8555,14 @@ static void service_connected_io(void)
     int rc;
 
     for (;;) {
-        long before = g.rx_len;
+        long before = g.reader.rx_len;
         long read_this_pass;
 
         if (!pump_rx()) {
             fail("Connection lost");
             return;
         }
-        read_this_pass = g.rx_len - before;
+        read_this_pass = g.reader.rx_len - before;
 
         for (;;) {
             rc = next_frame(payload, sizeof payload);
@@ -8677,7 +8578,7 @@ static void service_connected_io(void)
                    backoff. handle_frame set g.status to the specific
                    reason — keep it. */
                 snprintf(g.last_fail, sizeof g.last_fail, "%s", g.status);
-                gNowOT.sndOrderlyDisconnect(g.ep);
+                if (!now_provider_lost(kTraceWire)) gNowOT.sndOrderlyDisconnect(g.ep);
                 enter_backoff();
                 return;
             }
@@ -8801,7 +8702,8 @@ void conn_init(void)
     now_prefs_load(&prefs);
     {
         char web_reason[96];
-        if (now_web_proxy_start(prefs.web_proxy_port, web_reason,
+        if (prefs.web_proxy_enabled
+            && now_web_proxy_start(prefs.web_proxy_port, web_reason,
                                 sizeof web_reason) != 0) {
             now_log(kLogWarn, "web", "%s", web_reason);
         }
@@ -8820,9 +8722,10 @@ void conn_init(void)
 
 void conn_shutdown(void)
 {
+    now_peek_withdraw_endpoint();
     now_web_proxy_stop();
     if (g.ep != kOTInvalidEndpointRef) {
-        if (g.phase == kConnConnected) {
+        if (g.phase == kConnConnected && !now_provider_lost(kTraceWire)) {
             unsigned long flush_deadline = TickCount() + 60;
 
             send_control("{\"type\":\"bye\",\"code\":\"normal\"}");
@@ -8832,7 +8735,8 @@ void conn_shutdown(void)
                 }
             }
         }
-        gNowOT.sndOrderlyDisconnect(g.ep);
+        if (g.phase == kConnConnected && !now_provider_lost(kTraceWire))
+            gNowOT.sndOrderlyDisconnect(g.ep);
         ctlq_clear();
         close_endpoint();
     }
@@ -8903,6 +8807,11 @@ static void service_mirror_invalidation(void)
 void conn_service(void)
 {
     ++g_service_passes;
+    if (now_provider_lost(kTraceWire)) {
+        fail("Open Transport provider lost");
+        return;
+    }
+    now_continuity_check_provider();
     /* The browser connects to guest loopback, independently of whether the
        host link is presently up. Its request waits only after acceptance. */
     now_web_proxy_service();
@@ -8939,7 +8848,7 @@ void conn_service(void)
             break;
         }
         service_connected_io();
-        if (g.phase == kConnHandshaking && TickCount() > g.phase_deadline) {
+        if (g.phase == kConnHandshaking && wire_due(TickCount(), g.phase_deadline)) {
             fail("No hello reply (8s)");
         }
         break;
@@ -8981,7 +8890,7 @@ void conn_service(void)
         }
         break;
     case kConnBackoff:
-        if (TickCount() >= g.backoff_until) {
+        if (wire_due(TickCount(), g.backoff_until)) {
             start_connect();
         } else {
             unsigned long remain =
@@ -9013,7 +8922,8 @@ void conn_set_target(const char *host, unsigned short port)
 
 void conn_disconnect(void)
 {
-    if (g.ep != kOTInvalidEndpointRef && g.phase == kConnConnected) {
+    if (g.ep != kOTInvalidEndpointRef && g.phase == kConnConnected
+        && !now_provider_lost(kTraceWire)) {
         unsigned long flush_deadline = TickCount() + 60;
 
         send_control("{\"type\":\"bye\",\"code\":\"normal\"}");
@@ -9022,7 +8932,7 @@ void conn_disconnect(void)
                 break;
             }
         }
-        gNowOT.sndOrderlyDisconnect(g.ep);
+        if (!now_provider_lost(kTraceWire)) gNowOT.sndOrderlyDisconnect(g.ep);
     }
     /* After the bye is flushed, not before: the queue drain above is the
        last thing this link is asked to carry. */
@@ -9154,7 +9064,7 @@ void conn_snapshot(ConnSnapshot *out)
     out->retry_in_secs = -1;
     out->connected_secs = -1;
     out->quiet_secs = -1;
-    if (g.phase == kConnBackoff && g.backoff_until > now) {
+    if (g.phase == kConnBackoff && !wire_due(now, g.backoff_until)) {
         out->retry_in_secs = (long)((g.backoff_until - now + 59) / 60);
     }
     if (g.phase == kConnConnected && g.connected_tick != 0) {

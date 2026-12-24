@@ -5,6 +5,7 @@
 
 #include "control_kind.h"
 #include "prefs.h"
+#include "nowlog.h"
 #include "pump.h"
 #include "web_model.h"
 #include "web_port_dialog.h"
@@ -19,6 +20,7 @@ typedef struct {
     Rect group;
     Rect endpoint;
     Rect port_button;
+    Rect enabled;
     Rect direct_note;
     Rect relay_note;
 } WebRects;
@@ -28,6 +30,7 @@ static Boolean g_visible;
 static WebRects g_r;
 static ControlRef g_group;
 static ControlRef g_port;
+static ControlRef g_enabled;
 static char g_status[128];
 
 static void compute_rects(const Rect *body)
@@ -37,15 +40,17 @@ static void compute_rects(const Rect *body)
     short top = (short)(body->top + kMargin);
     short inner = (short)(left + 16);
 
-    SetRect(&g_r.group, left, top, right, (short)(top + 126));
+    SetRect(&g_r.group, left, top, right, (short)(top + 153));
     SetRect(&g_r.endpoint, inner, (short)(top + 25),
             (short)(right - 130), (short)(top + 25 + kLineHeight));
     SetRect(&g_r.port_button, (short)(right - 118), (short)(top + 21),
             (short)(right - 12), (short)(top + 41));
-    SetRect(&g_r.direct_note, inner, (short)(top + 58),
-            (short)(right - 12), (short)(top + 58 + kLineHeight));
-    SetRect(&g_r.relay_note, inner, (short)(top + 82),
-            (short)(right - 12), (short)(top + 112));
+    SetRect(&g_r.enabled, inner, (short)(top + 50),
+            (short)(right - 12), (short)(top + 68));
+    SetRect(&g_r.direct_note, inner, (short)(top + 81),
+            (short)(right - 12), (short)(top + 81 + kLineHeight));
+    SetRect(&g_r.relay_note, inner, (short)(top + 105),
+            (short)(right - 12), (short)(top + 135));
 }
 
 static void show_control(ControlRef control, Boolean visible)
@@ -70,6 +75,7 @@ static void invalidate_words(void)
 static OSErr web_create(WindowRef owner, const Rect *body)
 {
     Str255 text;
+    NowPrefs prefs;
     g_owner = owner;
     g_status[0] = '\0';
     compute_rects(body);
@@ -79,14 +85,18 @@ static OSErr web_create(WindowRef owner, const Rect *body)
     CopyCStringToPascal("Change Port\xC9", text);
     g_port = now_control_new(owner, &g_r.port_button, text, false, 0, 0, 1,
                              pushButProc, 0);
-    if (g_group == NULL || g_port == NULL) return memFullErr;
+    now_prefs_load(&prefs);
+    CopyCStringToPascal("Enable browser proxy", text);
+    g_enabled = now_control_new(owner, &g_r.enabled, text, false,
+                                prefs.web_proxy_enabled, 0, 1, checkBoxProc, 0);
+    if (!g_group || !g_port || !g_enabled) return memFullErr;
     return noErr;
 }
 
 static void web_dispose(void)
 {
     g_owner = NULL;
-    g_group = g_port = NULL;
+    g_group = g_port = g_enabled = NULL;
 }
 
 static void web_show(Boolean visible)
@@ -94,6 +104,7 @@ static void web_show(Boolean visible)
     g_visible = visible;
     show_control(g_group, visible);
     show_control(g_port, visible);
+    show_control(g_enabled, visible);
 }
 
 static void web_layout(const Rect *body)
@@ -101,6 +112,7 @@ static void web_layout(const Rect *body)
     compute_rects(body);
     move_control(g_group, &g_r.group);
     move_control(g_port, &g_r.port_button);
+    move_control(g_enabled, &g_r.enabled);
 }
 
 /* One line of the page, drawn or described. A NULL writer means "draw";
@@ -168,31 +180,32 @@ static Boolean web_click(const EventRecord *event, Point local)
     ControlRef control = NULL;
     (void)event;
     if (!g_visible || FindControl(local, g_owner, &control) == 0) return false;
-    if (control == g_port) {
-        if (TrackControl(control, local, now_pump_action()) != 0) {
-            NowPrefs prefs;
-            unsigned short port;
+    if (control == g_port || control == g_enabled) {
+        NowPrefs prefs;
+        if (!TrackControl(control, local, now_pump_action())) return true;
+        now_prefs_load(&prefs);
+        if (control == g_port) {
+            unsigned short port = prefs.web_proxy_port;
+            if (!now_web_edit_port(&port)) return true;
             now_prefs_load(&prefs);
-            port = prefs.web_proxy_port;
-            if (now_web_edit_port(&port)) {
-                prefs.web_proxy_port = port;
-                if (now_prefs_save(&prefs) == noErr) {
-                    char reason[96];
-                    if (now_web_proxy_start(port, reason, sizeof reason) == 0) {
-                        /* Yield the status area back to the listener: a
-                           sticky "restarted" would outlive the fact and
-                           hide the refusal line behind it. */
-                        g_status[0] = '\0';
-                    } else {
-                        strncpy(g_status, reason, sizeof g_status - 1);
-                        g_status[sizeof g_status - 1] = '\0';
-                    }
-                } else {
-                    strcpy(g_status, "The proxy port could not be remembered.");
-                }
-                invalidate_words();
+            prefs.web_proxy_port = port;
+        } else {
+            prefs.web_proxy_enabled = !prefs.web_proxy_enabled;
+        }
+        if (now_prefs_save(&prefs) != noErr) {
+            strcpy(g_status, "Could not save the proxy settings.");
+        } else {
+            SetControlValue(g_enabled, prefs.web_proxy_enabled);
+            g_status[0] = '\0';
+            if (prefs.web_proxy_enabled) {
+                char reason[96];
+                if (now_web_proxy_start(prefs.web_proxy_port, reason, sizeof reason))
+                    now_log(kLogWarn, "web", "%s", reason);
+            } else {
+                now_web_proxy_stop();
             }
         }
+        invalidate_words();
         return true;
     }
     return false;
@@ -202,6 +215,7 @@ static void web_activate(Boolean active)
 {
     if (g_port == NULL) return;
     if (active) ActivateControl(g_port); else DeactivateControl(g_port);
+    if (active) ActivateControl(g_enabled); else DeactivateControl(g_enabled);
 }
 
 static void web_status(char *out, long cap)

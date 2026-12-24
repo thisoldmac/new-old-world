@@ -150,6 +150,8 @@ add_application(now-guest-ppc
     src/workshop/about_box.c
     src/workshop/receive_progress.c
     src/core/ot_carbon.c
+    src/core/ot_trace.c
+    src/core/ot_provider.c
     src/core/json.c
     src/core/screen_bounds.c
     src/core/loopstat.c
@@ -161,6 +163,7 @@ add_application(now-guest-ppc
     ../now-guest-shared/src/log_retention.c
     ../now-guest-shared/src/log_retention_classic.c
     src/core/wire.c
+    src/core/wire_session.c
     src/core/prefs.c
     src/core/carbon_warning_model.c
     src/core/carbon_warning.c
