@@ -35,74 +35,57 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
     input_h = (short)(kChatInputHeight
                       + (prompt_lines - 1) * kChatLineHeight);
 
-    /* Top row: provider then model, the model list following the
-       provider choice; New Chat at the right. */
-    set_rect(&out->provider_popup, left, top,
-             (short)(left + kChatProviderPopupWidth),
-             (short)(top + kChatTopRowHeight));
-    set_rect(&out->model_popup,
-             (short)(out->provider_popup.right + kChatRowGap), top,
-             (short)(out->provider_popup.right + kChatRowGap
-                     + kChatModelPopupWidth),
-             (short)(top + kChatTopRowHeight));
-    set_rect(&out->new_button,
-             (short)(right - kChatNewButtonWidth), top,
-             right, (short)(top + kChatTopRowHeight));
+    /* The same column guides align both toolbars, the page and its editor.
+       Keep the two navigation actions accessible with the list folded. */
+    pane_left = (short)(left + (sidebar_shown
+                    ? (right - left >= 740 ? 214 : right - left >= 620 ? 176
+                       : kChatSidebarWidth) : kChatNewButtonWidth)
+                    + kChatRowGap);
+    set_rect(&out->new_button, left, top, pane_left - kChatRowGap,
+             top + kChatTopRowHeight);
+    set_rect(&out->provider_popup, pane_left, top,
+             pane_left + kChatProviderPopupWidth, top + kChatTopRowHeight);
+    set_rect(&out->model_popup, out->provider_popup.right + kChatRowGap,
+             top, right, top + kChatTopRowHeight);
+    y = top + kChatTopRowHeight + kChatRowGap;
+    set_rect(&out->sidebar_toggle, out->new_button.right - kChatToggleWidth,
+             y, out->new_button.right, y + kChatTopRowHeight);
+    set_rect(&out->mode_popup, pane_left, y, pane_left + kChatModePopupWidth,
+             y + kChatTopRowHeight);
+    set_rect(&out->skills_popup, right - kChatSkillsPopupWidth, y,
+             right, y + kChatTopRowHeight);
+    set_rect(&out->project_popup, out->mode_popup.right + kChatRowGap, y,
+             out->skills_popup.left - kChatRowGap, y + kChatTopRowHeight);
+    if (!sidebar_shown) pane_left = left;
 
     /* Bottom row: the prompt well with Send against the right edge.
        The well is the one rect that grows with its text. */
-    set_rect(&out->stop_button,
-             (short)(right - kChatStopButtonWidth),
-             (short)(bottom - kChatInputHeight),
-             right, bottom);
-    set_rect(&out->send_button,
-             (short)(out->stop_button.left - kChatRowGap
-                     - kChatSendButtonWidth),
-             (short)(bottom - kChatInputHeight),
-             (short)(out->stop_button.left - kChatRowGap), bottom);
-    set_rect(&out->input, left,
+    set_rect(&out->send_button, right - kChatSendButtonWidth,
+             bottom - 5 - kChatTopRowHeight, right, bottom - 5);
+    set_rect(&out->input, pane_left,
              (short)(bottom - input_h),
              (short)(out->send_button.left - kChatRowGap), bottom);
 
     /* The status line sits just above the input row. */
-    set_rect(&out->status, left,
+    set_rect(&out->status, pane_left,
              (short)(out->input.top - kChatRowGap - kChatStatusHeight),
              right, (short)(out->input.top - kChatRowGap));
-    set_rect(&out->latest_button,
-             (short)(right - kChatLatestButtonWidth), out->status.top,
-             right, out->status.bottom);
-    set_rect(&out->queue_cancel_button,
-             (short)(out->latest_button.left - kChatRowGap
-                     - kChatQueueCancelWidth), out->status.top,
-             (short)(out->latest_button.left - kChatRowGap),
-             out->status.bottom);
-    /* Status erases its own bounds after the Control Manager draws. */
-    out->status.right = (short)(out->queue_cancel_button.left - kChatRowGap);
-
-    /* Second row: the sidebar's own toggle at the left edge it opens,
-       then what the turn may do and where it is filed. */
-    y = (short)(out->provider_popup.bottom + kChatRowGap);
-    set_rect(&out->sidebar_toggle, left, y,
-             (short)(left + kChatToggleWidth),
-             (short)(y + kChatTopRowHeight));
-    set_rect(&out->mode_popup,
-             (short)(out->sidebar_toggle.right + kChatRowGap), y,
-             (short)(out->sidebar_toggle.right + kChatRowGap
-                     + kChatModePopupWidth),
-             (short)(y + kChatTopRowHeight));
-    set_rect(&out->project_popup,
-             (short)(out->mode_popup.right + kChatRowGap), y,
-             (short)(out->mode_popup.right + kChatRowGap
-                     + kChatProjectPopupWidth),
-             (short)(y + kChatTopRowHeight));
-    set_rect(&out->skills_popup,
-             (short)(out->project_popup.right + kChatRowGap), y,
-             (short)(out->project_popup.right + kChatRowGap
-                     + kChatSkillsPopupWidth),
-             (short)(y + kChatTopRowHeight));
+    set_rect(&out->stop_button, right - kChatStopButtonWidth,
+             out->status.top, right, out->status.bottom);
+    {
+        int history = spec && spec->codex;
+        short edge = history ? right : out->stop_button.left - kChatRowGap;
+        short row = history ? top : out->status.top;
+        set_rect(&out->latest_button, edge - kChatLatestButtonWidth,
+                 row, edge, row + kChatTopRowHeight);
+        edge = out->latest_button.left - kChatRowGap;
+        set_rect(&out->queue_cancel_button, edge - (history ? 68 : kChatQueueCancelWidth),
+                 row, edge, row + kChatTopRowHeight);
+        out->status.right = (history ? out->stop_button.left
+                                     : out->queue_cancel_button.left) - kChatRowGap;
+    }
 
     y = (short)(out->sidebar_toggle.bottom + kChatRowGap);
-    pane_left = left;
     /* The sidebar, and the transcript starting where it ends. Collapsed,
        every one of its rects is EMPTY rather than off-screen: a draw or
        a hit test that reads a stale slot then lands nowhere, which is
@@ -119,14 +102,10 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
         out->sidebar_rows[i].bottom = 0;
     }
     if (sidebar_shown) {
-        short list_bottom = (short)(out->status.top - kChatRowGap);
+        short list_bottom = bottom;
         int fits;
 
-        set_rect(&out->sidebar, left, y,
-                 (short)(left + (right - left >= 740 ? 214
-                                  : right - left >= 620 ? 176
-                                  : kChatSidebarWidth)), list_bottom);
-        pane_left = (short)(out->sidebar.right + kChatRowGap);
+        set_rect(&out->sidebar, left, y, out->new_button.right, list_bottom);
         /* One row of inset at each end, so the frame is not a row's
            top pixel — the rail's own arithmetic. */
         fits = (list_bottom - y - 4) / kChatSidebarRowHeight;

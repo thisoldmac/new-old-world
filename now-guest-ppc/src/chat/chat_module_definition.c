@@ -8,7 +8,7 @@ const WorkshopModuleDefinition *chat_module_definition(void)
         kWorkshopChat,
         "chat",
         "Chat",
-        "Up and Down open chats with an empty prompt. Control-0 refreshes the list.",
+        "Conversations and coding sessions on your host Mac.",
         "Chat is not in this window yet.",
         "Ask Other Mac's model",
         141,

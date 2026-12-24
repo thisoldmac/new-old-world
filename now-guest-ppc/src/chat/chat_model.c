@@ -464,6 +464,7 @@ static void transcript_take_line(void *ctx, const char *line)
                 (size_t)(kChatMaxLines - 1) * kChatCols);
         memmove(t->kind, t->kind + 1, (size_t)(kChatMaxLines - 1));
         --t->count;
+        ++t->dropped;
         selection_rolled(t);
     }
     strncpy(t->lines[t->count], line, kChatCols - 1);
@@ -475,6 +476,7 @@ static void transcript_take_line(void *ctx, const char *line)
 void chat_transcript_reset(ChatTranscript *t)
 {
     t->count = 0;
+    t->dropped = 0;
     t->answering = 0;
     t->adding_kind = kChatLineModel;
     t->sel_anchor = -1;

@@ -23,35 +23,35 @@ enum {
        page, because a person who can collapse the rail expects the same
        affordance for the same kind of list. Rows are one line of 9pt
        Geneva plus breathing room, the rail's own row shape. */
-    kChatSidebarWidth = 132,
-    kChatSidebarRowHeight = 14,
+    kChatSidebarWidth = 150,
+    kChatSidebarRowHeight = 19,
     kChatSidebarRows = 20,            /* slots the panel can hold */
     kChatToggleWidth = 20,            /* the collapse button */
     kChatModePopupWidth = 74,
-    kChatProjectPopupWidth = 150,
     kChatSkillsPopupWidth = 84,
     kChatTopRowHeight = 20,           /* the two popups + New Chat */
     kChatProviderPopupWidth = 120,
-    kChatModelPopupWidth = 200,
+    kChatTextSize = 12,
     kChatNewButtonWidth = 76,
     kChatStatusHeight = 20,           /* placard + native actions */
-    kChatInputHeight = 22,            /* the prompt well at ONE line */
+    kChatInputHeight = 30,            /* the prompt well at ONE line */
     kChatPromptMaxLines = 5,          /* the well grows this far, then
                                          TE scrolls inside it */
-    kChatSendButtonWidth = 58,
+    kChatSendButtonWidth = 90,
     kChatStopButtonWidth = 58,
-    kChatLatestButtonWidth = 64,
+    kChatLatestButtonWidth = 82,
     kChatQueueCancelWidth = 106,      /* 82 clips both ends in Charcoal */
     kChatSidebarMinBodyWidth = 540,
     kChatScrollBarWidth = 16,
     kChatRowGap = 6,
-    kChatLineHeight = 15              /* Geneva 12 on wide screens */
+    kChatLineHeight = 17
 };
 
 /* What the page looks like right now, passed in rather than read from
    anywhere: this file must stay arithmetic so the host cc can compile
    it for the native test. The Workshop rail's spec, one page down. */
 typedef struct ChatLayoutSpec {
+    Boolean codex;
     Boolean sidebar_shown;            /* the saved-chats list is open */
     int prompt_lines;                 /* TE line count, clamped here */
 } ChatLayoutSpec;

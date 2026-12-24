@@ -27,6 +27,7 @@ static ChatLayoutSpec spec_of(int prompt_lines, int sidebar_shown)
 {
     ChatLayoutSpec spec;
 
+    spec.codex = 0;
     spec.sidebar_shown = (Boolean)sidebar_shown;
     spec.prompt_lines = prompt_lines;
     return spec;
@@ -38,6 +39,16 @@ static void check_lines(const Rect *body, int prompt_lines)
     ChatLayoutSpec spec = spec_of(prompt_lines, 1);
 
     chat_layout_compute(body, &spec, &r);
+    assert(r.input.bottom - r.input.top >= 28);
+    assert(r.new_button.left == body->left + kChatMargin);
+    assert(r.provider_popup.left == r.mode_popup.left);
+    assert(r.model_popup.right == r.skills_popup.right);
+    if (r.sidebar_visible) {
+        assert(r.input.left == r.transcript.left);
+        assert(r.provider_popup.left == r.transcript.left);
+        assert(r.sidebar.bottom == r.input.bottom);
+        no_overlap(&r.input, &r.sidebar);
+    }
     inside(&r.provider_popup, body);
     inside(&r.model_popup, body);
     inside(&r.new_button, body);
@@ -85,6 +96,12 @@ static void check_lines(const Rect *body, int prompt_lines)
     /* The pane must hold a useful number of rows even at minimum -
        including with the prompt grown to its full height. */
     assert(chat_layout_visible_lines(&r) >= 8);
+    spec.codex = 1;
+    chat_layout_compute(body, &spec, &r);
+    assert(r.latest_button.top == r.new_button.top);
+    no_overlap(&r.queue_cancel_button, &r.latest_button);
+    no_overlap(&r.new_button, &r.queue_cancel_button);
+    no_overlap(&r.stop_button, &r.status);
 }
 
 /* Collapsing gives the text the list's width back, and leaves NOTHING
@@ -182,7 +199,8 @@ static void check(const Rect *body)
     }
     assert(three.input.bottom == one.input.bottom);
     assert(three.send_button.top == one.send_button.top);
-    assert(three.stop_button.top == one.stop_button.top);
+    assert(three.stop_button.top == three.status.top);
+    assert(three.stop_button.bottom < three.input.top);
     assert(one.input.top - three.input.top == 2 * kChatLineHeight);
     assert(three.transcript.bottom < one.transcript.bottom);
 

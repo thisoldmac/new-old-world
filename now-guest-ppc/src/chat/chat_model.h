@@ -171,7 +171,7 @@ void chat_feed_flush(ChatLineFeed *feed);
    so the page draws text the moment it arrives.
 
    Every line remembers WHO SAID IT, because that is a drawing fact:
-   the page right-aligns the person's lines, and alignment must survive
+   the page groups consecutive lines by role, and alignment must survive
    the ring dropping old lines. */
 enum {
     kChatLineModel = 0,
@@ -184,6 +184,7 @@ typedef struct {
     unsigned char kind[kChatMaxLines];
     unsigned char adding_kind;        /* what take_line stamps next */
     int count;
+    unsigned long dropped;
     ChatLineFeed feed;
     Boolean answering;
     /* The row selection lives HERE, with the rows it names, because a

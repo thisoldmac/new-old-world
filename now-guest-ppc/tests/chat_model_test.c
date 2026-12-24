@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "chat_model.h"
+#include "chat_typeset.h"
 
 static void test_providers_fill_rows_whatever_their_state(void)
 {
@@ -470,8 +471,47 @@ static void test_a_selection_moves_with_the_rows_it_named(void)
     assert(chat_transcript_sel_anchor(&t) == -1);
 }
 
+static void test_typeset(void)
+{
+    ChatTranscript source;
+    ChatPage page = {0};
+    ChatWidths widths;
+    char text[kChatCols];
+    int i;
+
+    memset(&widths, 5, sizeof widths);
+    widths.body['W'] = 12;
+    chat_transcript_reset(&source);
+    chat_transcript_add(&source, kChatLinePerson, "> ", "WW abc");
+    chat_transcript_add(&source, kChatLinePerson, "> ", "more");
+    chat_transcript_add(&source, kChatLineModel, NULL, "## Title");
+    chat_transcript_add(&source, kChatLineModel, NULL, "```c");
+    chat_transcript_add(&source, kChatLineModel, NULL, "  ## x");
+    chat_transcript_add(&source, kChatLineModel, NULL, "```");
+    chat_page_fit(&page, &source, &widths, 26, 0);
+    assert(page.start[1] == 3 && page.start[2] == 4);
+    assert(chat_page_source(&page, 2) == 0);
+    assert(chat_page_source(&page, 3) == 1);
+    assert(chat_page_text(&page, &source, &widths, 2, text) == kChatBody);
+    assert(strcmp(text, "abc") == 0);
+    assert(chat_page_text(&page, &source, &widths, 5, text) == kChatHeading);
+    assert(strcmp(text, "Title") == 0);
+    assert(chat_page_text(&page, &source, &widths, page.start[4], text) == kChatCode);
+    assert(strcmp(text, "  ## ") == 0);
+    chat_page_fit(&page, &source, &widths, 240, 0);
+    assert(page.start[1] == 2);
+    chat_transcript_begin_answer(&source);
+    chat_transcript_feed(&source, "one");
+    chat_page_fit(&page, &source, &widths, 240, 6);
+    assert(chat_page_text(&page, &source, &widths, page.start[6], text) == kChatBody);
+    for (i = 0; i < 50; ++i) chat_transcript_feed(&source, "W");
+    chat_page_fit(&page, &source, &widths, 240, 6);
+    assert(page.start[7] == page.start[6] + 3);
+}
+
 int main(void)
 {
+    test_typeset();
     test_providers_fill_rows_whatever_their_state();
     test_model_pages_carry_refs_and_more();
     test_delta_and_status_decode_their_text();

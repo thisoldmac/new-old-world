@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "chat_layout.h"
+#include "chat_typeset.h"
 #include "chat_model.h"
 #include "chat_workbench.h"
 #include "chat_project_dialog.h"
@@ -226,6 +227,7 @@ static ChatLayoutSpec layout_spec(void)
 {
     ChatLayoutSpec spec;
 
+    spec.codex = in_codex();
     spec.sidebar_shown = g_sidebar_shown;
     spec.prompt_lines = g_prompt_lines;
     return spec;
@@ -247,9 +249,49 @@ static int visible_lines(void)
 
 static long prompt_size(void);
 
+static ChatPage g_page;
+static ChatWidths g_widths;
+static int g_open_length = -1;
+static unsigned long g_dropped, g_shown_dropped;
+static short g_mono;
+
+static void reset_page(void)
+{
+    chat_transcript_reset(&g_transcript);
+    g_page.count = 0;
+    g_open_length = -1;
+    g_shown_lines = -1;
+    g_dropped = g_shown_dropped = 0;
+}
+
+static void measure_font(unsigned char *widths, short font, short size, Style face)
+{
+    int i;
+    TextFont(font);
+    TextSize(size);
+    TextFace(face);
+    for (i = 0; i < 256; ++i) widths[i] = (unsigned char)CharWidth((short)i);
+}
+
+static int page_rows(void)
+{
+    int width = g_r.transcript.right - g_r.transcript.left - 32;
+    int count = chat_transcript_count(&g_transcript);
+    if (g_page.count != count || g_page.width != width
+        || g_open_length != g_transcript.feed.open_len
+        || g_dropped != g_transcript.dropped) {
+        int first = g_page.count && g_dropped == g_transcript.dropped
+                    ? g_page.count - 1 : 0;
+        chat_page_fit(&g_page, &g_transcript, &g_widths, width, first);
+        g_open_length = g_transcript.feed.open_len;
+        g_dropped = g_transcript.dropped;
+    }
+    return g_page.start[g_page.count];
+}
+
 static int max_top(void)
 {
-    int lines = chat_transcript_count(&g_transcript);
+    int lines = page_rows();
     int fit = visible_lines();
 
     return lines > fit ? lines - fit : 0;
@@ -260,6 +302,7 @@ static void sync_scrollbar(void)
     if (g_scroll == NULL) {
         return;
     }
+    if (g_top > max_top()) g_top = max_top();
     SetControlMaximum(g_scroll, (short)max_top());
     SetControlValue(g_scroll, (short)g_top);
 }
@@ -295,7 +338,7 @@ static void sync_workbench_controls(void)
         SetControlTitle(g_send_btn, title);
     }
     if (g_stop_btn != NULL) {
-        HiliteControl(g_stop_btn, (short)(g_streaming ? 0 : 255));
+        SetControlVisibility(g_stop_btn, g_visible && g_streaming, true);
     }
     sync_latest_control();
     if (g_queue_cancel_btn != NULL) {
@@ -310,27 +353,29 @@ static void sync_workbench_controls(void)
 /* Damage for transcript lines [from, to) in transcript coordinates,
    clipped to the rows the pane shows. The streaming path's whole point:
    one lengthened tail line invalidates one row's rect. */
+static Boolean row_rect(int from, int to, Rect *r)
+{
+    int first, last;
+    page_rows();
+    if (from < 0 || from >= g_page.count || to <= from) return false;
+    if (to > g_page.count) to = g_page.count;
+    first = g_page.start[from] - g_top;
+    last = g_page.start[to] - g_top;
+    if (first < 0) first = 0;
+    if (last > visible_lines()) last = visible_lines();
+    if (first >= last) return false;
+    *r = g_r.transcript;
+    ++r->left;
+    --r->right;
+    r->top += 4 + first * kChatLineHeight;
+    r->bottom = r->top + (last - first) * kChatLineHeight;
+    return true;
+}
+
 static void inval_rows(int from, int to)
 {
-    int fit = visible_lines();
-    int first = from - g_top;
-    int last = to - g_top;
     Rect r;
-
-    if (first < 0) {
-        first = 0;
-    }
-    if (last > fit) {
-        last = fit;
-    }
-    if (first >= last) {
-        return;
-    }
-    r.left = (short)(g_r.transcript.left + 1);
-    r.right = (short)(g_r.transcript.right - 1);
-    r.top = (short)(g_r.transcript.top + 4 + first * kChatLineHeight);
-    r.bottom = (short)(g_r.transcript.top + 4 + last * kChatLineHeight);
-    inval(&r);
+    if (row_rect(from, to, &r)) inval(&r);
 }
 
 /* --- transcript selection ------------------------------------------------
@@ -395,7 +440,7 @@ static void note_selection_drawn(void)
    rather than off into rows that are not drawn. */
 static int transcript_line_at(Point local)
 {
-    int lines = chat_transcript_count(&g_transcript);
+    int lines = page_rows();
     int fit = visible_lines();
     int row;
 
@@ -413,7 +458,7 @@ static int transcript_line_at(Point local)
     if (row >= lines) {
         row = lines - 1;
     }
-    return row;
+    return chat_page_source(&g_page, row);
 }
 
 /* InvertRect over transcript rows [from, to), clipped to the visible
@@ -422,25 +467,8 @@ static int transcript_line_at(Point local)
    the selection state in emit_transcript. */
 static void invert_transcript_rows(int from, int to)
 {
-    int fit = visible_lines();
-    int first = from - g_top;
-    int last = to - g_top;
     Rect r;
-
-    if (first < 0) {
-        first = 0;
-    }
-    if (last > fit) {
-        last = fit;
-    }
-    if (first >= last) {
-        return;
-    }
-    r.left = (short)(g_r.transcript.left + 1);
-    r.right = (short)(g_r.transcript.right - 1);
-    r.top = (short)(g_r.transcript.top + 4 + first * kChatLineHeight);
-    r.bottom = (short)(g_r.transcript.top + 4 + last * kChatLineHeight);
-    InvertRect(&r);
+    if (row_rect(from, to, &r)) InvertRect(&r);
 }
 
 /* --- the prompt (TextEdit) ----------------------------------------------- */
@@ -450,7 +478,7 @@ static void prompt_grew_or_shrank(void);
 static void prompt_rects(Rect *view, Rect *dest)
 {
     *view = g_r.input;
-    InsetRect(view, 4, 3);
+    InsetRect(view, 8, 6);
     /* Destination matches the view's width, so TE wraps at the well's
        edge; the well itself grows with the line count (layout), and
        past the cap TEAutoView scrolls the caret's line into sight. */
@@ -561,7 +589,8 @@ static void scroll_to(int top, Boolean from_person)
     }
     if (from_person) {
         if (top >= limit) chat_follow_latest(&g_follow);
-        else if (from_person) chat_follow_browse(&g_follow);
+        else chat_follow_browse(&g_follow);
+        sync_latest_control();
     }
     if (top == g_top) {
         return;
@@ -799,6 +828,8 @@ static void run_queue(void);
 static void open_chat(int row);
 static void opened_chat(int row);
 
+static void apply_layout(void);
+
 static void show_settings(void)
 {
     Boolean show = g_visible && !in_codex();
@@ -808,6 +839,7 @@ static void show_settings(void)
     SetControlVisibility(g_mode_popup, show, true);
     SetControlVisibility(g_project_popup, show, true);
     SetControlVisibility(g_skills_popup, show, true);
+    apply_layout();
 }
 
 /* Every listing this page wants is recorded as a WANT and issued here,
@@ -1192,7 +1224,7 @@ static void chat_note(int kind, const char *reply)
         }
         /* Keep one bounded page, in reading order, on this machine. */
         g_older_page = g_history_taken > 0;
-        chat_transcript_reset(&g_transcript);
+        reset_page();
         g_top = 0;
         for (i = 0; i < n; ++i) {
             chat_transcript_add(&g_transcript, rows[i].kind,
@@ -1205,6 +1237,8 @@ static void chat_note(int kind, const char *reply)
         g_history_more = more != 0;
         sync_workbench_controls();
         chat_follow_latest(&g_follow);
+        g_top = max_top();
+        sync_scrollbar();
         inval(&g_r.transcript);
         break;
     }
@@ -1533,7 +1567,7 @@ static void new_chat(void)
     show_settings();
     inval(&g_body);
     clear_queue_projection();
-    chat_transcript_reset(&g_transcript);
+    reset_page();
     g_top = 0;
     chat_follow_latest(&g_follow);
     g_history_taken = 0;
@@ -1601,7 +1635,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         CopyCStringToPascal("Geneva", geneva);
         GetFNum(geneva, &g_font);
     }
-    chat_transcript_reset(&g_transcript);
+    reset_page();
 
     text[0] = 0;
     g_provider_popup = now_control_new(owner, &g_r.provider_popup, text, false,
@@ -1648,10 +1682,17 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         Rect view;
         Rect dest;
 
-        /* TENew samples the current port's text state. */
+        Str255 monaco;
         SetPortWindowPort(owner);
+        CopyCStringToPascal("Monaco", monaco);
+        GetFNum(monaco, &g_mono);
+        measure_font(g_widths.code, g_mono, 9, normal);
+        measure_font(g_widths.detail, g_font, 9, normal);
+        measure_font(g_widths.heading, g_font, kChatTextSize, bold);
+        /* TENew samples the current port's text state. */
+        measure_font(g_widths.body, g_font, kChatTextSize, normal);
         TextFont(g_font);
-        TextSize(9);
+        TextSize(kChatTextSize);
         TextFace(normal);
         prompt_rects(&view, &dest);
         g_te = TENew(&dest, &view);
@@ -1744,10 +1785,8 @@ static void chat_show(Boolean visible)
         ShowControl(g_sidebar_toggle);
         ShowControl(g_new_btn);
         ShowControl(g_send_btn);
-        ShowControl(g_stop_btn);
         sync_workbench_controls();
         ShowControl(g_scroll);
-        if (g_sidebar_shown) chat_sessions_view_show(true);
         if (g_te != NULL) {
             TEActivate(g_te);         /* the caret follows the page */
         }
@@ -1782,6 +1821,7 @@ static void chat_show(Boolean visible)
 static void apply_layout(void)
 {
     ChatLayoutSpec spec = layout_spec();
+    int anchor = chat_page_source(&g_page, g_top);
 
     chat_layout_compute(&g_body, &spec, &g_r);
     MoveControl(g_provider_popup, g_r.provider_popup.left,
@@ -1853,9 +1893,9 @@ static void apply_layout(void)
         TECalText(g_te);
         TESelView(g_te);              /* keep the caret's line in sight */
     }
-    if (g_follow.following) {
-        g_top = max_top();
-    }
+    page_rows();
+    if (g_follow.following) g_top = max_top();
+    else if (anchor >= 0 && anchor < g_page.count) g_top = g_page.start[anchor];
     sync_scrollbar();
 }
 
@@ -1891,11 +1931,43 @@ static void prompt_grew_or_shrank(void)
     g_shown_lines = -1;               /* the pane's rows all moved */
 }
 
-/* The transcript, walked once and rendered twice: a NULL writer draws
-   the rows (erasing each band as it goes), a writer describes them. The
-   visible window - g_top, the row count that fits, the model accessor -
-   is computed here and only here, so the host is never told about a turn
-   the person has scrolled past, and never told a different one. */
+/* The scene and QuickDraw walk the same measured rows. Only content
+   lives here. The browser, buttons, scroll thumb and caret remain native. */
+static void paint_message(Rect band, short y, int kind, int style,
+                          const char *text)
+{
+    RGBColor paper = { 0xffff, 0xffff, 0xffff };
+    RGBColor wash = { 0xe400, 0xee00, 0xfa00 };
+    RGBColor blue = { 0x2200, 0x4300, 0x8200 };
+    RGBColor ink = { 0x1400, 0x1800, 0x2200 };
+    RGBColor muted = { 0x4200, 0x4800, 0x5300 };
+    RGBColor code = { 0xf000, 0xf100, 0xf300 };
+    RGBColor green = { 0x1000, 0x5700, 0x4900 };
+    Boolean person = kind == kChatLinePerson;
+    Boolean label = style == kChatSpeaker;
+    Boolean detail = style == kChatDetail || style == kChatFence;
+    short x = band.left + 13;
+
+    if (person || style == kChatCode || style == kChatFence) {
+        Rect panel = band;
+        InsetRect(&panel, 5, 0);
+        if (label) panel.top += 2;
+        RGBBackColor(person ? &wash : &code);
+        EraseRect(&panel);
+        if (person) {
+            panel.right = panel.left + 3;
+            RGBForeColor(&blue);
+            PaintRect(&panel);
+        }
+    }
+    TextFont(style == kChatCode ? g_mono : g_font);
+    TextSize(detail || label || style == kChatCode ? 9 : kChatTextSize);
+    TextFace(label || style == kChatHeading ? bold : normal);
+    RGBForeColor(label ? (person ? &blue : &green) : detail ? &muted : &ink);
+    draw_at(x, y - (label ? 0 : 1), text);
+    RGBBackColor(&paper);
+}
+
 static void emit_transcript(const WorkshopSceneWriter *writer)
 {
     Rect f = g_r.transcript;
@@ -1905,9 +1977,10 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
     RGBColor white = { 0xFFFF, 0xFFFF, 0xFFFF };
     RGBColor saved_back;
     int fit = visible_lines();
-    int lines = chat_transcript_count(&g_transcript);
+    int lines = page_rows();
+    RGBColor saved_fore;
     int i;
-    short x = (short)(f.left + 5);
+    short x = (short)(f.left + 14);
     short y = (short)(f.top + 4 + (kChatLineHeight - 3));
 
     /* Erase per ROW, never the pane in one go: BeginUpdate clips this
@@ -1920,6 +1993,7 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
                            true);
         InsetRect(&inner, 1, 1);
     } else {
+        GetForeColor(&saved_fore);
         FrameRect(&f);
         InsetRect(&inner, 1, 1);
         if (saved != NULL) {
@@ -1938,7 +2012,7 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
         band.top = (short)(f.top + 4 + fit * kChatLineHeight);
         EraseRect(&band);
         TextFont(g_font);
-        TextSize(f.right - f.left >= 560 ? 12 : 9);
+        TextSize(kChatTextSize);
         TextFace(normal);
     }
     for (i = 0; i < fit; ++i) {
@@ -1951,29 +2025,21 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
             EraseRect(&band);
         }
         if (line < lines) {
-            const char *text = chat_transcript_line(&g_transcript, line);
-
+            char text[kChatCols];
+            int source = chat_page_source(&g_page, line);
+            int kind = chat_transcript_line_kind(&g_transcript, source);
+            int style = chat_page_text(&g_page, &g_transcript, &g_widths, line, text);
+            if (style == kChatSpeaker)
+                strcpy(text, kind == kChatLinePerson ? "You"
+                             : in_codex() ? "Codex" : "Assistant");
             if (writer != NULL) {
                 workshop_scene_add(writer, kWorkshopSceneStaticText, text,
                                    &band, true);
-            } else if (chat_transcript_line_kind(&g_transcript, line)
-                           == kChatLinePerson) {
-                /* The person's turns sit against the right edge - who is
-                   speaking is visible at a glance, the modern transcript
-                   shape drawn with plain QuickDraw. */
-                short w = TextWidth(text, 0, (short)strlen(text));
-
-                RGBColor tint = { 0xE800, 0xF000, 0xFA00 };
-
-                RGBBackColor(&tint);
-                EraseRect(&band);
-                draw_at((short)(f.right - 7 - w), y, text);
-                RGBBackColor(&white);
             } else {
-                draw_at(x, y, text);
+                paint_message(band, y, kind, style, text);
             }
             if (writer == NULL && has_selection()
-                && line >= sel_lo() && line <= sel_hi()) {
+                && source >= sel_lo() && source <= sel_hi()) {
                 /* The selection band, from state - the same rows the
                    live tracking inverted. After the text, so the
                    glyphs invert with the row (the sidebar's lesson). */
@@ -2005,12 +2071,19 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
             workshop_scene_add(writer, kWorkshopSceneStaticText, empty,
                                &band, true);
         } else {
+            TextSize(kChatTextSize);
+            TextFace(bold);
+            draw_at(x, f.top + 26, in_codex() ? "Codex" : "New conversation");
             TextSize(9);
-            draw_at(x, (short)(f.top + 16), empty);
+            TextFace(normal);
+            draw_at(x, f.top + 46, empty);
         }
     }
     if (writer == NULL) {
         RGBBackColor(&saved_back);
+        RGBForeColor(&saved_fore);
+        TextFace(normal);
+        TextFont(g_font);
     }
     if (saved != NULL) {
         if (writer == NULL) {
@@ -2020,22 +2093,30 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
     }
 }
 
-static void draw_status_line(void)
+static void draw_fitted(Rect bounds, const char *s)
 {
     Str255 title;
+    CopyCStringToPascal(s, title);
+    TruncString(bounds.right - bounds.left - 4, title, truncEnd);
+    MoveTo(bounds.left + 2, bounds.top + 14);
+    DrawString(title);
+}
 
-    EraseRect(&g_r.status);
+static void draw_status_line(void)
+{
+    Rect bounds = g_r.status;
+    if (!in_codex() && !g_pending_prompt.pending)
+        bounds.right = g_follow.following ? g_r.stop_button.left - kChatRowGap
+                                          : g_r.latest_button.left - kChatRowGap;
+    EraseRect(&bounds);
     TextFont(g_font);
     TextSize(9);
-    TextFace(italic);
-    CopyCStringToPascal(g_status[0] ? g_status
+    TextFace(normal);
+    draw_fitted(bounds, g_status[0] ? g_status
         : reading_only() ? "History only. Open the shared workspace to reply."
         : g_older_page ? "Choose Latest to reply."
-        : "Return to send     Shift-Return for a new line", title);
-    TruncString((short)(g_r.status.right - g_r.status.left - 4), title, truncEnd);
-    MoveTo((short)(g_r.status.left + 2), (short)(g_r.status.bottom - 3));
-    DrawString(title);
-    TextFace(normal);
+        : g_streaming ? (in_codex() ? "Codex is working..." : "Working...    Return to queue")
+        : "Return to send     Shift-Return for a new line");
 }
 
 static void draw_input(void)
@@ -2053,7 +2134,7 @@ static void draw_input(void)
     FrameRect(&f);
     if (g_te != NULL) {
         TextFont(g_font);
-        TextSize(9);
+        TextSize(kChatTextSize);
         TextFace(normal);
         TEUpdate(&(*g_te)->viewRect, g_te);
     }
@@ -2124,22 +2205,32 @@ static void draw_sidebar(void)
 
 static void chat_draw(void)
 {
+    Rect heading = g_r.mode_popup;
+    TextFont(g_font);
+    TextSize(9);
+    TextFace(bold);
+    heading.left = g_r.new_button.left;
+    heading.right = g_r.sidebar_toggle.left;
+    draw_fitted(heading, "Chats");
     if (in_codex()) {
-        TextFont(g_font);
-        TextSize(12);
-        TextFace(bold);
-        draw_at(g_r.provider_popup.left, (short)(g_r.provider_popup.top + 15),
-                g_thread.label);
+        heading = g_r.provider_popup;
+        heading.right = (g_history_more ? g_r.queue_cancel_button.left
+                         : g_r.latest_button.left) - kChatRowGap;
+        TextSize(kChatTextSize);
+        draw_fitted(heading, g_thread.label);
         TextSize(9);
         TextFace(normal);
-        draw_at(g_r.mode_popup.left, (short)(g_r.mode_popup.top + 14),
-                reading_only() ? "Codex   /   Read-only history"
-                : "Codex   /   Edit and test locally   /   No tool network access");
+        heading = g_r.mode_popup;
+        heading.right = g_r.skills_popup.right;
+        draw_fitted(heading, reading_only() ? "Codex   /   Read-only history"
+                    : "Codex   /   Local edits and tests   /   Network off");
     }
+    TextFace(normal);
     emit_transcript(NULL);
     draw_sidebar();
     draw_status_line();
     draw_input();
+    g_shown_dropped = g_transcript.dropped;
     g_shown_lines = chat_transcript_count(&g_transcript);
     g_shown_open_len = g_transcript.feed.open_len;
     note_selection_drawn();
@@ -2270,7 +2361,7 @@ static void opened_chat(int row)
     show_settings();
     inval(&g_body);
     clear_queue_projection();
-    chat_transcript_reset(&g_transcript);
+    reset_page();
     g_history_taken = 0;
     g_history_more = false;
     chat_sessions_view_select(row);
@@ -2427,7 +2518,7 @@ static Boolean chat_click(const EventRecord *event, Point local)
                 len = (long)strlen(insert);
                 if (prompt_size() + len <= kChatPromptMax) {
                     TextFont(g_font);
-                    TextSize(9);
+                    TextSize(kChatTextSize);
                     TEInsert(insert, len, g_te);
                     prompt_grew_or_shrank();
                 } else {
@@ -2505,7 +2596,7 @@ static Boolean chat_click(const EventRecord *event, Point local)
                the wire - the same brief, unavoidable stall as a thumb
                drag, and documented with them. */
             TextFont(g_font);
-            TextSize(9);
+            TextSize(kChatTextSize);
             TEClick(local, (event->modifiers & shiftKey) != 0, g_te);
         }
         return true;
@@ -2605,7 +2696,7 @@ static Boolean chat_key(const EventRecord *event)
            submits when idle and queues while busy; Stop stays separate. */
         if ((event->modifiers & shiftKey) != 0 && g_te != NULL) {
             TextFont(g_font);
-            TextSize(9);
+            TextSize(kChatTextSize);
             TEKey('\r', g_te);
             prompt_grew_or_shrank();
         } else {
@@ -2629,7 +2720,7 @@ static Boolean chat_key(const EventRecord *event)
             return true;
         }
         TextFont(g_font);
-        TextSize(9);
+        TextSize(kChatTextSize);
         TEKey((short)c, g_te);
         prompt_grew_or_shrank();
         return true;
@@ -2681,6 +2772,7 @@ static void chat_idle(void)
     }
     count = chat_transcript_count(&g_transcript);
     if (count != g_shown_lines
+        || g_transcript.dropped != g_shown_dropped
         || g_transcript.feed.open_len != g_shown_open_len) {
         int old_top = g_top;
         int old_count = g_shown_lines;
@@ -2693,7 +2785,7 @@ static void chat_idle(void)
            scrolled or lost lines; otherwise a chunk touched the open
            tail line and maybe closed a line above it - just those. */
         if (g_shown_lines < 0 || g_top != old_top
-            || count < g_shown_lines) {
+            || g_transcript.dropped != g_shown_dropped || count < g_shown_lines) {
             inval(&g_r.transcript);
         } else if (count > g_shown_lines) {
             inval_rows(g_shown_lines > 0 ? g_shown_lines - 1 : 0, count);
@@ -2704,6 +2796,7 @@ static void chat_idle(void)
             chat_follow_append(&g_follow, count - old_count);
             sync_latest_control();
         }
+        g_shown_dropped = g_transcript.dropped;
         g_shown_lines = count;
         g_shown_open_len = g_transcript.feed.open_len;
     }
@@ -2751,7 +2844,7 @@ static void chat_idle(void)
                 memset(&g_thread, 0, sizeof g_thread);
                 g_older_page = g_history_loading = g_want_history = false;
                 g_history_more = false;
-                chat_transcript_reset(&g_transcript);
+                reset_page();
                 prompt_clear();
                 show_settings();
                 strcpy(g_status, "Disconnected. Share Codex again on the host.");

@@ -754,7 +754,7 @@ run_c now-guest-ppc share_path_test.c        ""
 run_c now-guest-ppc files_pull_test.c        ""  src/files/files_pull.c
 run_c now-guest-ppc files_capacity_test.c    ""  src/files/files_capacity.c
 run_c now-guest-ppc cloud_model_test.c      ""  src/cloud/cloud_model.c src/core/json.c
-run_c now-guest-ppc chat_model_test.c       ""  src/chat/chat_model.c src/core/json.c
+run_c now-guest-ppc chat_model_test.c       ""  src/chat/chat_model.c src/chat/chat_typeset.c src/core/json.c
 run_c now-guest-ppc chat_workbench_test.c   ""  src/chat/chat_workbench.c \
       src/chat/chat_model.c src/core/json.c
 run_c now-guest-ppc chat_layout_test.c      ""  src/chat/chat_layout.c
