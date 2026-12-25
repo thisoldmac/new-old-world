@@ -37,9 +37,29 @@ guest build `e38808b7ec22` reconnected. The promoted project reimported
 with its CR-only manifest byte-for-byte intact. A cold ToolServer build
 with Finder initially in front produced `product-50d53820eb0b17a3`.
 The launch test, keyboard arithmetic, divide-by-zero recovery, Quit and
-relaunch passed. Direct control observation returned only 11 of the 19
-buttons in one walk. The semantic snapshot listed all 19. A caller
-needing a direct reference still has to account for clipping.
+relaunch passed.
+
+## Direct control observation on PowerPC (2026-12-25)
+
+The original guest returned 11 of 19 controls in the same calculator
+window for both frontmost and explicit process requests. Its 3,072-byte
+command result buffer reached the 512-byte reserve before the 24-control
+walk limit. Repeating with the new host and old guest confirmed the same
+truncated object reply.
+
+Host `90b5c3c47ac4` requests tuple-v1 from the guest. Guest `7006f515bffb`
+returned all 19 controls with distinct references and no truncation in
+both modes, twice, on the Wallstreet running Mac OS 9.2.2. The title,
+visibility, enabled state, value and translated rectangle of each matched
+the semantic snapshot. All eight previously omitted buttons were exercised
+through direct references. The screen showed 14 after 98 divided by 7,
+then -1.26 after multiplying by 9, changing sign and applying percent.
+All Clear returned the display to zero.
+
+The walk remains bounded. Longer titles, more windows or larger control
+lists can still produce a partial reply. Check the truncation flag before
+inferring that a control is absent. Callers omitting the preference still
+receive object rows.
 
 ## Focus during an automatic application relaunch (2026-12-24)
 
