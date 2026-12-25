@@ -317,6 +317,7 @@ final class ChatWireService: ObservableObject {
         case folder(ChatProjectID)
         case code(ProjectID)
     }
+    private let toolchainPin: (ProjectID) -> String?
     private let projectCatalog: () -> [ProjectStatus]
     private var projectRefs: [GuestKey: [String: ProjectDestination]] = [:]
     /// Mints the ProjectStore half of a created chat project — the
@@ -418,6 +419,7 @@ final class ChatWireService: ObservableObject {
         openWorkspace: CodexWorkspace.Open? = nil,
         permissions: UserDefaults? = nil,
         reader: CodexAppServerClient,
+        toolchainPin: @escaping (ProjectID) -> String? = { _ in nil },
         projectCatalog: @escaping () -> [ProjectStatus] = { [] },
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
@@ -439,6 +441,7 @@ final class ChatWireService: ObservableObject {
         }
         self.heartbeatInterval = heartbeatInterval
         self.openWorkspace = openWorkspace ?? CodexWorkspace.open
+        self.toolchainPin = toolchainPin
         self.projectCatalog = projectCatalog
         self.mintLinkedProject = mintLinkedProject
     }
@@ -679,7 +682,7 @@ final class ChatWireService: ObservableObject {
             project = ChatProjectContext(
                 name: record.name,
                 home: record.intendedHome?.rawValue,
-                toolchainPin: nil)
+                toolchainPin: record.linkedProjectID.flatMap(toolchainPin))
         }
         startTurn(
             id: request.id, wireModelID: wireModelID, mode: mode,
@@ -962,7 +965,7 @@ final class ChatWireService: ObservableObject {
                 let project = projectRecord.map {
                     ChatProjectContext(
                         name: $0.name, home: $0.intendedHome?.rawValue,
-                        toolchainPin: nil)
+                        toolchainPin: $0.linkedProjectID.flatMap(toolchainPin))
                 }
                 let turns = runtime.projection.providerTurns
                     + [.user(pending.text)]
@@ -1326,7 +1329,8 @@ final class ChatWireService: ObservableObject {
                     return
                 }
                 let rows = WorkbenchHistory.setup(target: target, machine: key.machine.slug,
-                    project: project, status: status, tools: catalog.descriptors.map(\.name))
+                    project: project, status: status, pin: project?.linkedProjectID.flatMap(toolchainPin),
+                    tools: catalog.descriptors.map(\.name))
                 asker.send(.chatTranscript(CodexTarget.page(rows, request: request)))
             }
             return

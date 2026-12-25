@@ -4,7 +4,7 @@ import Foundation
 /// reasoning, raw tool arguments or environment variables into chat history.
 enum WorkbenchHistory {
     static func setup(target: CodexTarget?, machine: String, project: ChatProjectRecord?,
-                      status: ProjectStatus?, tools: [String]) -> [ChatTranscriptRow] {
+                      status: ProjectStatus?, pin: String?, tools: [String]) -> [ChatTranscriptRow] {
         var lines = ["Target: " + machine]
         if let target {
             lines += ["Codex workspace", target.cwd,
@@ -14,7 +14,8 @@ enum WorkbenchHistory {
             lines.append("NOW Chat: " + (project?.name ?? "No project"))
             if let status {
                 lines += ["Home: " + status.home.rawValue + "   Revision: " + String(status.revision),
-                          "Guest copy: " + status.guestState.rawValue]
+                          "Guest copy: " + status.guestState.rawValue,
+                          "Toolchain: " + (pin ?? "unverified")]
             } else { lines.append("No linked code project") }
         }
         let compiler = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":").contains {

@@ -177,6 +177,7 @@ final class ChatModuleModel: ObservableObject {
     /// The adapter's project-minting authority, carried into the wire
     /// service so a chat-created project also becomes a real
     /// ProjectStore project (the associate seam, wired 2026-08-19).
+    private let toolchainPin: (ProjectID) -> String?
     private let projectCatalog: () -> [ProjectStatus]
     private let mintLinkedProject:
         (String, ProjectHome, String?) async
@@ -230,6 +231,7 @@ final class ChatModuleModel: ObservableObject {
             }
         self.transientSessionRuntime = ChatSessionRuntime(
             store: chatStore, defaults: defaults)
+        self.toolchainPin = { agentIntegration.chatToolchainPin($0) }
         self.projectCatalog = { agentIntegration.chatProjectCatalog() }
         self.mintLinkedProject = { name, home, toolchain in
             await agentIntegration.mintChatLinkedProject(
@@ -452,7 +454,7 @@ final class ChatModuleModel: ObservableObject {
             runtimeRegistry: chatSessionRegistry,
             permissions: .standard,
             reader: CodexAppServerClient(projectsEnabled: true),
-            projectCatalog: projectCatalog, mintLinkedProject: mintLinkedProject)
+            toolchainPin: toolchainPin, projectCatalog: projectCatalog, mintLinkedProject: mintLinkedProject)
         service.requestAccess = CodexHandoffView.request
         return service
     }()
@@ -786,7 +788,7 @@ final class ChatModuleModel: ObservableObject {
             project = ChatProjectContext(
                 name: record.name,
                 home: record.intendedHome?.rawValue,
-                toolchainPin: nil)
+                toolchainPin: record.linkedProjectID.flatMap(toolchainPin))
         }
         let projectContext = project
         Task { [weak self] in

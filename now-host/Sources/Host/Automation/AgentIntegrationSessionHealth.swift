@@ -40,6 +40,13 @@ final class AgentIntegrationHostAdapter {
     private let hostIssues: () -> [AgentIntegrationHostIssue]
     private let projectStore: ProjectStore?
 
+    func chatToolchainPin(_ id: ProjectID) -> String? {
+        guard let store = projectStore,
+              let data = try? store.read(projectID: id, path: "Project.ckp", maximumBytes: 131_072),
+              let document = try? CKProjectDocument.parse(data), document.id == id else { return nil }
+        return document.records.first { $0.key == "toolchain" }?.value
+    }
+
     func chatProjectCatalog() -> [ProjectStatus] {
         (try? projectStore?.list()) ?? []
     }
