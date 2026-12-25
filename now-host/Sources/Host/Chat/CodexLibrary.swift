@@ -27,6 +27,23 @@ final class CodexLibrary {
         return row
     }
 
+    func destinations(_ project: CodexProject, row: ChatRosterRow) -> [ChatProjectRow] {
+        guard project.roots.count > 1 else {
+            return [ChatProjectRow(ref: row.ref, label: row.label, draft: row.draft)]
+        }
+        return project.roots.enumerated().compactMap { index, root in
+            let single = CodexProject(id: project.id, name: project.name, roots: [root])
+            guard let path = single.draftRoot else { return nil }
+            let ref = sidebarToken("root:" + project.id + ":" + path)
+            if archives[ref] == nil {
+                archives[ref] = CodexTarget(id: UUID().uuidString, cwd: path, newProject: project.id)
+            }
+            let label = String(row.label.prefix(12)) + " " + String(index + 1) + " " +
+                URL(fileURLWithPath: path).lastPathComponent
+            return ChatProjectRow(ref: ref, label: ChatWireText.label(label), draft: ref)
+        }
+    }
+
     func projectlessRow() -> ChatProjectRow {
         let ref = sidebarToken("projectless")
         if archives[ref] == nil {
@@ -264,7 +281,7 @@ extension CodexAppServerClient {
     func historyData(_ target: CodexTarget, cursor: String?, full: Bool = false) async throws -> Data {
         var params: [String: Any] = ["threadId": target.id, "limit": 6,
                                      "sortDirection": "desc", "itemsView": "summary"]
-        if full { params["itemsView"] = "full"; params["deferImages"] = true }
+        if full { params["limit"] = 1; params["itemsView"] = "full"; params["deferImages"] = true }
         params["cursor"] = cursor
         return try await request(method: "thread/turns/list", params: params)
     }

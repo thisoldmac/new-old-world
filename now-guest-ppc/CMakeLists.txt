@@ -85,6 +85,7 @@ add_application(now-guest-ppc
     src/chat/chat_sessions_view.c
     src/chat/chat_editor.c
     src/chat/chat_module.c
+    src/chat/chat_development.c
     src/chat/chat_module_definition.c
     src/chat/chat_project_dialog.c
     src/cloud/cloud_card_cache.c

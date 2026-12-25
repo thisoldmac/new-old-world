@@ -3806,6 +3806,13 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.send }
+        submission:
+          type: string
+          maxLength: 64
+          description: >
+            Opaque id for a new prompt. A host remembers the last 64 submissions per
+            machine across sessions. A repeat returns busy without invoking a provider.
+            An interrupted submission has unknown outcome and must never retry automatically.
         followUpTo:
           type: integer
           description: >
@@ -4223,7 +4230,7 @@ components:
         background:
           type: boolean
           description: >
-            The guest supports switching away from an active Codex task.
+            The guest supports switching away from an active Codex or saved NOW Chat task.
             Only a successful conversation switch detaches the old stream.
             Directory navigation keeps it attached. A task remains bound
             to this grant and ends on cancellation, disconnect or revocation.
@@ -4251,7 +4258,7 @@ components:
       properties:
         type: { const: chat.history }
         view:
-          enum: [conversation, work, changes, output, search]
+          enum: [conversation, work, changes, output, search, setup]
           description: Optional read-only filtered transcript. Pages count backwards within this view. Old clients omit this field.
         query:
           type: string

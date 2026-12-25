@@ -191,8 +191,8 @@ final class CodexSidebar {
         let start = max(0, request.cursor ?? 0)
         if start == 0 {
             try await refreshProjects(reader, allowRefresh: false)
-            destinations = [library.projectlessRow()] + projectRows(library).map {
-                ChatProjectRow(ref: $0.ref, label: $0.label, draft: $0.draft)
+            destinations = [library.projectlessRow()] + zip(projects, projectRows(library)).flatMap {
+                library.destinations($0.0, row: $0.1)
             }
         }
         let page = destinations.dropFirst(start).prefix(ChatWireService.rosterRows)

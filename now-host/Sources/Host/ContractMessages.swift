@@ -780,6 +780,7 @@ struct ChatCatalog: Codable, Equatable, Sendable {
 enum ChatFollowUp: String, Codable, Sendable { case steer, queue }
 
 struct ChatSend: Codable, Equatable, Sendable {
+    var submission: String? = nil
     var followUpTo: Int? = nil
     var followUp: ChatFollowUp? = nil
     var modelRef: String? = nil
@@ -872,7 +873,7 @@ struct ChatOpen: Codable, Equatable, Sendable {
 }
 
 struct ChatHistory: Codable, Equatable, Sendable {
-    enum View: String, Codable, Sendable { case conversation, work, changes, output, search }
+    enum View: String, Codable, Sendable { case conversation, work, changes, output, search, setup }
     var view: View?
     var query: String?
     var id: Int

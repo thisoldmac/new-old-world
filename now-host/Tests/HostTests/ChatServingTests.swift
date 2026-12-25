@@ -442,6 +442,28 @@ final class ChatServingTests: XCTestCase {
         XCTAssertNil(pendingAfterRun.pending)
     }
 
+    func testBrowseAndRejoinRunningNOWChat() async throws {
+        installChat(script: [], hangsWhenDry: true)
+        let other = try XCTUnwrap(store).createChat(title: "Another chat")
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+        try guest.send(.chatSend(ChatSend(id: 71, ref: ref, prompt: "Run a build")))
+        try await waitUntil("began") { self.provider.requests.count == 1 }
+        try guest.send(.chatChats(ChatChats(id: 72)))
+        let list = try await roster(on: guest, id: 72)
+        let running = try XCTUnwrap(list.chats.first { $0.current == true })
+        let away = try XCTUnwrap(list.chats.first { $0.label == other.title })
+        try guest.send(.chatOpen(ChatOpen(id: 73, ref: away.ref, background: true)))
+        let switched = try await result(on: guest, id: 73)
+        XCTAssertTrue(switched.ok)
+        try guest.send(.chatOpen(ChatOpen(id: 74, ref: running.ref, background: true)))
+        let joined = try await result(on: guest, id: 74)
+        XCTAssertEqual(joined.runningID, 71)
+        XCTAssertTrue(joined.rows?.contains { $0.text == "Run a build" } == true)
+        try guest.send(.chatCancel(ChatCancel(id: 71)))
+        _ = try await result(on: guest, id: 71)
+    }
+
     func testBusyQueuedRunRefusesWithoutConsumingPendingPrompt() async throws {
         installChat(script: [], hangsWhenDry: true)
         let guest = try await connectedGuest()

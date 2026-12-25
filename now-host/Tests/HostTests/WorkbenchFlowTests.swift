@@ -43,4 +43,34 @@ final class WorkbenchFlowTests: XCTestCase {
         XCTAssertEqual(try WorkbenchHistory.codex(data, view: .search, query: "ready").last?.text, "Ready")
         XCTAssertEqual(try CodexTarget.recent(data).map(\.text), ["Ready"])
     }
+    @MainActor
+    func testReceiptsSurviveServiceRestartAndStayMachineScoped() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let receipts = ChatReceipts(defaults: defaults)
+        XCTAssertTrue(receipts.reserve("a-1", machine: "one"))
+        XCTAssertFalse(ChatReceipts(defaults: defaults).reserve("a-1", machine: "one"))
+        XCTAssertTrue(receipts.reserve("a-1", machine: "two"))
+        XCTAssertFalse(receipts.reserve("", machine: "one"))
+        for id in 1...64 { XCTAssertTrue(receipts.reserve(String(id), machine: "one")) }
+        XCTAssertTrue(receipts.reserve("a-1", machine: "one"))
+    }
+
+    @MainActor
+    func testExplicitMultiRootDestinationsPreserveProject() throws {
+        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+        let library = CodexLibrary(key: key)
+        let project = CodexProject(id: "work", name: "Workshop", roots: [
+            .init(path: "/example/a"), .init(path: "/example/b"), .init(path: "/")])
+        let row = library.sidebarRow(project)
+        XCTAssertNil(row.draft)
+        let choices = library.destinations(project, row: row)
+        XCTAssertEqual(choices.count, 2)
+        for (choice, root) in zip(choices, project.roots) {
+            let target = try XCTUnwrap(library.resolve(try XCTUnwrap(choice.draft)))
+            XCTAssertEqual(target.cwd, root.path)
+            XCTAssertEqual(target.newProject, project.id)
+        }
+    }
 }

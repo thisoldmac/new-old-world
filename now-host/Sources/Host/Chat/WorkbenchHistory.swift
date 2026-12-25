@@ -3,6 +3,37 @@ import Foundation
 /// Filter before slicing into wire rows. Never dump arbitrary app-server items,
 /// reasoning, raw tool arguments or environment variables into chat history.
 enum WorkbenchHistory {
+    static func setup(target: CodexTarget?, machine: String, project: ChatProjectRecord?,
+                      status: ProjectStatus?, tools: [String]) -> [ChatTranscriptRow] {
+        var lines = ["Target: " + machine]
+        if let target {
+            lines += ["Codex workspace", target.cwd,
+                      target.isDraft ? "New thread. Tools negotiated at start."
+                        : "Existing thread. Confirm tools with its owner."]
+        } else {
+            lines.append("NOW Chat: " + (project?.name ?? "No project"))
+            if let status {
+                lines += ["Home: " + status.home.rawValue + "   Revision: " + String(status.revision),
+                          "Guest copy: " + status.guestState.rawValue]
+            } else { lines.append("No linked code project") }
+        }
+        let compiler = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":").contains {
+            FileManager.default.isExecutableFile(atPath: String($0) + "/powerpc-apple-macos-gcc")
+        } == true
+        lines.append(compiler ? "Retro68 compiler on host PATH" : "Retro68 not on host PATH. Check workspace.")
+        let names = tools.filter { $0.contains("development") || $0.contains("launch") ||
+            $0.contains("upload") || $0.contains("capture") || $0.contains("projects") }
+        lines.append("Build catalog (subject to access)")
+        lines.append(names.isEmpty ? "No development tools advertised" :
+            names.map(ChatToolSession.toolLabel).joined(separator: ", "))
+        return lines.flatMap { CodexTarget.lines($0, kind: "model") }
+    }
+
+    private static func matches(_ text: String, query: String) -> String {
+        text.components(separatedBy: .newlines)
+            .filter { $0.localizedCaseInsensitiveContains(query) }.joined(separator: "\n")
+    }
+
     static func codex(_ data: Data, view: ChatHistory.View, query: String?) throws -> [ChatTranscriptRow] {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]] else {
             throw CodexTarget.unavailable
@@ -25,7 +56,7 @@ enum WorkbenchHistory {
                         text = item["text"] as? String
                     }
                     if let text, let query, text.localizedCaseInsensitiveContains(query) {
-                        add(text, kind: type == "userMessage" ? "person" : "model")
+                        add(matches(text, query: query), kind: type == "userMessage" ? "person" : "model")
                     }
                     continue
                 }
@@ -44,6 +75,7 @@ enum WorkbenchHistory {
                     }
                 } else if view == .output, type == "commandExecution" {
                     add(item["cwd"] as? String ?? "")
+                    if let ms = item["durationMs"] as? Int { add("Duration: \(ms) ms") }
                     add(item["command"] as? String ?? "Command unavailable")
                     add(item["aggregatedOutput"] as? String ?? "No output recorded", kind: "model")
                     if let summary { add(summary.text) }
@@ -57,7 +89,7 @@ enum WorkbenchHistory {
                       query: String?) -> [ChatTranscriptRow] {
         transcript.rows.flatMap { row -> [ChatTranscriptRow] in
             if view == .search, let query, row.text.localizedCaseInsensitiveContains(query) {
-                return CodexTarget.lines(row.text, kind: row.kind.rawValue)
+                return CodexTarget.lines(matches(row.text, query: query), kind: row.kind.rawValue)
             }
             guard row.kind == .tool, view == .work || view == .output else { return [] }
             let label = row.toolName ?? "Tool"

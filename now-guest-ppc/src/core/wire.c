@@ -3504,6 +3504,11 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
     if (encode_chat_prompt(prompt, err, cap)) return -1;
     now_json_escape(ref, esc_ref, sizeof esc_ref);
     ++g.offer_seq;
+    unsigned long seconds;
+    char submission[48];
+    GetDateTime(&seconds);
+    snprintf(submission, sizeof submission, "%lx-%lx-%lx", seconds,
+             (unsigned long)TickCount(), (unsigned long)g.offer_seq);
     /* Whole frames rather than one assembled in pieces: the wire
        conformance reader matches a message against a SINGLE snprintf,
        and a frame stitched from fragments is the shape it cannot check
@@ -3512,22 +3517,22 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
         char esc_model[64];
         now_json_escape(model, esc_model, sizeof esc_model);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"submission\":\"%s\","
                  "\"mode\":\"build\",\"modelRef\":\"%s\",\"codexMode\":\"%s\",\"effort\":\"%s\",\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, esc_model, mode, effort, g_chat_escaped_prompt);
+                 g.offer_seq, esc_ref, submission, esc_model, mode, effort, g_chat_escaped_prompt);
     } else if (mode != NULL && mode[0] != '\0') {
         char esc_mode[16];
 
         now_json_escape(mode, esc_mode, sizeof esc_mode);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"submission\":\"%s\","
                  "\"mode\":\"%s\",\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, esc_mode, g_chat_escaped_prompt);
+                 g.offer_seq, esc_ref, submission, esc_mode, g_chat_escaped_prompt);
     } else {
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"submission\":\"%s\","
                  "\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, g_chat_escaped_prompt);
+                 g.offer_seq, esc_ref, submission, g_chat_escaped_prompt);
     }
     if (cloud_send(g_chat_frame, err, cap) != 0) {
         return -1;
