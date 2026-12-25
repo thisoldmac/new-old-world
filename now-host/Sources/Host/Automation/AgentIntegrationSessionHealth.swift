@@ -956,6 +956,14 @@ final class AgentIntegrationHostAdapter {
         streamControl.stop()
     }
 
+    var connectionsModel: (() -> ConnectionsModel?)?
+
+    func installAndRelaunch(selector: String?) async -> AgentIntegrationInstallAndRelaunchResult {
+        if let denial = addressingRefusal(selector) { return .unavailable(denial) }
+        guard let model = connectionsModel?() else { return .hostUnavailable }
+        return await model.installAndRelaunchForAgent()
+    }
+
     /// Ends the file transfer in flight, either direction. The lane's own
     /// reasoning — and why the answer says `asked` rather than `cancelled` —
     /// lives in `AgentIntegrationTransferControl`.

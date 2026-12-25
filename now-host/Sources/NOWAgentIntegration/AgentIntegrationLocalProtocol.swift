@@ -126,6 +126,7 @@ public struct AgentIntegrationLocalRequest: Codable, Equatable, Sendable {
         /// transfer wide across BOTH directions, so folding it into the
         /// download would leave an upload with nothing that can end it.
         case transferCancel = "transfer_cancel"
+        case installAndRelaunch = "install_and_relaunch"
         /// The last lines of the guest's log for this launch.
         case guestLogTail = "guest_log_tail"
         /// The last lines of THIS Mac's own log for this launch.
@@ -832,6 +833,9 @@ public struct AgentIntegrationLocalRequest: Codable, Equatable, Sendable {
     public static func transferCancel(requestID: UUID = UUID()) -> Self {
         projected(.transferCancel, requestID: requestID)
     }
+    public static func installAndRelaunch(requestID: UUID = UUID()) -> Self {
+        projected(.installAndRelaunch, requestID: requestID)
+    }
 
     /// #9 — lines of the guest's log for this launch, paged off the ring
     /// by the host side however many `tail` round trips that takes.
@@ -1099,6 +1103,7 @@ public enum AgentIntegrationLocalResult: Equatable, Sendable {
     case bringToFront(AgentIntegrationFrontResult)
     case guestFileMutation(AgentIntegrationGuestFileMutationResult)
     case transferCancel(AgentIntegrationTransferCancelResult)
+    case installAndRelaunch(AgentIntegrationInstallAndRelaunchResult)
     /* Three capabilities, one payload type: their verbs' declared output is
        the same `x-rowArray` shape, so this side does not invent three. The
        CASES stay distinct — a caller must be able to tell a catalog search
@@ -1206,6 +1211,8 @@ public struct AgentIntegrationLocalResponse: Codable, Equatable, Sendable {
         AgentIntegrationGuestFileMutationResult? = nil
     public var transferCancelResult:
         AgentIntegrationTransferCancelResult? = nil
+    public var installAndRelaunchResult:
+        AgentIntegrationInstallAndRelaunchResult? = nil
     public var guestLogTailResult:
         AgentIntegrationGuestLogRetrievalResult? = nil
     public var hostLogTailResult:
@@ -1562,6 +1569,14 @@ public struct AgentIntegrationLocalResponse: Codable, Equatable, Sendable {
 
     public init(
         requestID: UUID,
+        installAndRelaunchResult: AgentIntegrationInstallAndRelaunchResult
+    ) {
+        self.init(empty: requestID)
+        self.installAndRelaunchResult = installAndRelaunchResult
+    }
+
+    public init(
+        requestID: UUID,
         guestLogTailResult: AgentIntegrationGuestLogRetrievalResult
     ) {
         self.init(empty: requestID)
@@ -1729,7 +1744,7 @@ public enum AgentIntegrationLocalCodec {
     static let projectedResultKeys: Set<String> = [
         "censusResult", "softwareInventoryResult",
         "guestFileDownloadResult", "bringToFrontResult",
-        "guestFileMutationResult", "transferCancelResult",
+        "guestFileMutationResult", "transferCancelResult", "installAndRelaunchResult",
         "guestLogTailResult", "hostLogTailResult",
         "machineFactsResult",
         "developmentEnvironmentResult",
@@ -2312,7 +2327,7 @@ public enum AgentIntegrationLocalCodec {
                 }
             }
             expectedKeys = mutationKeys
-        case .transferCancel, .machineFacts, .developmentEnvironment,
+        case .installAndRelaunch, .transferCancel, .machineFacts, .developmentEnvironment,
              .catalogSearch:
             /* Three operations that say only their own name. Grouped
                because they are the same request, not because they are the

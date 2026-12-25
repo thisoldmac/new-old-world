@@ -32,6 +32,14 @@ probe. Do not call it prophylactically; each domain tool settles its own live
 availability. Trust a capability result over assumptions about the guest type
 or build.
 
+## Guest updates
+
+Use `now_install_and_relaunch` only when the user asks to install and
+relaunch the guest app. Target the intended guest explicitly. Full Access
+allows this without a host prompt. The guest loses unsaved drafts and
+keeps the previous application in Trash. If the call is interrupted,
+check `now_list_machines` for the new session and build before retrying.
+
 ## Use the evidence ladder
 
 Choose the highest semantic source that answers the question:

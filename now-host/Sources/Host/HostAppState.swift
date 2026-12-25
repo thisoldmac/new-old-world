@@ -355,6 +355,9 @@ final class HostAppState: ObservableObject {
            MCP's transport controls before anyone opens MCP. The runtimes
            remain module-owned; this only admits both eager services. */
         defer {
+            integration.connectionsModel = { [weak self] in
+                self?.moduleRuntime(for: "settings", as: SettingsHostModuleRuntime.self)?.model
+            }
             _ = moduleRuntime(for: "chat", as: ChatHostModuleRuntime.self)
             _ = moduleRuntime(for: "mcp", as: MCPHostModuleRuntime.self)
         }

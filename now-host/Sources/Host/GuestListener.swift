@@ -969,7 +969,7 @@ final class GuestListener: ObservableObject {
         activeKey == key && sessions[key]?.updateRelaunch == true
     }
 
-    /// The host-side human update action. It addresses the active session
+    /// Shared Connections and Full Access update action. It addresses the active session
     /// explicitly and never turns an unknown/current/older artifact into an
     /// install. The guest binds the command back to the exact offer before
     /// it accepts any bytes.

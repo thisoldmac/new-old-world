@@ -134,6 +134,7 @@ public protocol AgentIntegrationClient: Sendable {
     /// transfer" is never ambiguous — and the transfer id the wire message
     /// carries is this host's own, never a caller's to hold.
     func cancelTransfer() async -> AgentIntegrationTransferCancelResult
+    func installAndRelaunch() async -> AgentIntegrationInstallAndRelaunchResult
     /// Move, trash, restore or create one item beneath `guestRoot`. Four
     /// intentions on one method because they are one lane: they share the
     /// path space, the one `file.result` code vocabulary and one
@@ -430,6 +431,11 @@ extension AgentIntegrationClient {
     /// quiet.
     public func cancelTransfer() async
         -> AgentIntegrationTransferCancelResult {
+        .hostUnavailable
+    }
+
+    public func installAndRelaunch() async
+        -> AgentIntegrationInstallAndRelaunchResult {
         .hostUnavailable
     }
 

@@ -7,6 +7,14 @@ search:
 
 # Open issues
 
+## Connector guest updates
+
+Full Access agents can request Install and Relaunch for the catalog
+application. A successful receipt identifies the new session and build.
+The host panel installed the composer build on a PowerBook G3 and the
+project picker appeared after reconnect. A connector-initiated install
+on physical hardware remains unverified.
+
 ## New Chat destinations (2026-12-24)
 
 Choose Codex or NOW Chat above the thread list. Claude is disabled.

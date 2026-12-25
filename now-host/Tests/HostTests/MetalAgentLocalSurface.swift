@@ -270,7 +270,7 @@ final class MetalAgentLocalSurface {
                 unserved everywhere — so a gate that let one through would
                 be measuring nothing. */
              .census, .softwareInventory, .guestFileDownload,
-             .bringToFront, .guestFileMutation, .transferCancel,
+             .bringToFront, .guestFileMutation, .transferCancel, .installAndRelaunch,
              .guestLogTail,
              /* And the HOST's own log, refused here for a reason unlike
                 every neighbour's: it is served on the real host and reads

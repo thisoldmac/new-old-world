@@ -140,6 +140,10 @@ struct HostAgentIntegrationClient: AgentIntegrationClient {
         return await adapter.cancelTransfer()
     }
 
+    func installAndRelaunch() async -> AgentIntegrationInstallAndRelaunchResult {
+        await adapter.installAndRelaunch(selector: selector)
+    }
+
     // MARK: - Guest files
 
     func guestFilesCapabilities() async

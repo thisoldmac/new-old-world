@@ -173,11 +173,16 @@ distinguishes exact development builds within that release.
 
 ## Trust boundary
 
-SHA-256 is integrity, not signing. Every generated manifest currently says
-`signed: false`; the guest labels the offer unsigned and requires an explicit
-human confirmation. That confirmation may be the guest Connections button or
-one of the host Connections page's separate application/Extension replacement
-buttons. The latter sends `hostApproved:true`; absent or false remains refused.
+SHA-256 checks integrity. Current manifests report `signed: false`.
+The guest Connections button confirms the install locally. The host may
+send `hostApproved:true` from its Connections buttons or through
+`now_install_and_relaunch` on a Full Access guest. The connector needs
+no additional button press. It can only install and relaunch the validated
+catalog application and leaves the previous copy in Trash. It verifies
+the machine, changed session and complete build ID before reporting success.
+An interrupted call can leave the install running. Check the roster before
+retrying. The connector cannot replace the Extension or supply a path.
+
 This is an application-level authorization on the trusted-LAN wire, not proof
 of who sent a frame: a hostile raw peer can forge it because the protocol is
 plaintext and unauthenticated. A future release-signing design needs a pinned

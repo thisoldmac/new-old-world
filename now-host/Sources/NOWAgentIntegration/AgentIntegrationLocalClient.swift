@@ -301,6 +301,8 @@ public struct AgentIntegrationLocalClient: Sendable {
                 "A capture request says which of its three shapes it is")
         case .transferCancel:
             return try await send(.transferCancel())
+        case .installAndRelaunch:
+            return try await send(.installAndRelaunch())
         case .machineFacts:
             return try await send(.machineFacts())
         case .developmentEnvironment:
@@ -495,6 +497,16 @@ public struct AgentIntegrationLocalClient: Sendable {
         guard let result = response.transferCancelResult else {
             throw AgentIntegrationLocalTransportError.invalidMessage(
                 "Local response had no transfer cancel result")
+        }
+        return result
+    }
+
+    public func installAndRelaunch() async throws
+        -> AgentIntegrationInstallAndRelaunchResult {
+        let response = try await send(.installAndRelaunch())
+        guard let result = response.installAndRelaunchResult else {
+            throw AgentIntegrationLocalTransportError.invalidMessage(
+                "Local response had no install and relaunch result")
         }
         return result
     }
@@ -786,6 +798,8 @@ public struct AgentIntegrationLocalClient: Sendable {
                    guest's `tail` for as long as the ask is deep, inside
                    its own 90 s walk bound. */
                 timeout = guestLogReceiveTimeout
+            case .installAndRelaunch:
+                timeout = AgentIntegrationInstallReceipt.waitSeconds + 10
             case .bringToFront, .guestFileMutation,
                  .transferCancel, .machineFacts,
                  .revealItem:

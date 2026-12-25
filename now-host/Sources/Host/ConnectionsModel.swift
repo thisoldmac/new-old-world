@@ -678,6 +678,7 @@ final class ConnectionsModel: ObservableObject {
                        relaunch: Bool = false) {
         guard let guest = row.key else { return }
         let key = UpdateKey(guest: guest, component: component)
+        guard !pendingUpdates.contains(key) else { return }
         pendingUpdates.insert(key)
         updateNotices[key] = "Downloading and installing…"
         /* Recorded before the request leaves, from the offer this row is
@@ -939,5 +940,47 @@ final class ConnectionsModel: ObservableObject {
         {
             ended.removeValue(forKey: oldest.key)
         }
+    }
+}
+
+extension ConnectionsModel {
+    /// Share the panel's transfer, cancellation, rollback and activation tracking.
+    /// Only a fresh hello can prove activation, even after update.result.
+    func installAndRelaunchForAgent() async -> AgentIntegrationInstallAndRelaunchResult {
+        guard let row = snapshot.driving, let key = row.key,
+              listener.activeKey == key else { return .guestUnavailable }
+        guard listener.health?.guestAgentAccess == .fullAccess else {
+            return .refused(.init(code: "full-access-required",
+                message: "Install and Relaunch requires Full Access.", reach: .notSent))
+        }
+        guard supportsUpdateRelaunch(for: row) else {
+            return .refused(.init(code: "relaunch-unavailable",
+                message: "This guest requires a manual relaunch.", reach: .notSent))
+        }
+        guard pendingUpdates.isEmpty, !isAwaitingRelaunch(for: row, component: .application) else {
+            return .refused(.init(code: "update-pending",
+                message: "An update is already pending.", reach: .notSent))
+        }
+        guard case .replacement(let offer) = updateAvailability(for: row, component: .application) else {
+            return .refused(.init(code: "not-available",
+                message: "No different validated application build is available.", reach: .notSent))
+        }
+        installUpdate(for: row, component: .application, relaunch: true)
+        let deadline = ProcessInfo.processInfo.systemUptime + AgentIntegrationInstallReceipt.waitSeconds
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if let next = listener.guests.first(where: { $0.id == key.machine && $0.key != key }),
+               next.build == offer.build {
+                return .completed(.init(build: offer.build, sessionID: next.key.text))
+            }
+            if !isAwaitingRelaunch(for: row, component: .application) {
+                return .refused(.init(code: "update-failed",
+                    message: updateNotice(for: row, component: .application)
+                        ?? "Installation could not be verified. Check the guest before retrying."))
+            }
+            do { try await Task.sleep(nanoseconds: 100_000_000) }
+            catch { break }
+        }
+        return .refused(.init(code: "relaunch-unverified",
+            message: "No verified reconnect. Check the guest before retrying."))
     }
 }

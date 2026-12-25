@@ -6476,8 +6476,9 @@ components:
           hostApproved:
             type: boolean
             description: >
-              The native host emits true only after a person presses its
-              install button. It permits today's unsigned development
+              The host emits true after local install confirmation or an
+              explicitly requested Full Access agent install and relaunch
+              of the validated catalog application. It permits today's unsigned development
               artifact to take the same path as confirmation in the guest
               Connections page. Omitted or false remains inspect-only/refused.
               This is product authorization, not authentication: the trusted-

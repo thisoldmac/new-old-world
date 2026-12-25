@@ -244,6 +244,7 @@ public enum AgentIntegrationCapabilityNames {
     /// on this surface it is load-bearing for a second reason — it is what
     /// makes "the frame after you asked" a thing a caller can be promised.
     public static let streamRefresh = "stream.refresh"
+    public static let updateCommand = "update"
     public static let launchCommand = "launch"
     /// `launch`'s read-only twin: show one item in the guest's own Finder.
     /// A COMMAND rather than a message family — the ledger resolves it
@@ -417,7 +418,7 @@ public enum AgentIntegrationCapabilityNames {
         processList, processQuit, processFront, softwareList, fileList,
         fileGet, filePut, fileCancel, fileMove, fileTrash, fileRestore,
         fileMkdir, censusRequest, captureRequest, streamStart, streamStop,
-        streamRefresh, launchCommand, revealCommand, catsearchCommand,
+        streamRefresh, updateCommand, launchCommand, revealCommand, catsearchCommand,
         gestaltCommand, developmentCommand, developmentProjectCommand,
         developmentStageCommand, developmentBuildCommand,
         developmentRunCommand, developmentTestCommand, tailCommand,

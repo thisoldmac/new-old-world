@@ -117,6 +117,12 @@ credentials or prove that an MCP client can reach the host.
   locating a helper executable.
 - Read the recent call record after an agent action.
 
+With Full Access, ask your agent to install and relaunch the PowerPC
+guest. Save drafts first. The `now_install_and_relaunch` tool uses the
+host's validated application catalog without a second confirmation.
+Development builds can be unsigned. The previous app stays in Trash.
+Success means the same Mac reconnected with the offered build.
+
 ## Safety, consent, and privacy
 
 Global transport availability, HTTP authentication, and per-machine grants
@@ -141,10 +147,10 @@ and [MCP coverage](../../../mcp-coverage.md).
 
 <!-- derived-doc v1
 sources: now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift now-host/Sources/Host/AgentCompanionModel.swift docs/mcp-coverage.md scripts/docs-source-group tools/docs-gate
-sources-sha1: 715c9810d74219685dcc4795b93a367632d5ffce
+sources-sha1: 414a829dd238daa5af0492e804c435b052407ea9
 
-sources-sha1: 715c9810d74219685dcc4795b93a367632d5ffce
-derive mcp-catalog sha256=0ba13827bca56a75d20d341f2455f7a8a90118af7b0e962864459ae1221bf6cb lines=3
+sources-sha1: 414a829dd238daa5af0492e804c435b052407ea9
+derive mcp-catalog sha256=1bdf44d465d6e81f40ee7866565e0dd5199c7d9a932c5b2591a2474a861cbc9f lines=3
     scripts/docs-source-group mcp
 rederived: pending
 rederived: 2026-08-09T16:22:15-0400 9034e3eb sources, mcp-catalog 3->3
@@ -394,4 +400,5 @@ rederived: 2026-12-24T21:56:13-0500 68b3ba11 sources, sources
 rederived: 2026-12-24T21:57:27-0500 68b3ba11 sources, sources
 rederived: 2026-12-24T22:17:58-0500 fe29362e sources, sources
 rederived: 2026-12-24T22:48:24-0500 36646dae sources, sources
+rederived: 2026-12-24T23:04:12-0500 20a39362 sources, sources, mcp-catalog 3->3
 -->

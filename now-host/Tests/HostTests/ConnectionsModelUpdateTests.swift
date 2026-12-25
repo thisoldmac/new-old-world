@@ -94,6 +94,65 @@ final class ConnectionsModelUpdateTests: XCTestCase {
     }
 
     @MainActor
+    func testAgentRequiresFullAccessAndExactSuccessor() async throws {
+        let (listener, guest, model) = try await connectedRig(relaunch: true)
+        defer { listener.stop() }
+        let row = try XCTUnwrap(model.snapshot.driving)
+        try guest.send(.agentAccess(.init(agent: .readOnly)))
+        try await waitUntil("read only") { listener.health?.guestAgentAccess == .readOnly }
+        guest.onMessage = { message in
+            if case .commandRequest = message { XCTFail("read-only install was sent") }
+        }
+        guard case .refused(let denial) = await model.installAndRelaunchForAgent() else {
+            return XCTFail("read-only guest allowed an installation")
+        }
+        XCTAssertEqual(denial.code, "full-access-required")
+        try guest.send(.agentAccess(.init(agent: .fullAccess)))
+        try await waitUntil("full access") { listener.health?.guestAgentAccess == .fullAccess }
+        guest.onMessage = { message in
+            guard case .commandRequest(let command) = message else { return }
+            XCTAssertEqual(command.args?["component"], .text("application"))
+            XCTAssertEqual(command.args?["relaunch"], .flag(true))
+            XCTAssertEqual(command.args?["hostApproved"], .flag(true))
+            try? guest.send(.commandResult(.init(id: command.id, ok: true)))
+            try? guest.send(.updateResult(.init(id: 1, component: "application",
+                ok: true, action: "relaunch", code: nil, reason: nil)))
+        }
+        let install = Task { await model.installAndRelaunchForAgent() }
+        defer { install.cancel() }
+        try await waitUntil("waiting for reconnect") {
+            model.isAwaitingRelaunch(for: row, component: .application)
+                && !model.updateIsPending(for: row, component: .application)
+        }
+        guard case .refused(let busy) = await model.installAndRelaunchForAgent() else {
+            return XCTFail("duplicate update was accepted")
+        }
+        XCTAssertEqual(busy.code, "update-pending")
+        guest.connection.cancel()
+        try await waitUntil("old session gone") { listener.activeKey == nil }
+        for build in [String(Self.newBuild.prefix(12)) + String(repeating: "c", count: 52),
+                      Self.newBuild] {
+            let next = FakeGuest(port: try XCTUnwrap(listener.boundPort))
+            next.start()
+            try next.send(.hello(.init(contract: Contract.revision, side: "guest",
+                version: "0.2.0", build: build, name: "PowerBook 1400c",
+                os: "9.1", chunk: 8192)))
+            try await waitUntil("connected") { listener.activeKey != nil }
+            if build == Self.newBuild {
+                guard case .completed(let receipt) = await install.value else {
+                    return XCTFail("missing reconnect receipt")
+                }
+                XCTAssertEqual(receipt.build, Self.newBuild)
+                XCTAssertEqual(receipt.sessionID, listener.activeKey?.text)
+            } else {
+                try await Task.sleep(nanoseconds: 250_000_000)
+            }
+            next.connection.cancel()
+            try await waitUntil("disconnected") { listener.activeKey == nil }
+        }
+    }
+
+    @MainActor
     func testOldGuestRefusesAutomaticInstallBeforeSending() async throws {
         let (listener, guest, model) = try await connectedRig()
         defer { guest.connection.cancel(); listener.stop() }

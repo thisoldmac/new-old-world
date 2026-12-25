@@ -387,6 +387,10 @@ public final class AgentIntegrationLocalServer: @unchecked Sendable {
                 response = .init(
                     requestID: request.requestID,
                     transferCancelResult: result)
+            case .installAndRelaunch(let result):
+                response = .init(
+                    requestID: request.requestID,
+                    installAndRelaunchResult: result)
             case .guestLogTail(let result):
                 response = .init(
                     requestID: request.requestID,
