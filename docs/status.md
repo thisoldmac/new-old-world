@@ -18,6 +18,16 @@ has host test coverage. It still needs a two-machine hardware run.
 The [open issues ledger](open-issues.md) separates this from the
 unresolved wireless outages and from connector-initiated installation.
 
+On a private Mac OS 9.1 mac99 clone at 800 × 600, guest `fab79141908d`
+and active Extension `83cdac8f0317` answered all 14 census probes.
+The Workshop and independent worker both responded afterward. Across
+six fresh connections to the test listener, the same guest and resident
+answered a command and an overview census each time. Finder shut down
+cleanly. An earlier staging attempt at 1600 × 1200 failed the HFS
+clean-volume check and was discarded. The cause is unknown. These
+checks exercise the guest wire, not physical wireless recovery or
+multiple Macs reconnecting to the shipping host.
+
 ## 2026-08-20 — HTTP is NOW's only MCP transport
 
 Streamable HTTP now stands on its own conformance, listener, authentication,
