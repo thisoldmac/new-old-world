@@ -25,6 +25,19 @@ final class CodexReview {
     private var pending: ChatStatus?
     private var reply: CheckedContinuation<Bool, Never>?
     private var stopped = false
+    private var question: CodexQuestion?
+    private var response: CheckedContinuation<String?, Never>?
+
+    func ask(_ item: CodexQuestion) async -> String? {
+        guard !stopped, pending == nil else { return nil }
+        return await withCheckedContinuation { continuation in
+            question = item
+            response = continuation
+            pending = ChatStatus(id: request, text: "Waiting for your answer", question: item.prompt,
+                allowRef: "q" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
+            present()
+        }
+    }
 
     init(request: Int, desktop: DesktopChoice = DesktopChoice(),
          automaticDesktop: @escaping () -> Bool = { false },
@@ -59,15 +72,24 @@ final class CodexReview {
 
     func present() { if let pending { deliver(pending) } }
 
-    func answer(_ ref: String) -> Bool {
+    func answer(_ ref: String, text: String? = nil) -> Bool {
         guard let pending, ref == pending.allowRef || ref == pending.denyRef else { return false }
+        if let question, ref == pending.allowRef {
+            guard let text, let value = question.resolve(text) else { return false }
+            finish(false, value: value)
+            return true
+        }
+        guard text == nil else { return false }
         finish(ref == pending.allowRef)
         return true
     }
 
     func stop() { stopped = true; finish(false) }
 
-    private func finish(_ allowed: Bool) {
+    private func finish(_ allowed: Bool, value: String? = nil) {
+        question = nil
+        response?.resume(returning: value)
+        response = nil
         pending = nil
         reply?.resume(returning: allowed)
         reply = nil

@@ -863,6 +863,7 @@ struct ChatRoster: Codable, Equatable, Sendable {
 }
 
 struct ChatOpen: Codable, Equatable, Sendable {
+    var answer: String?
     var id: Int
     var action: String?
     var name: String?
@@ -871,6 +872,9 @@ struct ChatOpen: Codable, Equatable, Sendable {
 }
 
 struct ChatHistory: Codable, Equatable, Sendable {
+    enum View: String, Codable, Sendable { case conversation, work, changes, output, search }
+    var view: View?
+    var query: String?
     var id: Int
     /// Rows already received, counted from the END of the transcript.
     var cursor: Int? = nil
@@ -960,6 +964,7 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// One transient line of what the model is doing; also the
     /// family's keep-alive. Empty clears.
     var text: String
+    var question: String?
     var approval: String? = nil
     var allowRef: String? = nil
     var denyRef: String? = nil

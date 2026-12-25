@@ -3900,6 +3900,10 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        question:
+          type: string
+          maxLength: 768
+          description: Non-secret question and numbered choices. Reply via chat.open answer and the one-use allowRef or decline via denyRef. Never treat as permission.
         followUp:
           enum: [steer, queue]
           description: Available input action on the active or rejoined turn.
@@ -4207,6 +4211,10 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.open }
+        answer:
+          type: string
+          maxLength: 512
+          description: Answer for an active question only. A choice number selects its displayed label. Never authorizes an approval or switches threads.
         action:
           enum: [pin, unpin, archive, rename]
           description: Manage a visible authorized Codex thread without changing selection. Omit for ordinary opens.
@@ -4242,6 +4250,13 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.history }
+        view:
+          enum: [conversation, work, changes, output, search]
+          description: Optional read-only filtered transcript. Pages count backwards within this view. Old clients omit this field.
+        query:
+          type: string
+          maxLength: 80
+          description: Literal case-insensitive search within the current authorized conversation.
         id: { type: integer }
         cursor:
           type: integer

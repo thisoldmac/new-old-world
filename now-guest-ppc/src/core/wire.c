@@ -3651,6 +3651,31 @@ int now_wire_chat_open(const char *ref, char *err, long cap)
     return chat_ask_begin(json, kChatAnswerResult, err, cap);
 }
 
+int now_wire_chat_reply(const char *ref, const char *answer, char *err, long cap)
+{
+    char escaped[64];
+    if (!answer) return now_wire_chat_switch(ref, true, err, cap);
+    if (encode_chat_prompt(answer, err, cap)) return -1;
+    now_json_escape(ref, escaped, sizeof escaped);
+    ++g.offer_seq;
+    snprintf(g_chat_frame, sizeof g_chat_frame,
+             "{\"type\":\"chat.open\",\"id\":%ld,\"ref\":\"%s\",\"background\":true,\"answer\":\"%s\"}",
+             g.offer_seq, escaped, g_chat_escaped_prompt);
+    if (chat_ask_begin(g_chat_frame, kChatAnswerSwitch, err, cap)) return -1;
+    g_open_directory = true;
+    return 0;
+}
+
+int now_wire_chat_view(long cursor, const char *view, const char *query, char *err, long cap)
+{
+    if (encode_chat_prompt(query, err, cap)) return -1;
+    ++g.offer_seq;
+    snprintf(g_chat_frame, sizeof g_chat_frame,
+             "{\"type\":\"chat.history\",\"id\":%ld,\"cursor\":%ld,\"view\":\"%s\",\"query\":\"%s\"}",
+             g.offer_seq, cursor, view, g_chat_escaped_prompt);
+    return chat_ask_begin(g_chat_frame, kChatAnswerTranscript, err, cap);
+}
+
 int now_wire_chat_history(long cursor, char *err, long cap)
 {
     char json[96];

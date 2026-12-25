@@ -1131,6 +1131,16 @@ final class ChatWireService: ObservableObject {
     private func serveOpen(_ request: ChatOpen, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if let text = request.answer {
+            let ok = request.action == nil && opened == key && handoff?.selection.flatMap { target in
+                jobs[target.id].map { job in
+                    active[key]?.requestID == job.request && job.review.answer(request.ref, text: text)
+                }
+            } == true
+            asker.send(.chatResult(ChatResult(id: request.id, ok: ok,
+                code: ok ? nil : "busy", message: ok ? nil : "Check the question and choice.")))
+            return
+        }
         if request.action != nil {
             Task {
                 do {
@@ -1210,6 +1220,10 @@ final class ChatWireService: ObservableObject {
     private func serveHistory(_ request: ChatHistory, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if request.view == .search && !(1...80).contains(request.query?.count ?? 0) {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error", message: "Enter 1 to 80 characters.")))
+            return
+        }
         if opened == key, let grant = handoff, grant.key == key {
             Task {
                 do {
@@ -1234,6 +1248,11 @@ final class ChatWireService: ObservableObject {
         /* Counted from the END: the newest page first, older pages by
            asking again. That is what makes an open cheap on a machine
            that can hold 300 lines of a transcript with thousands. */
+        if let view = request.view, view != .conversation {
+            let filtered = WorkbenchHistory.saved(transcript, view: view, query: request.query)
+            asker.send(.chatTranscript(CodexTarget.page(filtered, request: request)))
+            return
+        }
         let rows = transcript.rows
         let taken = min(max(0, request.cursor ?? 0), rows.count)
         let end = rows.count - taken

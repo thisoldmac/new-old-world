@@ -302,6 +302,7 @@ final class GuestWireConformanceTests: XCTestCase {
     /// template. A new dynamic enum field must become an explicit entry.
     private static let enumFieldPlaceholders: [String: [String: String]] = [
         "chat.send": ["followUp": "steer"],
+        "chat.history": ["view": "work"],
         "continuity.keyReport": [
             "state": "queued",
             "reason": "malformed",

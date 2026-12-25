@@ -539,6 +539,8 @@ int now_wire_chat_manage(const char *ref, const char *action, const char *name,
 int now_wire_chat_chats(long cursor, char *err, long cap);
 int now_wire_chat_switch(const char *ref, Boolean directory, char *err, long cap);
 int now_wire_chat_open(const char *ref, char *err, long cap);
+int now_wire_chat_reply(const char *ref, const char *answer, char *err, long cap);
+int now_wire_chat_view(long cursor, const char *view, const char *query, char *err, long cap);
 int now_wire_chat_history(long cursor, char *err, long cap);
 int now_wire_chat_projects(long cursor, Boolean codex, char *err, long cap);
 /* The loadable-skills catalogue; a row's command is what a person
