@@ -3478,8 +3478,23 @@ static void chat_turn_begin(void)
     g_chat.quiet_deadline = TickCount() + kChatQuietTimeoutTicks;
 }
 
+static int send_chat_turn(const char *ref, const char *prompt, const char *model,
+                          const char *mode, char *err, long cap);
+
 int now_wire_chat_send_mode(const char *ref, const char *prompt,
                             const char *mode, char *err, long cap)
+{
+    return send_chat_turn(ref, prompt, NULL, mode, err, cap);
+}
+
+int now_wire_codex_send(const char *ref, const char *prompt, const char *model,
+                         const char *mode, char *err, long cap)
+{
+    return send_chat_turn(ref, prompt, model, mode, err, cap);
+}
+
+static int send_chat_turn(const char *ref, const char *prompt, const char *model,
+                          const char *mode, char *err, long cap)
 {
     char esc_ref[64];
     if (g_chat.pending) {
@@ -3489,11 +3504,18 @@ int now_wire_chat_send_mode(const char *ref, const char *prompt,
     if (encode_chat_prompt(prompt, err, cap)) return -1;
     now_json_escape(ref, esc_ref, sizeof esc_ref);
     ++g.offer_seq;
-    /* Two whole frames rather than one assembled in pieces: the wire
+    /* Whole frames rather than one assembled in pieces: the wire
        conformance reader matches a message against a SINGLE snprintf,
        and a frame stitched from fragments is the shape it cannot check
        (see AGENTS.md > Testing). */
-    if (mode != NULL && mode[0] != '\0') {
+    if (model != NULL) {
+        char esc_model[64];
+        now_json_escape(model, esc_model, sizeof esc_model);
+        snprintf(g_chat_frame, sizeof g_chat_frame,
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
+                 "\"mode\":\"build\",\"modelRef\":\"%s\",\"codexMode\":\"%s\",\"prompt\":\"%s\"}",
+                 g.offer_seq, esc_ref, esc_model, mode, g_chat_escaped_prompt);
+    } else if (mode != NULL && mode[0] != '\0') {
         char esc_mode[16];
 
         now_json_escape(mode, esc_mode, sizeof esc_mode);

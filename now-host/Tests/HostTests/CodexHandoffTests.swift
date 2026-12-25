@@ -62,17 +62,9 @@ final class CodexHandoffTests: XCTestCase {
 
     @MainActor
     func testApprovalRoundTripAndSessionModes() async throws {
-        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
-        let library = CodexLibrary(key: key)
-        let reader = CodexAppServerClient(transport: ScriptedCodexTransport())
-        XCTAssertFalse(library.canNavigate("full"))
-        for action in ["modes", "auto", "modes", "bypass"] {
-            try await library.navigate(action, reader: reader)
-        }
-        XCTAssertEqual(library.mode.reviewer, "auto_review")
-        try await library.navigate("full", reader: reader)
-        XCTAssertEqual(library.mode.sandbox, "dangerFullAccess")
-        XCTAssertEqual(CodexLibrary(key: key).mode.policy, "on-request")
+        XCTAssertEqual(CodexMode.auto.reviewer, "auto_review")
+        XCTAssertEqual(CodexMode.bypass.sandbox, "dangerFullAccess")
+        XCTAssertEqual(CodexMode.ask.policy, "on-request")
 
         var sent: ChatStatus?
         let review = CodexReview(request: 12) { sent = $0 }
@@ -111,6 +103,19 @@ final class CodexHandoffTests: XCTestCase {
         }
         await fulfillment(of: [ready], timeout: 1)
         await client.stopServer()
+    }
+
+    func testOwnerReplyMatchesOnlyOurClientMessage() throws {
+        func turn(_ client: String, _ text: String) -> [String: Any] {
+            ["status": "completed", "items": [
+                ["type": "userMessage", "clientId": client],
+                ["type": "agentMessage", "phase": "commentary", "text": "progress"],
+                ["type": "agentMessage", "phase": "final_answer", "text": text]
+            ]]
+        }
+        let page = try CodexJSON.data(["data": [turn("another", "other"), turn("mine", "reply")]])
+        XCTAssertNil(try CodexAppServerClient.ownerTurn(page, clientID: "missing"))
+        XCTAssertEqual(try CodexAppServerClient.ownerTurn(page, clientID: "mine")?.text, "reply")
     }
 
     func testLogicalLinesAndWorkspaceActivity() throws {

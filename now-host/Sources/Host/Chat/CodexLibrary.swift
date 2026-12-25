@@ -24,11 +24,9 @@ final class CodexLibrary {
 
     init(key: GuestKey) { self.key = key }
 
-    private(set) var mode: CodexMode = .ask
     var home: [ChatRosterRow] { [
         ChatRosterRow(ref: "browse", label: "Codex threads...", origin: "browse"),
-        ChatRosterRow(ref: "projects", label: "Codex projects...", origin: "browse"),
-        ChatRosterRow(ref: "modes", label: "Permissions: " + mode.rawValue, origin: "browse")
+        ChatRosterRow(ref: "projects", label: "Codex projects...", origin: "browse")
     ] }
 
     var listing: [ChatRosterRow]? {
@@ -49,20 +47,6 @@ final class CodexLibrary {
         defer { navigating = false }
         var path = pages
         switch action {
-        case "modes":
-            directory = [("home", "Back to Chats"), ("ask", "Ask on this Mac"),
-                         ("auto", "Auto - Codex reviews"), ("bypass", "Bypass safeguards...")].map {
-                ChatRosterRow(ref: $0.0, label: $0.1, origin: "browse")
-            }
-            return
-        case "bypass":
-            directory = [("modes", "Cancel"), ("full", "Allow full host + network")].map {
-                ChatRosterRow(ref: $0.0, label: $0.1, origin: "browse")
-            }
-            return
-        case "ask", "auto", "full":
-            mode = action == "ask" ? .ask : action == "auto" ? .auto : .bypass
-            fallthrough
         case "home":
             directory = nil
             archives = [:]

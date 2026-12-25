@@ -87,17 +87,25 @@ final class ChatWireService: ObservableObject {
         let events: AsyncThrowingStream<ChatStreamEvent, Error>
         let stop: @Sendable () async -> Void
     }
-    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, CodexMode, CodexReview) async throws -> WorkspaceStream
+    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, String?, CodexMode, CodexReview) async throws -> WorkspaceStream
     private let openWorkspace: OpenWorkspace
 
     private static func resumeWorkspace(reader: CodexAppServerClient, target: CodexTarget,
-                                        prompt: String, mode: CodexMode, review: CodexReview) async throws -> WorkspaceStream {
+                                        prompt: String, model: String?, mode: CodexMode, review: CodexReview) async throws -> WorkspaceStream {
         guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
         let client = try await reader.workspaceClient(target, mode: mode, review: review)
         do {
             try Task.checkCancellation()
-            let stream = try await client.continueThread(target, prompt: prompt)
+            let stream = try await client.continueThread(target, prompt: prompt, model: model)
             return WorkspaceStream(events: stream, stop: { await client.stopServer() })
+        } catch is CodexWriterBusy {
+            await client.stopServer()
+            guard await review.ask("Use Desktop model and permissions instead?") else {
+                throw CodexNotSubmitted()
+            }
+            try Task.checkCancellation()
+            guard try await reader.lookup(target.id) == target else { throw CodexNotSubmitted() }
+            return WorkspaceStream(events: await reader.ownerStream(target, prompt: prompt), stop: {})
         } catch {
             await client.stopServer()
             throw error
@@ -161,10 +169,17 @@ final class ChatWireService: ObservableObject {
                 code: "unknown-model", message: "Reopen the Codex thread in Chat")))
             return
         }
+        let wireModel = request.modelRef.flatMap { refs[key]?[$0] }
+        guard let mode = CodexMode(rawValue: request.codexMode ?? "Ask"),
+              request.modelRef == nil || wireModel?.hasPrefix("codex/") == true else {
+            asker.send(.chatResult(ChatResult(notSubmitted: true, id: request.id, ok: false,
+                code: "unknown-model", message: "Choose a current Codex model and review mode.")))
+            return
+        }
+        let model = wireModel.map { String($0.dropFirst("codex/".count)) }
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
         handle(.activity("Resuming Codex"), key: key, on: asker)
-        let mode = grant.mode
         let review = CodexReview(request: request.id) { [weak self, weak asker] status in
             guard self?.handoff === grant, grant.selection == target,
                   self?.active[key]?.requestID == request.id else { return }
@@ -177,8 +192,10 @@ final class ChatWireService: ObservableObject {
                 parked[target.id] = nil
             }
             var ok = false
+            var notSubmitted = false
+            var failure = "Turn stopped. Check Codex before retrying."
             do {
-                let workspace = try await openWorkspace(reader, target, request.prompt, mode, review)
+                let workspace = try await openWorkspace(reader, target, request.prompt, model, mode, review)
                 defer { Task { await workspace.stop() } }
                 let stream = workspace.events
                 for try await event in stream {
@@ -196,6 +213,12 @@ final class ChatWireService: ObservableObject {
                     case .finished: ok = true
                     }
                 }
+            } catch is CodexNotSubmitted {
+                notSubmitted = true
+                failure = "Not sent. Another Codex window owns this thread."
+            } catch let ChatFault.refuse(_, reason) {
+                ok = false
+                failure = String(CloudText.displayable(reason).prefix(90))
             } catch { ok = false }
             if parked[target.id] != nil {
                 asker.send(.chatResult(ChatResult(id: request.id, ok: ok && !Task.isCancelled,
@@ -206,8 +229,9 @@ final class ChatWireService: ObservableObject {
             guard active[key]?.requestID == request.id else { return }
             if !Task.isCancelled { flush(key: key, on: asker) }
             ok = ok && !Task.isCancelled
-            result(ChatResult(id: request.id, ok: ok, code: ok ? nil : "provider-error",
-                message: ok ? nil : "Turn stopped. Check Codex before retrying."),
+            result(ChatResult(notSubmitted: notSubmitted ? true : nil, id: request.id, ok: ok,
+                code: ok ? nil : notSubmitted ? "busy" : "provider-error",
+                message: ok ? nil : failure),
                 key: key, on: asker, clearActive: true)
         }
         jobs[target.id] = WorkspaceJob(review: review, request: request.id, task: task)

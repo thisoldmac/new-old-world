@@ -154,6 +154,8 @@ static Boolean g_sidebar_shown = true;
    one that changes nothing, and the host reads an absent mode the same
    way — one rule, agreed on both sides rather than defaulted twice. */
 static const char *const kChatModes[] = { "chat", "plan", "build" };
+static const char *const kCodexModes[] = { "Ask", "Auto", "Bypass" };
+static int g_codex_mode;
 static int g_mode_sel;                /* index into kChatModes */
 /* History paging: how many rows of the open chat have been taken from
    its newest end, and whether older ones remain. */
@@ -164,6 +166,8 @@ static Boolean g_history_loading;
 static int g_opening = -1;
 static char g_search;
 static char g_saved_prompt[kChatPromptMax + 1];
+static char g_codex_prompt[kChatPromptMax + 1];
+static char g_codex_ref[kChatRefMax + 1];
 static short g_saved_start, g_saved_end;
 static void find_in_page(void);
 static Boolean g_reattached;
@@ -771,7 +775,7 @@ static void rebuild_model_popup(void)
         SetControlMaximum(g_model_popup, CountMenuItems(menu));
         SetControlValue(g_model_popup,
                         (short)(g_model_sel >= 0 ? g_model_sel + 1 : 1));
-        if (g_visible && !in_codex() && !g_more) {
+        if (g_visible && !g_more) {
             Draw1Control(g_model_popup);
         }
     }
@@ -889,11 +893,11 @@ static void apply_layout(void);
 
 static void composer_controls(void)
 {
-    Boolean show = g_visible && !in_codex();
+    Boolean show = g_visible;
     Str255 label;
     CopyCStringToPascal(g_more ? "Done" : "More", label);
     SetControlTitle(g_more_btn, label);
-    SetControlVisibility(g_more_btn, show, true);
+    SetControlVisibility(g_more_btn, show && !in_codex(), true);
     SetControlVisibility(g_model_popup, show && !g_more, true);
     SetControlVisibility(g_mode_popup, show && !g_more, true);
     SetControlVisibility(g_provider_popup, show && g_more, true);
@@ -901,9 +905,27 @@ static void composer_controls(void)
     SetControlVisibility(g_skills_popup, show && g_more, true);
 }
 
+static void sync_mode_popup(void);
+static void want_models(void);
+
 static void show_settings(void)
 {
+    static const char *const ordinary[] = { "Chat", "Plan", "Build" };
+    MenuRef menu = popup_menu(g_mode_popup, kChatModeMenuID);
+    int i;
     g_more = false;
+    if (menu != NULL) {
+        for (i = 0; i < 3; i++) {
+            Str255 title;
+            CopyCStringToPascal(in_codex() ? kCodexModes[i] : ordinary[i], title);
+            SetMenuItemText(menu, i + 1, title);
+        }
+        SetControlValue(g_mode_popup, (short)(1 + (in_codex() ? g_codex_mode : g_mode_sel)));
+        sync_mode_popup();
+    }
+    if (g_provider_count && g_provider_sel >= 0 && g_provider_sel < g_provider_count
+        && strcmp(g_models_provider, in_codex() ? "codex" : g_providers[g_provider_sel].provider))
+        want_models();
     apply_layout();
     composer_controls();
     sync_workbench_controls();
@@ -1036,6 +1058,7 @@ static void sync_mode_popup(void)
     if (g_mode_popup == NULL) {
         return;
     }
+    if (in_codex()) has_tools = true;
     HiliteControl(g_mode_popup, (short)(has_tools ? 0 : 255));
     if (!has_tools) {
         /* Chat is what the host will run for it anyway: a turn with no
@@ -1062,6 +1085,12 @@ static void want_models(void)
     g_models_loading = false;
     g_models_provider[0] = '\0';
     g_want_models = false;
+    if (in_codex()) {
+        strcpy(g_models_provider, "codex");
+        g_models_loading = g_want_models = true;
+        rebuild_model_popup();
+        return;
+    }
     if (g_provider_sel < 0 || g_provider_sel >= g_provider_count
         || strcmp(g_providers[g_provider_sel].state, "serving") != 0) {
         rebuild_model_popup();
@@ -1445,6 +1474,10 @@ static void chat_note(int kind, const char *reply)
         chat_transcript_end_answer(&g_transcript);
         if (parsed && !ok) {
             char line[128];
+            if (in_codex() && !g_search && prompt_size() == 0
+                && !strcmp(g_thread.ref, g_codex_ref)
+                && now_json_find_bool(reply, "notSubmitted", 0))
+                prompt_set(g_codex_prompt);
 
             if (message[0] != '\0') {
                 snprintf(line, sizeof line, "%.20s - %.90s", code, message);
@@ -1526,7 +1559,7 @@ static void send_prompt(void)
         inval_status();
         return;
     }
-    if (!in_codex() && (g_model_sel < 0 || g_model_sel >= g_model_count)) {
+    if (g_model_sel < 0 || g_model_sel >= g_model_count) {
         strcpy(g_status, "Pick a serving model first");
         inval_status();
         return;
@@ -1535,13 +1568,18 @@ static void send_prompt(void)
     /* The mode rides every send. It is the popup's value and nothing
        else — the host gates on it, so a page that sent one thing and
        showed another would be lying about what the turn may do. */
-    if (now_wire_chat_send_mode(in_codex() ? g_thread.ref
-                                           : g_models[g_model_sel].ref, prompt,
-                                in_codex() ? "build" : kChatModes[g_mode_sel],
-                                err, sizeof err) != 0) {
+    if ((in_codex()
+         ? now_wire_codex_send(g_thread.ref, prompt, g_models[g_model_sel].ref,
+                               kCodexModes[g_codex_mode], err, sizeof err)
+         : now_wire_chat_send_mode(g_models[g_model_sel].ref, prompt,
+                                   kChatModes[g_mode_sel], err, sizeof err)) != 0) {
         snprintf(g_status, sizeof g_status, "%.120s", err);
         inval_status();
         return;
+    }
+    if (in_codex()) {
+        strcpy(g_codex_prompt, prompt);
+        strcpy(g_codex_ref, g_thread.ref);
     }
     chat_transcript_add(&g_transcript, kChatLinePerson, "> ", prompt);
     chat_transcript_begin_answer(&g_transcript);
@@ -2571,7 +2609,15 @@ static Boolean chat_click(const EventRecord *event, Point local)
 
             if (picked >= 0
                 && picked < (int)(sizeof kChatModes / sizeof kChatModes[0])) {
-                g_mode_sel = picked;
+                if (!in_codex()) g_mode_sel = picked;
+                else {
+                    if (picked != 2 || g_codex_mode == 2 ||
+                        now_choose("Bypass Codex safeguards?",
+                                   "Allow full host and network access.",
+                                   "Cancel", "Bypass") == kNowChoiceAlternative)
+                        g_codex_mode = picked;
+                    SetControlValue(g_mode_popup, (short)(g_codex_mode + 1));
+                }
             }
         }
         return true;
@@ -2992,6 +3038,8 @@ static void chat_activate(Boolean active)
         ActivateControl(g_more_btn);
         ActivateControl(g_provider_popup);
         ActivateControl(g_model_popup);
+        ActivateControl(g_mode_popup);
+        sync_mode_popup();
         ActivateControl(g_new_btn);
         ActivateControl(g_send_btn);
         ActivateControl(g_stop_btn);
@@ -3006,6 +3054,7 @@ static void chat_activate(Boolean active)
         DeactivateControl(g_more_btn);
         DeactivateControl(g_provider_popup);
         DeactivateControl(g_model_popup);
+        DeactivateControl(g_mode_popup);
         DeactivateControl(g_new_btn);
         DeactivateControl(g_send_btn);
         DeactivateControl(g_stop_btn);
@@ -3133,6 +3182,8 @@ static void chat_idle(void)
             chat_editor_reset();
             g_reattached = false;
             g_review[0] = 0;
+            g_codex_mode = 0;
+            g_codex_ref[0] = g_codex_prompt[0] = 0;
             g_chats_state = kChatListIdle;
             chat_sessions_view_replace(g_chats, 0, -1);
             g_want_lists = true;
@@ -3177,7 +3228,7 @@ static const char *chat_header(Boolean title)
         return g_providers[g_provider_sel].label;
     }
     if (title) return "Codex";
-    return *g_thread.detail ? g_thread.detail : "Shared workspace";
+    return *g_thread.detail ? g_thread.detail : "Codex workspace";
 }
 
 static void chat_status_text(char *out, long cap)
@@ -3192,7 +3243,8 @@ static void chat_status_text(char *out, long cap)
     }
     if (in_codex()) {
         snprintf(out, (size_t)cap, "%s", reading_only() ? "Read only"
-                 : "Local edits and tests    /    Tool network off");
+                 : g_codex_mode == 2 ? "Bypass: full host and network access"
+                 : g_codex_mode == 1 ? "Codex reviews requests" : "Ask before escalation");
         return;
     }
     if (g_model_count > 0) {

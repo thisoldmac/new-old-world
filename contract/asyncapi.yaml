@@ -3806,10 +3806,22 @@ components:
             A model's host-minted ref from this connection's catalog
             pages, or the active codex row's own ref after chat.open.
             That ref requires build mode, the same live session and an
-            explicit host grant for that thread. No queue or fallback.
+            explicit host grant for the library. Only an approved handoff
+            may enqueue on an existing writer (see chat.status).
             Unknown or stale refs are answered chat.result
             ok:false unknown-model — a well-formed refusal, never a
             protocol error, which is what keeps the catalog additive.
+        modelRef:
+          type: string
+          maxLength: 8
+          description: >
+            Optional Codex catalog ref for a resumed thread. The host checks
+            the provider and session. Omission uses the CLI default.
+        codexMode:
+          enum: [Ask, Auto, Bypass]
+          description: >
+            Per-turn review choice for a Codex thread. Defaults to Ask.
+            Bypass requires confirmation on the PowerPC.
         mode:
           enum: [chat, plan, build]
           description: >
@@ -3862,7 +3874,13 @@ components:
         approval:
           type: string
           maxLength: 768
-          description: Full printable action for explicit review. Never truncate.
+          description: >
+            Full printable action for explicit review. Never truncate.
+            If the thread has an active writer, ask before submitting
+            through the Codex queue under that writer's settings. Only
+            a matching client message ID may supply the final reply.
+            Stop can withdraw a pending submission. Once accepted, the
+            original writer owns execution and cancellation.
         allowRef: { type: string, maxLength: 8 }
         denyRef: { type: string, maxLength: 8 }
         text:
@@ -3989,6 +4007,9 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.result }
+        notSubmitted:
+          type: boolean
+          description: No prompt was submitted. The guest may restore the draft.
         runningID:
           type: integer
           description: Original send id on reattaching an active Codex thread.
@@ -4134,9 +4155,8 @@ components:
           description: >
             A roster ref or a one-use allowRef or denyRef from chat.status.
             Decisions answer only the requesting session and foreground
-            turn, without selecting a conversation. Permission mode rows
-            set Ask, Auto or explicitly confirmed Bypass for future turns
-            on this connection. Unknown or stale refs are answered chat.result
+            turn, without selecting a conversation.
+            Unknown or stale refs are answered chat.result
             ok:false unknown-model — the catalog rule, one refusal
             vocabulary for every stale ref in this family.
       description: >

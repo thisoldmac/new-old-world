@@ -7,6 +7,19 @@ search:
 
 # Open issues
 
+## Continuing a thread with an active writer (2026-12-24)
+
+A separate app-server refused thread/resume with an active writer.
+The host now asks before queueing on that writer and matches a persisted
+reply by client message ID. A live disposable thread exercised denial
+and delivery through the Desktop app-server binary. The PowerPC emulator
+sent a model ref and Ask, then restored the draft after denial. Desktop
+owns approvals and cancellation after pickup. Monitoring is bounded to
+ten minutes and the latest six turns. Live cross-device streaming of
+individual Desktop deltas and interruption of its active turn remain
+unsupported. A no-traffic disconnect accompanied by packet loss remains
+unattributed. No Open Transport changes were made here.
+
 ## Codex library and approval modes (2026-12-24)
 
 The host lists projects and non-archived threads without a pinned thread.

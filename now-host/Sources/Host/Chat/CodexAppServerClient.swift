@@ -2,6 +2,7 @@ import Foundation
 
 actor CodexAppServerClient {
     private struct PendingRequest {
+        let method: String
         let continuation: CheckedContinuation<Data, Error>
         let timeout: Task<Void, Never>
     }
@@ -169,7 +170,7 @@ actor CodexAppServerClient {
                     guard !Task.isCancelled else { return }
                     await self?.requestTimedOut(id)
                 }
-                pending[id] = PendingRequest(
+                pending[id] = PendingRequest(method: method,
                     continuation: continuation, timeout: timeoutTask)
                 do { try transport.send(message) }
                 catch {
@@ -199,6 +200,12 @@ actor CodexAppServerClient {
             waiter.timeout.cancel()
             if let error = object["error"] as? [String: Any] {
                 let code = error["code"] as? Int ?? -1
+                if waiter.method == "thread/resume", code == -32600,
+                   let message = error["message"] as? String,
+                   message.hasSuffix("already has an active writer") {
+                    waiter.continuation.resume(throwing: CodexWriterBusy())
+                    return
+                }
                 waiter.continuation.resume(throwing: ChatFault.refuse(
                     code: "provider-error",
                     reason: "Codex request failed (\(code))"))
@@ -355,9 +362,9 @@ actor CodexAppServerClient {
 
     func stopServer() { transport.stop() }
 
-    func continueThread(_ target: CodexTarget, prompt: String) async throws
+    func continueThread(_ target: CodexTarget, prompt: String, model: String? = nil) async throws
         -> AsyncThrowingStream<ChatStreamEvent, Error> {
-        try await prepareWorkspace(target)
+        try await prepareWorkspace(target, selectedModel: model)
         try Task.checkCancellation()
         let data = try await request(method: "turn/start", params: [
             "threadId": target.id, "cwd": target.cwd,

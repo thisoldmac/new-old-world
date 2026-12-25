@@ -572,14 +572,67 @@ final class ChatServingTests: XCTestCase {
         await chatService.reader.stopServer()
     }
 
+    func testLiveDesktopOwnerReceivesApprovedTurn() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let id = env["NOW_CODEX_FIXTURE"], let root = env["NOW_CODEX_FIXTURE_DIR"],
+              let binary = env["NOW_CODEX_OWNER_BIN"] else { throw XCTSkip("Requires isolated writer fixture") }
+        installChat(script: [])
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        let target = try await chatService.reader.lookup(id)
+        guard target.cwd == root else { return XCTFail("Wrong fixture") }
+        let owner = CodexAppServerClient(transport: SystemCodexAppServerTransport(
+            executable: URL(fileURLWithPath: binary), arguments: ["app-server", "--stdio"]))
+        defer { Task { await owner.stopServer() } }
+        _ = try await owner.request(method: "thread/resume", params: [
+            "threadId": id, "excludeTurns": true, "approvalPolicy": "never", "sandbox": "read-only"
+        ])
+        chatService.allowLibrary(key)
+        defer { chatService.revoke() }
+        let library = try XCTUnwrap(chatService.handoff)
+        try await library.navigate("browse", reader: chatService.reader)
+        let ref = try XCTUnwrap(library.listing?.first { library.resolve($0.ref) == target }?.ref)
+        try guest.send(.chatOpen(ChatOpen(id: 10, ref: ref)))
+        let opened = try await result(on: guest, id: 10)
+        XCTAssertTrue(opened.ok)
+        for sendID in [11, 13] {
+            try guest.send(.chatSend(ChatSend(id: sendID, ref: ref, mode: "build",
+                prompt: "Reply only OWNER_OK. No tools.")))
+            func approval() -> ChatStatus? {
+                guest.received.compactMap { frame -> ChatStatus? in
+                    guard case .chatStatus(let row) = frame, row.id == sendID, row.approval != nil else { return nil }
+                    return row
+                }.first
+            }
+            try await waitUntil("owner confirmation", timeout: 15) { approval() != nil }
+            let review = try XCTUnwrap(approval())
+            let choice = try XCTUnwrap(sendID == 11 ? review.denyRef : review.allowRef)
+            try guest.send(.chatOpen(ChatOpen(id: sendID + 1, ref: choice, background: true)))
+            try await waitUntil("desktop reply", timeout: 90) {
+                guest.received.contains { if case .chatResult(let r) = $0 { return r.id == sendID }; return false }
+            }
+            let answer = try await result(on: guest, id: sendID)
+            if sendID == 11 { XCTAssertEqual(answer.notSubmitted, true) }
+            else { XCTAssertTrue(answer.ok, answer.message ?? "") }
+        }
+        let replies = guest.received.compactMap { frame -> String? in
+            if case .chatDelta(let delta) = frame { return delta.text }
+            return nil
+        }
+        XCTAssertEqual(replies.joined(), "OWNER_OK")
+        await chatService.reader.stopServer()
+    }
+
     func testCodexSwitchParksAndReattachesOnlyTheOriginalStream() async throws {
         let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
         let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
         defer { output.finish() }
-        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, _, _ in
+        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, model, mode, _ in
             XCTAssertEqual(selected, target)
+            XCTAssertEqual(model, "chosen")
+            XCTAssertEqual(mode, .auto)
             return .init(events: stream, stop: {})
-        })
+        }, models: ["codex": [ChatModel(providerID: "codex", modelID: "chosen", displayName: "Chosen")]])
         let saved = try XCTUnwrap(store)
         _ = try saved.createChat(title: "Other", origin: .host)
         let guest = try await connectedGuest()
@@ -597,7 +650,13 @@ final class ChatServingTests: XCTestCase {
         }
         let original = try await open(2, first.ref)
         XCTAssertTrue(original.ok)
-        try guest.send(.chatSend(ChatSend(id: 3, ref: first.ref, mode: "build", prompt: "Build")))
+        try guest.send(.chatSend(ChatSend(modelRef: "stale", id: 20, ref: first.ref, mode: "build", prompt: "No")))
+        let refusedModel = try await result(on: guest, id: 20)
+        XCTAssertEqual(refusedModel.notSubmitted, true)
+        let catalog = try await modelsPage(on: guest, provider: "codex", id: 21)
+        let model = try XCTUnwrap(catalog.models?.first?.ref)
+        try guest.send(.chatSend(ChatSend(modelRef: model, codexMode: "Auto", id: 3,
+                                          ref: first.ref, mode: "build", prompt: "Build")))
         output.yield(.textDelta("before"))
         try await waitUntil("first delta") {
             guest.received.contains { if case .chatDelta(let d) = $0 { return d.id == 3 }; return false }
@@ -699,7 +758,7 @@ final class ChatServingTests: XCTestCase {
         XCTAssertNil(chatService.handoff)
         try guest.send(.chatChats(ChatChats(id: 2)))
         let granted = try await roster(on: guest, id: 2)
-        XCTAssertEqual(granted.chats.map(\.ref), ["browse", "projects", "modes"])
+        XCTAssertEqual(granted.chats.map(\.ref), ["browse", "projects"])
         try await chatService.handoff?.navigate("browse", reader: chatService.reader)
         let ref = try XCTUnwrap(chatService.handoff?.listing?.first { $0.origin == "codex" }?.ref)
         try guest.send(.chatOpen(ChatOpen(id: 3, ref: ref)))

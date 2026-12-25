@@ -79,13 +79,10 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
         set_rect(&out->project_popup, out->provider_popup.right + kChatRowGap, row,
                  out->skills_popup.left - kChatRowGap, bottom);
         if (history) {
-            out->send_button.bottom -= (kChatInputHeight - kChatTopRowHeight) / 2;
-            out->send_button.top = out->send_button.bottom - kChatTopRowHeight;
+            out->model_popup.left = pane_left;
             out->stop_button = out->send_button;
-            set_rect(&out->input, pane_left, bottom - input_h, end, bottom);
-        } else {
-            set_rect(&out->input, pane_left, row - kChatRowGap - input_h, right, row - kChatRowGap);
         }
+        set_rect(&out->input, pane_left, row - kChatRowGap - input_h, right, row - kChatRowGap);
     }
     y = top + kChatTopRowHeight + kChatRowGap;
     /* The sidebar, and the transcript starting where it ends. Collapsed,

@@ -179,8 +179,8 @@ In an ordinary chat, choose the model and mode below your draft.
 **More** switches that row to provider, project and skills. Choose
 **Done** to return to the model and mode. Changing the provider fetches
 a fresh model list. The header shows the provider and selected project.
-Codex threads use the host workspace settings and put **Send**
-beside the draft. **Stop** takes its place during a turn.
+Codex threads put the model, permission mode and **Send** under the
+same full-width draft. **Stop** takes the place of **Send** during a turn.
 
 The page groups consecutive lines by speaker. A blue inset marks your
 prompts. Replies use Geneva at 12 points, with bold Markdown headings and
@@ -208,8 +208,7 @@ Control-9 open the corresponding rows.
    **Codex projects** to pick a project. Each project includes assigned
    threads and unassigned threads whose working directory exactly matches
    one of its roots. Codex and NOW maintain separate project lists.
-3. Pause desktop work in the thread before continuing it. Choose
-   **Permissions** on the home list to change how future turns run.
+3. Choose a model and a permission mode below the prompt.
    **Ask** sends approval requests to the PowerPC. Read each page before
    choosing **Allow**. Return on the final page or Escape denies the action.
    **Auto** uses the Codex reviewer. **Bypass** grants unrestricted host
@@ -218,6 +217,15 @@ Control-9 open the corresponding rows.
 4. Use **Earlier** for older pages and **Latest** to return to the newest
    messages before replying. Return sends the new prompt. Stop interrupts
    a turn. Check the desktop thread before retrying an interrupted request.
+
+If another Codex window already owns the thread, the PowerPC asks
+whether to use that window's model and permissions. Choose **Allow** to
+queue the prompt on the same thread. The owning window handles tool
+approvals. NOW checks for your matching final reply, so intermediate
+activity may be visible only on the host. **Deny** leaves the prompt
+unsent and restores it if the editor is still empty. **Stop** requests
+withdrawal while queued. Once the owner takes the turn, **Stop** only
+ends monitoring. Check Desktop before resending after a disconnect.
 
 Use **Edit → Find Chat** (Command-K) for a title or project on the loaded
 page, or **Find** (Command-F) for text in the loaded conversation. Type in
@@ -233,9 +241,9 @@ history to fill in what you missed. Choose **Show activity** to inspect
 completed steps. Click an expanded step to fold them again. Errors stay
 visible. The live activity list is temporary. Codex owns saved history,
 which shows user text and final responses. Disconnecting or revoking access
-requests cancellation of active turns. Check the desktop thread before
-retrying. **New Chat** starts an ordinary NOW conversation.
-Codex uses the CLI catalog's default model. The provider, project, queue
+requests cancellation of turns NOW runs directly. Check the desktop
+thread before retrying. **New Chat** starts an ordinary NOW conversation.
+The provider, project, queue
 and skill controls apply to ordinary NOW chats.
 Previously displayed text may remain visible on the guest.
 

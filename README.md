@@ -106,9 +106,11 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   Browse non-archived threads or open a Codex project in Chat. Resume
   work in the original workspace, outside NOW's tool audit. Ask routes
   approval requests to the guest. Auto uses Codex review. Bypass allows
-  full host and network access. Use only on a trusted LAN. Disconnecting
-  requests cancellation and resets the mode to Ask. Revoke library access
-  in Connections.
+  full host and network access. When another Codex window owns the
+  thread, you can approve sending through its queue with that window's
+  model and permissions. Stop monitoring on the guest or cancel the
+  accepted turn in the owning window. Use only on a trusted LAN.
+  Revoke library access in Connections.
 - Chat's separate workspace lane is a coding agent on the MODERN Mac. With it on — the default, reversible in
   Settings > Chat — a turn typed at the classic machine's Chat page runs a
   Claude runtime with its own file and command tools inside New Old World's own

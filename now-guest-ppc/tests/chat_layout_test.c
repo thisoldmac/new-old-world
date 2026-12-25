@@ -107,9 +107,11 @@ static void check_lines(const Rect *body, int prompt_lines)
     spec.codex = 1;
     chat_layout_compute(body, &spec, &r);
     assert(r.latest_button.top == r.new_button.top);
-    assert(r.send_button.bottom <= r.input.bottom);
-    assert(r.send_button.top >= r.input.top);
-    assert(r.input.bottom == body->bottom - kChatMargin);
+    assert(r.send_button.top > r.input.bottom);
+    assert(r.model_popup.top == r.send_button.top);
+    assert(r.mode_popup.top == r.send_button.top);
+    assert(r.input.right == r.send_button.right);
+    assert(r.model_popup.left == r.input.left);
     no_overlap(&r.input, &r.send_button);
     no_overlap(&r.input, &r.stop_button);
     no_overlap(&r.queue_cancel_button, &r.latest_button);

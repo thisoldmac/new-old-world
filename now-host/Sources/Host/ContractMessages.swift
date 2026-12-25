@@ -773,6 +773,8 @@ struct ChatCatalog: Codable, Equatable, Sendable {
 }
 
 struct ChatSend: Codable, Equatable, Sendable {
+    var modelRef: String? = nil
+    var codexMode: String? = nil
     var id: Int
     /// A host-minted ref from this connection's catalog pages.
     var ref: String
@@ -975,6 +977,7 @@ struct ChatQueued: Codable, Equatable, Sendable {
 }
 
 struct ChatResult: Codable, Equatable, Sendable {
+    var notSubmitted: Bool? = nil
     var runningID: Int? = nil
     var nextSeq: Int? = nil
     var id: Int

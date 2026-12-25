@@ -1,0 +1,108 @@
+import Foundation
+
+/// Only a refused resume is eligible for handoff. Never retry turn/start,
+/// where the writer might have accepted the message before the error.
+struct CodexWriterBusy: Error {}
+struct CodexNotSubmitted: Error {}
+
+extension CodexAppServerClient {
+    func ownerStream(_ target: CodexTarget, prompt: String) -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        AsyncThrowingStream { sink in
+            let task = Task {
+                do {
+                    try await self.submitToOwner(target, prompt: prompt, sink: sink)
+                    sink.yield(.finished(.endTurn))
+                    sink.finish()
+                } catch {
+                    sink.finish(throwing: error)
+                }
+            }
+            sink.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func submitToOwner(_ target: CodexTarget, prompt: String,
+                               sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
+        let clientID = UUID().uuidString.lowercased()
+        try Task.checkCancellation()
+        // Even on Stop, collect the receipt so cleanup can address only
+        // this submission. Never resend a request with an unknown outcome.
+        let data = try await Task {
+            try await request(method: "thread/queue/add", params: [
+                "threadId": target.id, "clientUserMessageId": clientID,
+                "input": [["type": "text", "text": prompt]]
+            ])
+        }.value
+        guard let queued = try CodexJSON.object(data)["queuedSubmission"] as? [String: Any],
+              queued["clientUserMessageId"] as? String == clientID,
+              let submission = queued["id"] as? String else { throw CodexTarget.unavailable }
+        sink.yield(.activity("Queued in Codex. Approvals appear on the host."))
+        var accepted = false
+        do {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(600))
+            while ContinuousClock.now < deadline {
+                try Task.checkCancellation()
+                if !accepted {
+                    let queue = try await request(method: "thread/queue/list", params: ["threadId": target.id])
+                    let page = try CodexJSON.object(queue)
+                    guard let rows = page["data"] as? [[String: Any]] else { throw CodexTarget.unavailable }
+                    if rows.contains(where: { $0["id"] as? String == submission }) || page["nextCursor"] is String {
+                        try await Task.sleep(nanoseconds: 1_000_000_000)
+                        continue
+                    }
+                }
+                if !accepted {
+                    accepted = true
+                    sink.yield(.activity("In Codex. Stop here ends monitoring."))
+                }
+                let history = try await historyData(target, cursor: nil)
+                if let match = try Self.ownerTurn(history, clientID: clientID) {
+                    if match.status == "completed" {
+                        guard !match.text.isEmpty else { break }
+                        sink.yield(.textDelta(match.text))
+                        return
+                    }
+                    if match.status == "failed" { break }
+                    // Another app-server can report an unfinished rollout as
+                    // interrupted until the owner persists its completion.
+                }
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        } catch is CancellationError {
+            if !accepted { await withdraw(target.id, submission) }
+            throw CancellationError()
+        } catch {
+            if !accepted { await withdraw(target.id, submission) }
+            throw error
+        }
+        if !accepted { await withdraw(target.id, submission) }
+        throw ChatFault.refuse(code: "provider-error", reason: "Check the owning Codex window before retrying.")
+    }
+
+    private func withdraw(_ thread: String, _ submission: String) async {
+        // Cancellation of the monitor must not cancel this cleanup RPC.
+        await Task {
+            _ = try? await request(method: "thread/queue/delete", params: [
+                "threadId": thread, "queuedSubmissionId": submission])
+        }.value
+    }
+
+    static func ownerTurn(_ data: Data, clientID: String) throws -> (status: String, text: String)? {
+        guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]] else {
+            throw CodexTarget.unavailable
+        }
+        for turn in turns {
+            guard let items = turn["items"] as? [[String: Any]],
+                  items.contains(where: { $0["type"] as? String == "userMessage" &&
+                      $0["clientId"] as? String == clientID }),
+                  let status = turn["status"] as? String else { continue }
+            let text = items.compactMap { item -> String? in
+                guard item["type"] as? String == "agentMessage",
+                      item["phase"] as? String == "final_answer" else { return nil }
+                return item["text"] as? String
+            }.joined(separator: "\n")
+            return (status, text)
+        }
+        return nil
+    }
+}

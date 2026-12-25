@@ -124,7 +124,7 @@ extension CodexAppServerClient {
         return config
     }
 
-    func prepareWorkspace(_ target: CodexTarget) async throws {
+    func prepareWorkspace(_ target: CodexTarget, selectedModel: String? = nil) async throws {
         let config = try await configuration(target.cwd)
         guard config["web_search"] as? String == "disabled",
               let features = config["features"] as? [String: Any],
@@ -135,7 +135,10 @@ extension CodexAppServerClient {
         else { throw CodexTarget.unavailable }
         let models = try CodexJSON.object(await request(method: "model/list", params: [:]))
         guard let rows = models["data"] as? [[String: Any]],
-              let model = rows.first(where: { $0["isDefault"] as? Bool == true })?["id"] as? String
+              let model = rows.first(where: { row in
+                  if let selectedModel { return (row["model"] as? String ?? row["id"] as? String) == selectedModel }
+                  return row["isDefault"] as? Bool == true
+              })?["id"] as? String
         else { throw CodexTarget.unavailable }
         try Task.checkCancellation()
         let data = try await request(method: "thread/resume", params: [
