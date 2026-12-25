@@ -811,7 +811,10 @@ static void run_chat_verb(const char *raw_args)
         cursor = tok[0] != '\0' ? strtol(tok, NULL, 10) : 0;
         previous = conn_set_chat_note(chat_verb_note);
         g_chat_verb_done = false;
-        if (now_wire_chat_history(cursor, err, sizeof err) != 0) {
+        rest = next_token(rest, tok, sizeof tok);
+        if ((!strcmp(tok, "work") || !strcmp(tok, "changes") || !strcmp(tok, "output") || !strcmp(tok, "search"))
+            ? now_wire_chat_view(cursor, tok, rest, err, sizeof err)
+            : now_wire_chat_history(cursor, err, sizeof err)) {
             snprintf(line, sizeof line, "chat: %.80s", err);
             console_model_append(line);
         } else {

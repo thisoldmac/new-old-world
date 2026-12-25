@@ -112,6 +112,8 @@ final class AgentIntegrationDevelopmentTests: XCTestCase {
                 output: ["development-project": [
                     ["Project", String(repeating: "a", count: 32)
                         + "|Memory Meter"],
+                    ["Project", String(repeating: "b", count: 32)
+                        + "|Calculator"],
                     ["Next", "-1"],
                 ]], error: nil)))
         }
@@ -120,7 +122,12 @@ final class AgentIntegrationDevelopmentTests: XCTestCase {
             operation: .catalog)) else {
             return XCTFail("expected guest project catalog")
         }
-        XCTAssertEqual(report.groups[0].rows.first?.label, "Project")
+        let rows = report.groups[0].rows
+        XCTAssertEqual(rows.map(\.label), ["Project", "Project", "Next"])
+        XCTAssertEqual(rows.map(\.value), [
+            String(repeating: "a", count: 32) + "|Memory Meter",
+            String(repeating: "b", count: 32) + "|Calculator", "-1"
+        ])
     }
 
     func testDevelopmentRequestAndResultSurviveLocalCodec() throws {

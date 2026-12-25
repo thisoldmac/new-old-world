@@ -85,6 +85,7 @@ add_application(now-guest-ppc
     src/chat/chat_sessions_view.c
     src/chat/chat_editor.c
     src/chat/chat_module.c
+    src/chat/chat_development.c
     src/chat/chat_module_definition.c
     src/chat/chat_project_dialog.c
     src/cloud/cloud_card_cache.c
@@ -241,6 +242,7 @@ add_application(now-guest-ppc
     # machine, and deliberately NOT a second registry (see obsmint.h).
     src/observe/obsmint.c
     src/observe/observe.c
+    src/observe/obscontrol.c
 
     # P4, the act plane's application half. act_args.c is Toolbox-free
     # and natively tested; act_client.c is the thin Toolbox layer;

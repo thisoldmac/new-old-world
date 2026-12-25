@@ -3504,6 +3504,11 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
     if (encode_chat_prompt(prompt, err, cap)) return -1;
     now_json_escape(ref, esc_ref, sizeof esc_ref);
     ++g.offer_seq;
+    unsigned long seconds;
+    char submission[48];
+    GetDateTime(&seconds);
+    snprintf(submission, sizeof submission, "%lx-%lx-%lx", seconds,
+             (unsigned long)TickCount(), (unsigned long)g.offer_seq);
     /* Whole frames rather than one assembled in pieces: the wire
        conformance reader matches a message against a SINGLE snprintf,
        and a frame stitched from fragments is the shape it cannot check
@@ -3512,22 +3517,22 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
         char esc_model[64];
         now_json_escape(model, esc_model, sizeof esc_model);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"submission\":\"%s\","
                  "\"mode\":\"build\",\"modelRef\":\"%s\",\"codexMode\":\"%s\",\"effort\":\"%s\",\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, esc_model, mode, effort, g_chat_escaped_prompt);
+                 g.offer_seq, esc_ref, submission, esc_model, mode, effort, g_chat_escaped_prompt);
     } else if (mode != NULL && mode[0] != '\0') {
         char esc_mode[16];
 
         now_json_escape(mode, esc_mode, sizeof esc_mode);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"submission\":\"%s\","
                  "\"mode\":\"%s\",\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, esc_mode, g_chat_escaped_prompt);
+                 g.offer_seq, esc_ref, submission, esc_mode, g_chat_escaped_prompt);
     } else {
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"submission\":\"%s\","
                  "\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, g_chat_escaped_prompt);
+                 g.offer_seq, esc_ref, submission, g_chat_escaped_prompt);
     }
     if (cloud_send(g_chat_frame, err, cap) != 0) {
         return -1;
@@ -3649,6 +3654,31 @@ int now_wire_chat_open(const char *ref, char *err, long cap)
              "{\"type\":\"chat.open\",\"id\":%ld,\"ref\":\"%s\"}",
              g.offer_seq, esc_ref);
     return chat_ask_begin(json, kChatAnswerResult, err, cap);
+}
+
+int now_wire_chat_reply(const char *ref, const char *answer, char *err, long cap)
+{
+    char escaped[64];
+    if (!answer) return now_wire_chat_switch(ref, true, err, cap);
+    if (encode_chat_prompt(answer, err, cap)) return -1;
+    now_json_escape(ref, escaped, sizeof escaped);
+    ++g.offer_seq;
+    snprintf(g_chat_frame, sizeof g_chat_frame,
+             "{\"type\":\"chat.open\",\"id\":%ld,\"ref\":\"%s\",\"background\":true,\"answer\":\"%s\"}",
+             g.offer_seq, escaped, g_chat_escaped_prompt);
+    if (chat_ask_begin(g_chat_frame, kChatAnswerSwitch, err, cap)) return -1;
+    g_open_directory = true;
+    return 0;
+}
+
+int now_wire_chat_view(long cursor, const char *view, const char *query, char *err, long cap)
+{
+    if (encode_chat_prompt(query, err, cap)) return -1;
+    ++g.offer_seq;
+    snprintf(g_chat_frame, sizeof g_chat_frame,
+             "{\"type\":\"chat.history\",\"id\":%ld,\"cursor\":%ld,\"view\":\"%s\",\"query\":\"%s\"}",
+             g.offer_seq, cursor, view, g_chat_escaped_prompt);
+    return chat_ask_begin(g_chat_frame, kChatAnswerTranscript, err, cap);
 }
 
 int now_wire_chat_history(long cursor, char *err, long cap)

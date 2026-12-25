@@ -143,15 +143,17 @@ final class AgentIntegrationDevelopmentControl {
             return .refused(.init(code: "now-development-invalid",
                                   message: "The paired guest returned no Development rows."))
         }
-        let values = Dictionary(uniqueKeysWithValues: cells.compactMap {
-            row -> (String, String)? in
-            guard row.count >= 2 else { return nil }
-            return (row[0], row[row.count - 1])
-        })
+        // Reports are ordered rows. Catalogs repeat Project, while fields
+        // used to authorize a transition must each have a single answer.
+        func scalar(_ label: String) -> String? {
+            let matches = cells.filter { $0.first == label }
+            guard matches.count == 1, matches[0].count >= 2 else { return nil }
+            return matches[0].last
+        }
         if request.operation == .openInCodeKitten,
-           (values["Schema"] != "ckproject.open-receipt/1"
-            || values["State"] != "accepted"
-            || values["Acceptance"] != "appleevent-handler-reply") {
+           (scalar("Schema") != "ckproject.open-receipt/1"
+            || scalar("State") != "accepted"
+            || scalar("Acceptance") != "appleevent-handler-reply") {
             return .refused(.init(
                 code: "codekitten-acceptance-unproven",
                 message: "The paired guest did not return a CodeKitten handler acceptance receipt."))
@@ -160,7 +162,7 @@ final class AgentIntegrationDevelopmentControl {
             if request.operation == .buildStart,
                let rawCandidate = request.candidateID,
                let candidateID = ProjectCandidateID(rawValue: rawCandidate),
-               let buildID = values["Job"] {
+               let buildID = scalar("Job") {
                 do {
                     _ = try projectStore.recordBuildStarted(
                         candidateID: candidateID, buildID: buildID)
@@ -169,10 +171,10 @@ final class AgentIntegrationDevelopmentControl {
                                           message: error.localizedDescription))
                 }
             } else if request.operation == .buildStatus,
-                      let rawCandidate = values["Candidate"],
+                      let rawCandidate = scalar("Candidate"),
                       let candidateID = ProjectCandidateID(rawValue: rawCandidate),
-                      let buildID = values["Job"],
-                      let state = values["State"],
+                      let buildID = scalar("Job"),
+                      let state = scalar("State"),
                       ["succeeded", "failed", "cancelled"].contains(state) {
                 do {
                     _ = try projectStore.recordBuild(

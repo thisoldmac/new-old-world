@@ -213,7 +213,7 @@ Commands are a NOW extension under `components.x-commands`. The receiver owns th
 | `cursoract` | `window` (required), `h` (required), `v` (required) | `cursoract` | Place the guest's drawn cursor at one point inside ONE observed window, without clicking, selecting the window, or changing front order. |
 | `textget` | `element` (required) | `textget` | Read the text of ONE addressed text element. |
 | `textset` | `element` (required), `text` (required) | `textset` | Replace the whole contents of ONE addressed text element. |
-| `elements` | `serialHi`, `serialLo` | `elements` | Name this Mac's on-screen elements, so that they can be acted on. |
+| `elements` | `controlFormat`, `serialHi`, `serialLo` | `elements` | Name this Mac's on-screen elements, so that they can be acted on. |
 | `ctlact` | `element` (required), `part` (required), `h`, `v` | `ctlact` | Act on ONE control, by answering the owning application's own TrackControl with the part code named. |
 | `dragpress` | `element`, `window`, `h`, `v`, `toH`, `toV`, `idle`, `cap` | `dragpress` | Press the mouse button on ONE element and LEAVE IT DOWN, handing the gesture to the resident's drag vehicle. |
 | `dragmove` | `session` (required), `h` (required), `v` (required) | `dragmove` | Publish a new pointer position for a drag already holding the button, and relay that the caller is still alive. |

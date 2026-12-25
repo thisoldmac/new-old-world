@@ -146,6 +146,7 @@ final class ChatWireService: ObservableObject {
         _ = handoff?.select(nil)
         handoff = nil
         for job in jobs.values { job.review.stop(); job.task.cancel() }
+        jobs.removeAll()
         parked.removeAll()
     }
 
@@ -163,6 +164,9 @@ final class ChatWireService: ObservableObject {
                 code: "unknown-model", message: "Choose a current Codex model and review mode.")))
             return
         }
+        guard reserve(request, key: key, on: asker) else { return }
+        receipts.mark(request.submission, on: key.machine.slug,
+                      conversation: "codex/" + target.id, outcome: .unknown)
         let model = wireModel.map { String($0.dropFirst("codex/".count)) }
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
@@ -179,7 +183,11 @@ final class ChatWireService: ObservableObject {
         let task = Task { @MainActor [self, asker] in
             var created: CodexTarget?
             var ok = false
+            var notSubmitted = false
             defer {
+                receipts.mark(request.submission, on: key.machine.slug,
+                    conversation: "codex/" + (created ?? target).id,
+                    outcome: notSubmitted ? .refused : (ok && !Task.isCancelled ? .completed : .unknown))
                 if ok {
                     grant.remember(replay.rows, for: target)
                     grant.sidebar.failed.remove(target.id)
@@ -188,14 +196,16 @@ final class ChatWireService: ObservableObject {
                     grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
                 }
                 review.stop()
-                jobs[target.id] = nil
-                parked[target.id] = nil
+                if handoff === grant, jobs[target.id]?.request == request.id {
+                    jobs[target.id] = nil
+                    parked[target.id] = nil
+                }
             }
-            var notSubmitted = false
             var failure = "Turn stopped. Check Codex before retrying."
             do {
                 let effort = request.effort.flatMap { $0.isEmpty ? nil : $0 }
-                let tools = await harness.toolSession(selector: key.text, mode: .build) { [weak self, weak asker] event in
+                let transfer = ChatArtifactTransfer(directory: target.cwd, machine: key.machine.slug, review: review)
+                let tools = await harness.toolSession(selector: key.text, mode: .build, transfer: transfer) { [weak self, weak asker] event in
                     Task { @MainActor [weak self, weak asker] in
                         guard let self, let asker, self.handoff === grant,
                               grant.selection == target, self.active[key]?.requestID == request.id else { return }
@@ -312,6 +322,7 @@ final class ChatWireService: ObservableObject {
         case folder(ChatProjectID)
         case code(ProjectID)
     }
+    private let toolchainPin: (ProjectID) -> String?
     private let projectCatalog: () -> [ProjectStatus]
     private var projectRefs: [GuestKey: [String: ProjectDestination]] = [:]
     /// Mints the ProjectStore half of a created chat project — the
@@ -337,6 +348,28 @@ final class ChatWireService: ObservableObject {
         var callRefs: [String: String] = [:]
         var callLabels: [String: String] = [:]
     }
+    /// The harness owns one local execution per session. A different
+    /// selection changes the subscriber, never the destination for events.
+    private struct LocalRun {
+        let chat: ChatID
+        let submission: String?
+        let review: CodexReview?
+        let replay: ChatTurnReplay
+        var parked: ActiveTurn?
+    }
+    private lazy var receipts = ChatReceipts(defaults: permissions)
+
+    private func reserve(_ request: ChatSend, key: GuestKey, on asker: Session) -> Bool {
+        guard let token = request.submission else { return true }
+        guard receipts.reserve(token, machine: key.machine.slug) else {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "busy",
+                message: "Already received or invalid submission. Check history before retrying.")))
+            return false
+        }
+        return true
+    }
+
+    private var localRuns: [GuestKey: LocalRun] = [:]
     private var active: [GuestKey: ActiveTurn] = [:]
 
     /* The ref table: what chat.send's opaque refs mean, per
@@ -392,6 +425,7 @@ final class ChatWireService: ObservableObject {
         openWorkspace: CodexWorkspace.Open? = nil,
         permissions: UserDefaults? = nil,
         reader: CodexAppServerClient,
+        toolchainPin: @escaping (ProjectID) -> String? = { _ in nil },
         projectCatalog: @escaping () -> [ProjectStatus] = { [] },
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
@@ -413,6 +447,7 @@ final class ChatWireService: ObservableObject {
         }
         self.heartbeatInterval = heartbeatInterval
         self.openWorkspace = openWorkspace ?? CodexWorkspace.open
+        self.toolchainPin = toolchainPin
         self.projectCatalog = projectCatalog
         self.mintLinkedProject = mintLinkedProject
     }
@@ -530,6 +565,12 @@ final class ChatWireService: ObservableObject {
         if pendingAccess == key { pendingAccess = nil }
         deniedAccess.remove(key)
         if handoff?.key == key { detachLibrary() }
+        if let run = localRuns.removeValue(forKey: key) {
+            run.review?.stop()
+            try? runtimeRegistry?.runtime(for: run.chat).finish(
+                ok: false, code: "cancelled", message: "Disconnected. Check the work before retrying.")
+            if let parked = run.parked { active[key] = parked }
+        }
         conversations[key] = nil
         currentChat[key] = nil
         loadedSkills[key] = nil
@@ -596,6 +637,11 @@ final class ChatWireService: ObservableObject {
                 key: key, on: asker, clearActive: false)
             return
         }
+        guard localRuns[key] == nil else {
+            asker.send(.chatResult(ChatResult(notSubmitted: true, id: request.id, ok: false,
+                code: "busy", message: "Return to the running NOW chat first.")))
+            return
+        }
         if opened == key { return continueCodex(request, key: key, on: asker) }
         guard let wireModelID = refs[key]?[request.ref] else {
             result(
@@ -604,6 +650,7 @@ final class ChatWireService: ObservableObject {
                 key: key, on: asker, clearActive: false)
             return
         }
+        guard reserve(request, key: key, on: asker) else { return }
         /* The conversation comes from the STORE when there is one, so
            a turn typed after a reconnect continues the chat the person
            was in rather than a fresh page that looks identical. The
@@ -641,12 +688,15 @@ final class ChatWireService: ObservableObject {
             project = ChatProjectContext(
                 name: record.name,
                 home: record.intendedHome?.rawValue,
-                toolchainPin: nil)
+                toolchainPin: record.linkedProjectID.flatMap(toolchainPin))
         }
+        receipts.mark(request.submission, on: key.machine.slug,
+                      conversation: chatID.map { "now/" + $0.rawValue }, outcome: .unknown)
         startTurn(
             id: request.id, wireModelID: wireModelID, mode: mode,
             loadedSkills: loaded,
-            project: project, turns: turns, key: key, on: asker
+            project: project, turns: turns, key: key, on: asker, questions: request.questions == true,
+            submission: request.submission
         ) { [weak self] in
             guard let self else { return }
             guard let chatID else {
@@ -674,9 +724,19 @@ final class ChatWireService: ObservableObject {
     private func startTurn(
         id: Int, wireModelID: String, mode: ChatMode,
         loadedSkills: [String], project: ChatProjectContext?,
-        turns: [ChatTurn], key: GuestKey, on asker: Session,
+        turns: [ChatTurn], key: GuestKey, on asker: Session, questions: Bool = false,
+        submission: String? = nil,
         accepted: (@MainActor () throws -> Void)? = nil
     ) {
+        guard localRuns[key] == nil else {
+            asker.send(.chatResult(ChatResult(id: id, ok: false, code: "busy",
+                message: "Return to the running NOW chat first.")))
+            return
+        }
+        let review = questions && currentChat[key] != nil ? CodexReview(request: id) { [weak self, weak asker] status in
+            guard self?.active[key]?.requestID == id else { return }
+            asker?.send(.chatStatus(status))
+        } : nil
         active[key] = ActiveTurn(requestID: id)
         beat(key: key, on: asker, requestID: id)
         Task { @MainActor [weak self, weak asker, harness] in
@@ -689,10 +749,11 @@ final class ChatWireService: ObservableObject {
                 origin: .guestWire,
                 mode: mode,
                 loadedSkills: loadedSkills,
-                project: project
+                project: project, questions: review
             ) { [weak self, weak asker] event in
                 Task { @MainActor [weak self, weak asker] in
-                    guard let self, let asker, self.active[key]?.requestID == id else { return }
+                    guard let self, let asker,
+                          (self.localRuns[key]?.parked ?? self.active[key])?.requestID == id else { return }
                     self.handle(event, key: key, on: asker)
                 }
             }
@@ -708,8 +769,17 @@ final class ChatWireService: ObservableObject {
                 return
             }
             do {
+                guard self.active[key]?.requestID == id else {
+                    _ = await harness.cancel(conversation: key.text)
+                    return
+                }
                 try accepted?()
+                if let chat = self.currentChat[key], case .text(let prompt) = turns.last?.content.first {
+                    self.localRuns[key] = LocalRun(chat: chat, submission: submission, review: review,
+                        replay: ChatTurnReplay(history: [], prompt: prompt))
+                }
             } catch {
+                review?.stop()
                 self.active[key] = nil
                 _ = await harness.cancel(conversation: key.text)
                 asker.send(.chatResult(ChatResult(
@@ -734,6 +804,7 @@ final class ChatWireService: ObservableObject {
             jobs[target.id]?.task.cancel()
             return
         }
+        localRuns[key]?.review?.stop()
         Task { [harness] in
             _ = await harness.cancel(conversation: key.text)
             // The cancelled run's finished(cancelled) event sends the
@@ -905,7 +976,7 @@ final class ChatWireService: ObservableObject {
                 let project = projectRecord.map {
                     ChatProjectContext(
                         name: $0.name, home: $0.intendedHome?.rawValue,
-                        toolchainPin: nil)
+                        toolchainPin: $0.linkedProjectID.flatMap(toolchainPin))
                 }
                 let turns = runtime.projection.providerTurns
                     + [.user(pending.text)]
@@ -1120,7 +1191,9 @@ final class ChatWireService: ObservableObject {
                     projectRef(for: $0, key: key)
                 },
                 detail: CloudText.displayable(detail),
-                current: summary.id == current ? true : nil)
+                current: summary.id == current ? true : nil,
+                activity: localRuns[key]?.chat == summary.id
+                    ? (localRuns[key]?.review?.awaitingDecision == true ? "approval" : "running") : nil)
         }
         asker.send(.chatRoster(ChatRoster(
             id: request.id, chats: Array(rows),
@@ -1131,6 +1204,21 @@ final class ChatWireService: ObservableObject {
     private func serveOpen(_ request: ChatOpen, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if request.action == nil, let run = localRuns[key], run.parked == nil,
+           run.review?.answer(request.ref, text: request.answer) == true {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+            return
+        }
+        if let text = request.answer {
+            let ok = request.action == nil && opened == key && handoff?.selection.flatMap { target in
+                jobs[target.id].map { job in
+                    active[key]?.requestID == job.request && job.review.answer(request.ref, text: text)
+                }
+            } == true
+            asker.send(.chatResult(ChatResult(id: request.id, ok: ok,
+                code: ok ? nil : "busy", message: ok ? nil : "Check the question and choice.")))
+            return
+        }
         if request.action != nil {
             Task {
                 do {
@@ -1151,7 +1239,8 @@ final class ChatWireService: ObservableObject {
             return
         }
         let previous = opened == key ? handoff?.selection : nil
-        guard active[key] == nil || (previous != nil && request.background == true) else {
+        let browsing = localRuns[key] != nil && chatRefs[key]?[request.ref] != nil
+        guard active[key] == nil || ((previous != nil || browsing) && request.background == true) else {
             asker.send(.chatResult(ChatResult(
                 id: request.id, ok: false, code: "busy",
                 message: "Cancel the streaming answer first")))
@@ -1202,6 +1291,32 @@ final class ChatWireService: ObservableObject {
            draw. Opening a long chat therefore costs one read on this
            side and nothing on the wire. */
         if opened == key { _ = handoff?.select(nil) }
+        if var run = localRuns[key], previous == nil || active[key] == nil {
+            guard request.background == true || summary.id != run.chat else {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "busy", message: "Still running")))
+                return
+            }
+            if run.parked == nil {
+                flush(key: key, on: asker)
+                run.parked = active.removeValue(forKey: key)
+            }
+            if summary.id == run.chat, let resumed = run.parked {
+                run.parked = nil
+                active[key] = resumed
+                active[key]?.heartbeatGeneration += 1
+                currentChat[key] = summary.id
+                var answer = ChatResult(id: request.id, ok: true)
+                answer.runningID = resumed.requestID
+                answer.nextSeq = resumed.seq
+                run.replay.attach(to: &answer)
+                localRuns[key] = run
+                asker.send(.chatResult(answer))
+                beat(key: key, on: asker, requestID: resumed.requestID)
+                run.review?.present()
+                return
+            }
+            localRuns[key] = run
+        }
         currentChat[key] = summary.id
         conversations[key] = (try? store.loadTranscript(summary.id))?.turns ?? []
         switchStream(from: previous, to: nil, key: key, request: request, on: asker)
@@ -1210,6 +1325,36 @@ final class ChatWireService: ObservableObject {
     private func serveHistory(_ request: ChatHistory, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if request.view == .setup {
+            let target = opened == key ? handoff?.selection : nil
+            let chat = currentChat[key]
+            let project = chat.flatMap { try? store.summary($0) }.flatMap(\.projectID)
+                .flatMap { try? store.project($0) }
+            let status = project?.linkedProjectID.flatMap { id in projectCatalog().first { $0.projectID == id } }
+            Task {
+                let catalog = await harness.toolSession(selector: key.text, mode: .build) { _ in }
+                guard asker.guestKey == key, currentChat[key] == chat,
+                      (opened == key ? handoff?.selection : nil) == target else {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "busy",
+                                                      message: "Selection changed. Check setup again.")))
+                    return
+                }
+                var rows = WorkbenchHistory.setup(target: target, machine: key.machine.slug,
+                    project: project, status: status, pin: project?.linkedProjectID.flatMap(toolchainPin),
+                    tools: catalog.descriptors.map(\.name))
+                let identity = target.map { "codex/" + $0.id } ?? chat.map { "now/" + $0.rawValue }
+                if let identity, let latest = receipts.latest(on: key.machine.slug, conversation: identity) {
+                    let running = target.map { jobs[$0.id] != nil } ?? (localRuns[key]?.chat == chat && chat != nil)
+                    rows += CodexTarget.lines("Last submission: " + (running ? "Running" : latest.rawValue), kind: "model")
+                }
+                asker.send(.chatTranscript(CodexTarget.page(rows, request: request)))
+            }
+            return
+        }
+        if request.view == .search && !(1...80).contains(request.query?.count ?? 0) {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error", message: "Enter 1 to 80 characters.")))
+            return
+        }
         if opened == key, let grant = handoff, grant.key == key {
             Task {
                 do {
@@ -1234,6 +1379,11 @@ final class ChatWireService: ObservableObject {
         /* Counted from the END: the newest page first, older pages by
            asking again. That is what makes an open cheap on a machine
            that can hold 300 lines of a transcript with thousands. */
+        if let view = request.view, view != .conversation {
+            let filtered = WorkbenchHistory.saved(transcript, view: view, query: request.query)
+            asker.send(.chatTranscript(CodexTarget.page(filtered, request: request)))
+            return
+        }
         let rows = transcript.rows
         let taken = min(max(0, request.cursor ?? 0), rows.count)
         let end = rows.count - taken
@@ -1241,7 +1391,8 @@ final class ChatWireService: ObservableObject {
         let page = rows[start..<end].map {
             ChatTranscriptRow(
                 kind: $0.kind.rawValue,
-                text: CloudText.displayable($0.text))
+                text: $0.kind == .tool && $0.text == ChatQuestionTool.descriptor.name
+                    ? "Asked for your input" : CloudText.displayable($0.text))
         }
         asker.send(.chatTranscript(ChatTranscript(
             id: request.id, rows: Array(page), more: start > 0)))
@@ -1417,13 +1568,17 @@ final class ChatWireService: ObservableObject {
     private func handle(
         _ event: ChatHarnessEvent, key: GuestKey, on asker: Session
     ) {
-        guard var turn = active[key] else { return }
-        let runtime = currentChat[key].flatMap {
+        let run = localRuns[key]
+        let visible = run?.parked == nil
+        guard var turn = run?.parked ?? active[key] else { return }
+        let runtime = (run?.chat ?? currentChat[key]).flatMap {
             try? runtimeRegistry?.runtime(for: $0)
         }
         switch event {
         case .delta(let part):
             runtime?.receiveDelta(part)
+            run?.replay.record(.textDelta(part))
+            guard visible else { return }
             turn.pendingText += part
             active[key] = turn
             // Coalesce: token-sized frames would flood a 68030. Flush
@@ -1441,6 +1596,8 @@ final class ChatWireService: ObservableObject {
             }
         case .activity(let line):
             try? runtime?.reportProviderActivity(line)
+            run?.replay.add(line, kind: "note")
+            guard visible else { return }
             flush(key: key, on: asker)
             remember(line, key: key)
             // Workspace providers report prose but no stable call identity.
@@ -1451,6 +1608,8 @@ final class ChatWireService: ObservableObject {
             try? runtime?.beginTool(
                 callID: ChatCallID(callID), name: name,
                 argumentsJSON: argumentsJSON)
+            run?.replay.add(ChatToolSession.toolLabel(name), kind: "tool")
+            guard visible else { return }
             flush(key: key, on: asker)
             remember("Using \(name)", key: key)
             guard var current = active[key] else { return }
@@ -1465,6 +1624,7 @@ final class ChatWireService: ObservableObject {
             try? runtime?.finishTool(
                 callID: ChatCallID(callID), text: text,
                 imagePNG: imagePNG, isError: isError)
+            guard visible else { return }
             guard let current = active[key] else { return }
             let ref = current.callRefs[callID]
             let name = current.callLabels[callID] ?? "Tool"
@@ -1473,11 +1633,12 @@ final class ChatWireService: ObservableObject {
                    verb: "Using \(name)",
                    outcome: isError ? text : ChatToolSession.toolLabel(name), key: key, on: asker)
         case .skillLoaded(let name):
-            if opened == key {
+            if run == nil && opened == key {
                 status("Loaded skill \(name)", key: key, on: asker)
                 return
             }
             try? runtime?.loadSkill(name)
+            guard visible else { return }
             /* Recorded so the NEXT turn's system prompt carries the
                body; this turn already read it as the tool result. */
             var loaded = loadedSkills[key] ?? []
@@ -1487,6 +1648,16 @@ final class ChatWireService: ObservableObject {
             }
             status("Loaded skill \(name)", key: key, on: asker)
         case .finished(let outcome):
+            if let run {
+                receipts.mark(run.submission, on: key.machine.slug, conversation: "now/" + run.chat.rawValue,
+                              outcome: outcome.ok ? .completed : .stopped)
+                run.review?.stop()
+            }
+            localRuns[key] = nil
+            if !visible {
+                try? runtime?.finish(ok: outcome.ok, code: outcome.code, message: outcome.message)
+                return
+            }
             flush(key: key, on: asker)
             if outcome.ok {
                 status("", key: key, on: asker)

@@ -24,7 +24,22 @@ final class CodexReview {
     var awaitingDecision: Bool { pending != nil }
     private var pending: ChatStatus?
     private var reply: CheckedContinuation<Bool, Never>?
+    private var expiry: Task<Void, Never>?
     private var stopped = false
+    private var question: CodexQuestion?
+    private var response: CheckedContinuation<String?, Never>?
+
+    func ask(_ item: CodexQuestion) async -> String? {
+        guard !stopped, pending == nil else { return nil }
+        return await withCheckedContinuation { continuation in
+            question = item
+            response = continuation
+            pending = ChatStatus(id: request, text: "Waiting for your answer", question: item.prompt,
+                allowRef: "q" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
+            scheduleExpiry()
+            present()
+        }
+    }
 
     init(request: Int, desktop: DesktopChoice = DesktopChoice(),
          automaticDesktop: @escaping () -> Bool = { false },
@@ -53,21 +68,42 @@ final class CodexReview {
             reply = continuation
             pending = ChatStatus(id: request, text: "Codex needs approval", approval: detail,
                 allowRef: "a" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
+            scheduleExpiry()
             present()
+        }
+    }
+
+    private func scheduleExpiry() {
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(300)) } catch { return }
+            guard let self, let ref = pending?.allowRef else { return }
+            finish(false)
+            deliver(ChatStatus(id: request, text: "Request expired", expiredRef: ref))
         }
     }
 
     func present() { if let pending { deliver(pending) } }
 
-    func answer(_ ref: String) -> Bool {
+    func answer(_ ref: String, text: String? = nil) -> Bool {
         guard let pending, ref == pending.allowRef || ref == pending.denyRef else { return false }
+        if let question, ref == pending.allowRef {
+            guard let text, let value = question.resolve(text) else { return false }
+            finish(false, value: value)
+            return true
+        }
+        guard text == nil else { return false }
         finish(ref == pending.allowRef)
         return true
     }
 
     func stop() { stopped = true; finish(false) }
 
-    private func finish(_ allowed: Bool) {
+    private func finish(_ allowed: Bool, value: String? = nil) {
+        expiry?.cancel()
+        expiry = nil
+        question = nil
+        response?.resume(returning: value)
+        response = nil
         pending = nil
         reply?.resume(returning: allowed)
         reply = nil

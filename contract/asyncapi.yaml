@@ -3806,6 +3806,19 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.send }
+        questions:
+          type: boolean
+          description: >
+            Guest can present a non-secret question during this turn, answer once
+            via chat.open, or skip. Omit to disable the NOW Chat question tool.
+            A pending request expires after five minutes or on disconnect.
+        submission:
+          type: string
+          maxLength: 64
+          description: >
+            Opaque id for a new prompt. A host remembers the last 64 submissions per
+            machine across sessions. A repeat returns busy without invoking a provider.
+            An interrupted submission has unknown outcome and must never retry automatically.
         followUpTo:
           type: integer
           description: >
@@ -3900,6 +3913,14 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        expiredRef:
+          type: string
+          maxLength: 8
+          description: Allow ref of an expired request. Clear only that matching prompt.
+        question:
+          type: string
+          maxLength: 768
+          description: Non-secret question and numbered choices. Reply via chat.open answer and the one-use allowRef or decline via denyRef. Never treat as permission.
         followUp:
           enum: [steer, queue]
           description: Available input action on the active or rejoined turn.
@@ -4207,6 +4228,10 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.open }
+        answer:
+          type: string
+          maxLength: 512
+          description: Answer for an active question only. A choice number selects its displayed label. Never authorizes an approval or switches threads.
         action:
           enum: [pin, unpin, archive, rename]
           description: Manage a visible authorized Codex thread without changing selection. Omit for ordinary opens.
@@ -4215,7 +4240,7 @@ components:
         background:
           type: boolean
           description: >
-            The guest supports switching away from an active Codex task.
+            The guest supports switching away from an active Codex or saved NOW Chat task.
             Only a successful conversation switch detaches the old stream.
             Directory navigation keeps it attached. A task remains bound
             to this grant and ends on cancellation, disconnect or revocation.
@@ -4242,6 +4267,13 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.history }
+        view:
+          enum: [conversation, work, changes, output, search, setup]
+          description: Optional read-only filtered transcript. Pages count backwards within this view. Old clients omit this field.
+        query:
+          type: string
+          maxLength: 80
+          description: Literal case-insensitive search within the current authorized conversation.
         id: { type: integer }
         cursor:
           type: integer
@@ -7495,6 +7527,13 @@ components:
       args:
         type: object
         properties:
+          controlFormat:
+            type: string
+            enum: [tuple-v1]
+            description: >
+              Opt into compact control rows to fit more controls in a
+              single bounded walk. Omission preserves object rows. Older
+              guests may ignore this preference and return objects.
           serialHi:
             type: integer
             description: The process to observe. Omit for the frontmost.
@@ -8822,22 +8861,32 @@ components:
                       controls:
                         type: array
                         items:
-                          type: object
-                          properties:
-                            ref:
-                              type: string
+                          oneOf:
+                            - type: array
                               description: >
-                                The opaque reference, "now-element-" and
-                                a UUID.
-                            title: { type: string }
-                            occurrence: { type: integer }
-                            visible: { type: boolean }
-                            enabled: { type: boolean }
-                            bounds:
-                              $ref: "#/components/x-commands/observe/x-bounds"
-                            value: { type: integer }
-                            min: { type: integer }
-                            max: { type: integer }
+                                Only for elements with controlFormat tuple-v1.
+                                In order, ref, title, occurrence, visible, enabled,
+                                left, top, right, bottom, value, min, max.
+                                Same types and meaning as the object form.
+                              minItems: 12
+                              maxItems: 12
+                              items: {}
+                            - type: object
+                              properties:
+                                ref:
+                                  type: string
+                                  description: >
+                                    The opaque reference, "now-element-" and
+                                    a UUID.
+                                title: { type: string }
+                                occurrence: { type: integer }
+                                visible: { type: boolean }
+                                enabled: { type: boolean }
+                                bounds:
+                                  $ref: "#/components/x-commands/observe/x-bounds"
+                                value: { type: integer }
+                                min: { type: integer }
+                                max: { type: integer }
     handle:
       description: >
         Take ONE reference back to a live element, or refuse — precisely.

@@ -758,7 +758,6 @@ static void development_idle(void)
     int active;
     char ref[40];
 
-    now_development_runtime_idle();
     active = now_development_runtime_active();
     now_development_runtime_product(ref, sizeof ref);
     hilite_if_changed(g_cancel, &g_cancel_hilite, active != 0);

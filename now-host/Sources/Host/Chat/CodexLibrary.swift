@@ -27,6 +27,23 @@ final class CodexLibrary {
         return row
     }
 
+    func destinations(_ project: CodexProject, row: ChatRosterRow) -> [ChatProjectRow] {
+        guard project.roots.count > 1 else {
+            return [ChatProjectRow(ref: row.ref, label: row.label, draft: row.draft)]
+        }
+        return project.roots.enumerated().compactMap { index, root in
+            let single = CodexProject(id: project.id, name: project.name, roots: [root])
+            guard let path = single.draftRoot else { return nil }
+            let ref = sidebarToken("root:" + project.id + ":" + path)
+            if archives[ref] == nil {
+                archives[ref] = CodexTarget(id: UUID().uuidString, cwd: path, newProject: project.id)
+            }
+            let label = String(row.label.prefix(12)) + " " + String(index + 1) + " " +
+                URL(fileURLWithPath: path).lastPathComponent
+            return ChatProjectRow(ref: ref, label: ChatWireText.label(label), draft: ref)
+        }
+    }
+
     func projectlessRow() -> ChatProjectRow {
         let ref = sidebarToken("projectless")
         if archives[ref] == nil {
@@ -53,6 +70,8 @@ final class CodexLibrary {
     private var following: CodexDirectory?
     private var navigating = false
     private var history: [ChatTranscriptRow] = []
+    private var historyView = ChatHistory.View.conversation
+    private var historyQuery: String?
     private var lastTurn: [ChatTranscriptRow]?
     var recentRows: [ChatTranscriptRow] {
         lastTurn ?? Array(history.suffix(ChatWireService.historyRows))
@@ -228,14 +247,27 @@ final class CodexLibrary {
         }
         let stamp = generation
         let taken = max(0, request.cursor ?? 0)
-        if taken == 0 { history = []; older = nil; lastTurn = nil }
+        let view = request.view ?? .conversation
+        if taken == 0 || view != historyView || historyQuery != request.query {
+            history = []
+            older = nil
+            historyView = view
+            historyQuery = request.query
+            lastTurn = nil
+        }
+        var seen = Set<String>()
         if taken == 0 || (taken >= history.count && older != nil) {
             repeat {
-                let data = try await reader.historyData(selection, cursor: older)
+                let data = try await reader.historyData(selection, cursor: older,
+                    full: view != .conversation && view != .search)
                 guard stamp == generation else { throw CodexTarget.unavailable }
-                history.insert(contentsOf: try CodexTarget.recent(data), at: 0)
+                let rows = try view == .conversation ? CodexTarget.recent(data)
+                    : WorkbenchHistory.codex(data, view: view, query: request.query)
+                history.insert(contentsOf: rows, at: 0)
                 let cursor = try CodexJSON.object(data)["nextCursor"] as? String
-                guard cursor == nil || cursor != older else { throw CodexTarget.unavailable }
+                if let cursor {
+                    guard cursor != older, seen.insert(cursor).inserted else { throw CodexTarget.unavailable }
+                }
                 older = cursor
             } while history.count <= taken && older != nil
         }
@@ -246,9 +278,10 @@ final class CodexLibrary {
 }
 
 extension CodexAppServerClient {
-    func historyData(_ target: CodexTarget, cursor: String?) async throws -> Data {
+    func historyData(_ target: CodexTarget, cursor: String?, full: Bool = false) async throws -> Data {
         var params: [String: Any] = ["threadId": target.id, "limit": 6,
                                      "sortDirection": "desc", "itemsView": "summary"]
+        if full { params["limit"] = 1; params["itemsView"] = "full"; params["deferImages"] = true }
         params["cursor"] = cursor
         return try await request(method: "thread/turns/list", params: params)
     }

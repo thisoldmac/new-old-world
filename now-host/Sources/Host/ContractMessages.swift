@@ -780,6 +780,8 @@ struct ChatCatalog: Codable, Equatable, Sendable {
 enum ChatFollowUp: String, Codable, Sendable { case steer, queue }
 
 struct ChatSend: Codable, Equatable, Sendable {
+    var questions: Bool? = nil
+    var submission: String? = nil
     var followUpTo: Int? = nil
     var followUp: ChatFollowUp? = nil
     var modelRef: String? = nil
@@ -863,6 +865,7 @@ struct ChatRoster: Codable, Equatable, Sendable {
 }
 
 struct ChatOpen: Codable, Equatable, Sendable {
+    var answer: String?
     var id: Int
     var action: String?
     var name: String?
@@ -871,6 +874,9 @@ struct ChatOpen: Codable, Equatable, Sendable {
 }
 
 struct ChatHistory: Codable, Equatable, Sendable {
+    enum View: String, Codable, Sendable { case conversation, work, changes, output, search, setup }
+    var view: View?
+    var query: String?
     var id: Int
     /// Rows already received, counted from the END of the transcript.
     var cursor: Int? = nil
@@ -960,6 +966,8 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// One transient line of what the model is doing; also the
     /// family's keep-alive. Empty clears.
     var text: String
+    var question: String?
+    var expiredRef: String?
     var approval: String? = nil
     var allowRef: String? = nil
     var denyRef: String? = nil

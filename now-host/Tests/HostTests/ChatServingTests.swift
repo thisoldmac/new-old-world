@@ -442,6 +442,59 @@ final class ChatServingTests: XCTestCase {
         XCTAssertNil(pendingAfterRun.pending)
     }
 
+    func testNOWQuestionAnswerIsSingleUseAndSubmissionDoesNotRepeat() async throws {
+        let call = ChatToolCall(id: "shade", name: "chat_ask_user",
+            argumentsJSON: #"{"question":"Choose a color","choices":["Red","Blue"]}"#)
+        installChat(script: [[.finished(.toolUse([call]))], [.textDelta("ok"), .finished(.endTurn)]])
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+        var request = ChatSend(questions: true, submission: "ink-1", id: 70, ref: ref,
+                               mode: "build", prompt: "Choose")
+        try guest.send(.chatSend(request))
+        func pending() -> ChatStatus? {
+            guest.received.compactMap { frame -> ChatStatus? in
+                if case .chatStatus(let row) = frame, row.question != nil { return row }
+                return nil
+            }.first
+        }
+        try await waitUntil("guest question") { pending() != nil }
+        let token = try XCTUnwrap(pending()?.allowRef)
+        try guest.send(.chatOpen(ChatOpen(answer: "2", id: 71, ref: token)))
+        let accepted = try await result(on: guest, id: 71)
+        XCTAssertTrue(accepted.ok)
+        _ = try await result(on: guest, id: 70)
+        try guest.send(.chatOpen(ChatOpen(answer: "1", id: 72, ref: token)))
+        let repeated = try await result(on: guest, id: 72)
+        XCTAssertFalse(repeated.ok)
+        request.id = 73
+        try guest.send(.chatSend(request))
+        let duplicate = try await result(on: guest, id: 73)
+        XCTAssertEqual(duplicate.code, "busy")
+        XCTAssertEqual(provider.requests.count, 2)
+    }
+
+    func testBrowseAndRejoinRunningNOWChat() async throws {
+        installChat(script: [], hangsWhenDry: true)
+        let other = try XCTUnwrap(store).createChat(title: "Another chat")
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+        try guest.send(.chatSend(ChatSend(id: 71, ref: ref, prompt: "Run a build")))
+        try await waitUntil("began") { self.provider.requests.count == 1 }
+        try guest.send(.chatChats(ChatChats(id: 72)))
+        let list = try await roster(on: guest, id: 72)
+        let running = try XCTUnwrap(list.chats.first { $0.current == true })
+        let away = try XCTUnwrap(list.chats.first { $0.label == other.title })
+        try guest.send(.chatOpen(ChatOpen(id: 73, ref: away.ref, background: true)))
+        let switched = try await result(on: guest, id: 73)
+        XCTAssertTrue(switched.ok)
+        try guest.send(.chatOpen(ChatOpen(id: 74, ref: running.ref, background: true)))
+        let joined = try await result(on: guest, id: 74)
+        XCTAssertEqual(joined.runningID, 71)
+        XCTAssertTrue(joined.rows?.contains { $0.text == "Run a build" } == true)
+        try guest.send(.chatCancel(ChatCancel(id: 71)))
+        _ = try await result(on: guest, id: 71)
+    }
+
     func testBusyQueuedRunRefusesWithoutConsumingPendingPrompt() async throws {
         installChat(script: [], hangsWhenDry: true)
         let guest = try await connectedGuest()

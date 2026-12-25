@@ -31,6 +31,7 @@
 #include "workshop_drop.h"
 #include "workshop_layout.h"
 #include "workshop_window.h"
+#include "development_runtime.h"
 #include "receive_progress.h"
 #include "update_install.h"
 #include "about_box.h"
@@ -43,6 +44,7 @@ enum {
     kFileSharingItem = 3,
     kFileQuitItem = 5,
     kEditMenuID = 142,
+    kWorkMenuID = 169,
     kEditCopyItem = 1,
     kEditPreferencesItem = 3,
     kWindowsMenuID = 140,
@@ -73,11 +75,17 @@ static const unsigned char k_sharing_menu_item[] = {
     '.', '.', '.', ' '
 };
 /* Chat owns its TextEdit selection. Other pages retain page-level Copy. */
-static const char k_chat_commands[] = "zxvakfbln.prh";
+static const char k_chat_commands[] = "zxvakfbln.prhdj";
 static const char *const k_chat_labels[] = {
     "Undo/Z", "Cut/X", "Paste/V", "Select All/A", "Search Chats/F", "Find in Conversation/K",
     "Toggle Chats/B", "Focus Prompt/L", "New Chat/N", "Stop/.",
-    "Pin or Unpin", "Rename Thread...", "Archive Thread..."
+    "Pin or Unpin", "Rename Thread...", "Archive Thread...", "Recover Draft", "Review Request/J",
+};
+static const unsigned char k_work_menu_title[] = {4, 'W','o','r','k'};
+static const char k_work_commands[] = "wyoqetug";
+static const char *const k_work_labels[] = {
+    "Show Work", "Show Changes", "Show Command Output", "Discuss Selection",
+    "Development Setup", "Draft Build and Test", "Draft Run on This Mac", "Draft Rollback"
 };
 enum { kFirstChatCommand = 5 };
 static const unsigned char k_edit_menu_title[] = {
@@ -166,6 +174,7 @@ static void create_menu_bar(void)
     MenuRef apple_menu = GetMenu(kAppleMenuID);
     MenuRef file_menu = NewMenu(kFileMenuID, k_file_menu_title);
     MenuRef edit_menu = NewMenu(kEditMenuID, k_edit_menu_title);
+    MenuRef work_menu = NewMenu(kWorkMenuID, k_work_menu_title);
     MenuRef view_menu = NewMenu(kViewMenuID, k_view_menu_title);
     MenuRef windows_menu = NewMenu(kWindowsMenuID, k_windows_menu_title);
 
@@ -196,6 +205,15 @@ static void create_menu_bar(void)
         }
     }
     InsertMenu(edit_menu, 0);
+    if (work_menu) {
+        int i;
+        for (i = 0; k_work_commands[i]; ++i) {
+            Str255 item;
+            CopyCStringToPascal(k_work_labels[i], item);
+            AppendMenu(work_menu, item);
+        }
+        InsertMenu(work_menu, 0);
+    }
     /* View selects a Workshop module (the item number IS the module ID);
        no item carries a Cmd-key (I4a - the rail is the navigation).
        Windows reopens the one window. Every module lives in the
@@ -325,6 +343,14 @@ static void close_front_window(void)
    changes are touched; everything else is unconditionally live. */
 static void adjust_menus(void)
 {
+    MenuRef work = GetMenuHandle(kWorkMenuID);
+    if (work) {
+        int i;
+        for (i = 0; k_work_commands[i]; ++i) {
+            if (chat_edit_enabled(k_work_commands[i])) EnableMenuItem(work, i + 1);
+            else DisableMenuItem(work, i + 1);
+        }
+    }
     MenuRef edit_menu = GetMenuHandle(kEditMenuID);
 
     if (edit_menu == NULL) {
@@ -370,6 +396,9 @@ static void handle_menu_choice(long choice)
         } else if (LoWord(choice) == kFileQuitItem) {
             g_running = false;
         }
+    } else if (HiWord(choice) == kWorkMenuID) {
+        unsigned item = LoWord(choice);
+        if (item > 0 && item < sizeof k_work_commands) chat_edit(k_work_commands[item - 1]);
     } else if (HiWord(choice) == kEditMenuID) {
         if (LoWord(choice) == kEditCopyItem) {
             if (!chat_edit('c')) (void)workshop_copy();
@@ -709,6 +738,9 @@ int main(void)
            can ripen without waiting a whole loop. */
         now_continuity_dragmgr_service();
         dispatch_pending_menu_choice();
+        /* ToolServer may be serving the wire before Projects has ever
+           opened. Advance once per outer loop, before pages read status. */
+        now_development_runtime_idle();
         workshop_idle();
         /* Whether or not the Workshop is open: a file the host pushes
            arrives without anyone here having asked for it, so its

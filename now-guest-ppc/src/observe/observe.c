@@ -11,6 +11,7 @@
 #include "axtext.h"
 #include "json.h"
 #include "obsref.h"
+#include "obscontrol.h"
 #include "peek.h"
 #include "proc_roster.h"
 
@@ -699,7 +700,7 @@ static int emit_window_text(char *out, long cap, long *used,
    reference for the window called Save" call, deliberately, because that
    would be a way to name an element without observing it. */
 static int emit_tree(char *out, long cap, long *used, NowObsTarget *target,
-                     int *truncated)
+                     int compact, int *truncated)
 {
     /* Static, not automatic: NowAxTitleEntry carries a 255-byte title, so
        these two tables are ten kilobytes of stack in a function that runs
@@ -809,10 +810,6 @@ static int emit_tree(char *out, long cap, long *used, NowObsTarget *target,
             NowAxControl item;
             unsigned int control_occurrence = 0;
 
-            if (cap - *used < kObsTailSlack) {
-                *truncated = 1;
-                break;
-            }
             if (now_ax_read_control(&target->context.memory, &window, control,
                                     &item) != kNowAxOk) {
                 *truncated = 1;
@@ -834,23 +831,11 @@ static int emit_tree(char *out, long cap, long *used, NowObsTarget *target,
             id.ref.control_title_len = (size_t)item.title_len;
             id.ref.control_occurrence = control_occurrence;
             id.ref.node_fingerprint = id.node_fingerprint;
-            token[0] = '\0';
-            (void)now_obs_mint(&g_registry, kNowObsKindElement, &id, token,
-                               sizeof(token));
-
             now_json_escape(item.title, title, sizeof(title));
-            if (!append(out, cap, used,
-                        "%s{\"ref\":\"%s\",\"title\":\"%s\","
-                        "\"occurrence\":%u,\"visible\":%s,\"enabled\":%s,"
-                        "\"bounds\":{\"left\":%d,\"top\":%d,\"right\":%d,"
-                        "\"bottom\":%d},\"value\":%d,\"min\":%d,\"max\":%d}",
-                        first_control ? "" : ",", token, title,
-                        control_occurrence,
-                        item.visible ? "true" : "false",
-                        item.enabled ? "true" : "false",
-                        (int)item.left, (int)item.top, (int)item.right,
-                        (int)item.bottom, (int)item.value, (int)item.min,
-                        (int)item.max)) {
+            if (!now_obs_mint(&g_registry, kNowObsKindElement, &id,
+                              token, sizeof token)
+                || !now_obs_append_control(out, cap, used, first_control, compact,
+                                           token, title, control_occurrence, &item)) {
                 *truncated = 1;
                 break;
             }
@@ -908,7 +893,7 @@ static int read_scope(const char *request_json, char *scope, long cap)
  * `scope` is then that fact in a word rather than a second selector. */
 static void walk_reply(const char *key, const char *scope, long id,
                        char *out, long cap,
-                       const ProcessSerialNumber *want)
+                       const ProcessSerialNumber *want, int compact)
 {
     NowProcRosterIter   it;
     NowProcRosterRow    proc;
@@ -959,7 +944,7 @@ static void walk_reply(const char *key, const char *scope, long id,
         }
         if (!append(out, cap, &used, "%s", first ? "" : ",")
             || !emit_process_head(out, cap, &used, &target)
-            || !emit_tree(out, cap, &used, &target, &truncated)
+            || !emit_tree(out, cap, &used, &target, compact, &truncated)
             || !append(out, cap, &used, "}")) {
             used = mark;
             truncated = 1;
@@ -967,6 +952,9 @@ static void walk_reply(const char *key, const char *scope, long id,
         }
         first = 0;
         count++;
+        /* Another roster entry cannot contribute to a single-target
+           reply. Its size check would wrongly flag a full but complete tree. */
+        if (want != NULL || front_only) break;
     }
     if (!append(out, cap, &used,
                 "],\"count\":%d,\"truncated\":%s,\"live\":%lu}}}",
@@ -987,7 +975,7 @@ void now_observe_command(const char *request_json, long id, char *out,
         fail(out, cap, id, "bad-request", "scope must be front or all");
         return;
     }
-    walk_reply("observe", scope, id, out, cap, NULL);
+    walk_reply("observe", scope, id, out, cap, NULL, 0);
 }
 
 /* --- axtree ------------------------------------------------------------ */
@@ -1011,7 +999,7 @@ void now_observe_axtree_command(const char *request_json, long id, char *out,
         fail(out, cap, id, "bad-request", "scope must be front or all");
         return;
     }
-    walk_reply("axtree", scope, id, out, cap, NULL);
+    walk_reply("axtree", scope, id, out, cap, NULL, 0);
 }
 
 /* --- elements ----------------------------------------------------------
@@ -1038,10 +1026,12 @@ void now_observe_elements_command(const char *request_json, long id,
         lo = now_json_find_int(request_json, "serialLo", 0L);
         psn.highLongOfPSN = hi;
         psn.lowLongOfPSN = (unsigned long)lo;
-        walk_reply("elements", "process", id, out, cap, &psn);
+        walk_reply("elements", "process", id, out, cap, &psn,
+                   now_obs_compact_controls(request_json));
         return;
     }
-    walk_reply("elements", "front", id, out, cap, NULL);
+    walk_reply("elements", "front", id, out, cap, NULL,
+               now_obs_compact_controls(request_json));
 }
 
 /* --- axsnap ------------------------------------------------------------ */

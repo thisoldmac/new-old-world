@@ -258,6 +258,29 @@ actor CodexAppServerClient {
                 }
                 return
             }
+            if method == "item/tool/requestUserInput", let review,
+               let turnID = params["turnId"] as? String, let active = turns[turnID],
+               params["threadId"] as? String == active.threadID,
+               let fields = params["questions"] as? [[String: Any]], !fields.isEmpty {
+                let questions = fields.compactMap(CodexQuestion.init)
+                guard questions.count == fields.count,
+                      Set(questions.map(\.id)).count == fields.count else {
+                    refuseServerRequest(id: id, method: method, params: params)
+                    return
+                }
+                Task {
+                    var answers = [String: [String: [String]]]()
+                    for question in questions {
+                        guard turns[turnID]?.token == active.token else { return }
+                        let response = await review.ask(question)
+                        answers[question.id] = ["answers": response.map { [$0] } ?? []]
+                    }
+                    guard turns[turnID]?.token == active.token else { return }
+                    do { try transport.send(CodexJSON.data(["id": id, "result": ["answers": answers]])) }
+                    catch { failTurn(turnID, reason: "Could not send user input") }
+                }
+                return
+            }
             if mode == .ask, let review,
                let turnID = params["turnId"] as? String,
                let threadID = params["threadId"] as? String,

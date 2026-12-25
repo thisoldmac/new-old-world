@@ -7,6 +7,94 @@ search:
 
 # Open issues
 
+## PowerPC Chat workbench (2026-12-25)
+
+**Tested in a Mac OS 9.1 emulator with scripted providers.** The Work
+menu opens recorded activity, changes, command output and development
+setup. Discuss Selection quotes selected rows into an empty composer.
+Build, Run and Rollback prepare editable requests. Sending one uses the
+selected model and access mode. Tool availability depends on the runtime
+that owns the thread. An existing Desktop conversation can have different
+tools from the host catalog.
+
+The emulator showed a saved NOW conversation accepting a question after
+switching away and back. The Codex fixture exercised a numbered choice,
+denial and a search outside the loaded page. A scripted workspace called
+the real upload, launch and screen capture tools for two versions of a
+small cross-compiled application. Both launches matched the foreground
+process and both copies retained their data and resource fork sizes,
+type and creator. A separate staging test relaunched the previous copy.
+The compiler ran on the host outside Chat. The guest had no registered
+MPW toolchain.
+
+**Recovery limits.** Edit > Recover Draft restores a single in-memory
+buffer. Reopen the intended conversation first. A receipt records the
+outcome NOW observed, which cannot establish the state of an external
+edit. Inspect history before repeating interrupted work. Browsing while
+a saved NOW job runs keeps that job active. Losing the connection cancels
+session-bound work and clears pending decisions. Older history can lack
+patches, tool output or duration. A recorded patch does not identify
+pre-existing changes in the working tree.
+
+**Wallstreet follow-up.** A guest-initiated Codex conversation built and
+qualified a calculator with MPW on the Wallstreet. The follow-up tests
+below ran on a separate branch. The combined workbench build still needs
+a physical run covering the Work menu and interrupted deployment recovery.
+
+## Development and control receipts on PowerPC (2026-12-25)
+
+On Mac OS 9.2.2 the first MPW action finished in ToolServer while the
+build still reported zero actions complete. Only created Workshop pages
+received idle calls. The PowerPC outer loop now advances the service before
+the Workshop reads its state. After a fresh launch into Chat, without
+opening Projects, the guest completed an active build, reported an
+intentional MrC error from an inactive candidate, then built a corrected
+candidate. Promotion and the active rebuild agreed on the source digest.
+The typed launch test matched the resulting process.
+
+Two host operations lost information during conversion. Import rewrote
+the file identity records before measuring the tree, normalizing line
+endings. The original host rejected a CR-only manifest and the fixed host
+imported the same bytes unchanged with the same guest. Also, listing two
+projects trapped on a duplicate Project key. The host now keeps the ordered
+rows and reads individual receipt fields only when unique. The same
+two-project catalog returned both entries after the fix.
+
+The host previously accepted only the literal dispatched verdict. It now
+recognizes both PowerPC control verdicts and keeps settlement separate.
+Ten push-button receipts reported dispatch with unconfirmed settlement.
+Screen captures independently showed 42 for both 1 + 41 and 36 + 6.
+The moved-control verdict has loopback coverage only.
+
+After a network interruption and reboot, host build `0cd7715c9ae5` and
+guest build `e38808b7ec22` reconnected. The promoted project reimported
+with its CR-only manifest byte-for-byte intact. A cold ToolServer build
+with Finder initially in front produced `product-50d53820eb0b17a3`.
+The launch test, keyboard arithmetic, divide-by-zero recovery, Quit and
+relaunch passed.
+
+## Direct control observation on PowerPC (2026-12-25)
+
+The original guest returned 11 of 19 controls in the same calculator
+window for both frontmost and explicit process requests. Its 3,072-byte
+command result buffer reached the 512-byte reserve before the 24-control
+walk limit. Repeating with the new host and old guest confirmed the same
+truncated object reply.
+
+Host `90b5c3c47ac4` requests tuple-v1 from the guest. Guest `7006f515bffb`
+returned all 19 controls with distinct references and no truncation in
+both modes, twice, on the Wallstreet running Mac OS 9.2.2. The title,
+visibility, enabled state, value and translated rectangle of each matched
+the semantic snapshot. All eight previously omitted buttons were exercised
+through direct references. The screen showed 14 after 98 divided by 7,
+then -1.26 after multiplying by 9, changing sign and applying percent.
+All Clear returned the display to zero.
+
+The walk remains bounded. Longer titles, more windows or larger control
+lists can still produce a partial reply. Check the truncation flag before
+inferring that a control is absent. Callers omitting the preference still
+receive object rows.
+
 ## Focus during an automatic application relaunch (2026-12-24)
 
 The host panel installed build `fab79141908d` on a Wallstreet running
@@ -51,7 +139,8 @@ More in NOW Chat still controls filing of the current conversation.
 
 A Codex draft without a project gets a separate directory under
 `~/Lab/NOW/Chats` on first send. It starts without a project ID.
-Folders without one usable root remain visible but disabled. The
+For a project with multiple roots, choose a specific root in the composer.
+A project with no roots cannot start a draft. The
 picker uses the same Codex inventory as the navigator even during a
 search or with Projects closed. NOW Chat lists existing chat folders and code projects. Selecting
 an unlinked code project creates its associated chat folder on demand.

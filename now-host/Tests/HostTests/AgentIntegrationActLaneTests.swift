@@ -93,6 +93,43 @@ final class AgentIntegrationActLaneTests: XCTestCase {
         ]], error: nil)
     }
 
+    func testElementsNegotiatesCompactRowsAndPreservesAgentObjects() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer { guest.connection.cancel(); listener.stop() }
+        let seen = Box<[String: CommandArg]?>(nil)
+        let row = #"["now-element-11111111-2222-4333-8444-555555555555","A\"B",2,true,false,-4,15,89,101,-1,-9,20]"#
+        let tree = try JSONDecoder().decode(JSONValue.self, from: Data("""
+            {"scope":"front","count":1,"live":2,"truncated":false,"processes":[
+              {"name":"Demo","signature":"Demo","serialHi":0,"serialLo":5,
+               "front":true,"bind":"ok","stampTicks":99,"windows":[
+                {"ref":"\(Self.window)","title":"Demo","occurrence":0,"z":1,
+                 "visible":true,"kind":8,"bounds":{"left":-8,"top":10,"right":100,"bottom":120},
+                 "controls":[\(row)]}]}]}
+            """.utf8))
+        installResponder(on: guest, verb: "elements", seen: seen) { id in
+            .init(id: id, ok: true, output: nil, outputObjects: ["elements": tree], error: nil)
+        }
+        let result = await adapter(listener).observeElements(process: nil)
+        XCTAssertEqual(seen.value?["controlFormat"], .text("tuple-v1"))
+        guard case .completed(let observation) = result else {
+            return XCTFail("Compact control was unreadable: \(result)")
+        }
+        let button = try XCTUnwrap(observation.processes.first?.windows.first?.controls.first)
+        XCTAssertEqual(button, .init(ref: Self.element, title: "A\"B", occurrence: 2,
+                                     visible: true, enabled: false,
+                                     bounds: .init(left: -4, top: 15, right: 89, bottom: 101),
+                                     value: -1, min: -9, max: 20))
+        let legacy = try JSONEncoder().encode(button)
+        XCTAssertTrue(try JSONSerialization.jsonObject(with: legacy) is [String: Any])
+        XCTAssertEqual(try JSONDecoder().decode(AgentIntegrationElementTreeControl.self,
+                                                from: legacy), button)
+        for invalid in [row.dropLast() + ",0]", row.replacingOccurrences(of: ",20]", with: "]"),
+                        row.replacingOccurrences(of: "true", with: "1")] {
+            XCTAssertThrowsError(try JSONDecoder().decode(
+                AgentIntegrationElementTreeControl.self, from: Data(invalid.utf8)))
+        }
+    }
+
     // MARK: - 1. Dispatched comes off the machine
 
     /// A completed window act carries the machine's dispatch and the target
@@ -184,6 +221,33 @@ final class AgentIntegrationActLaneTests: XCTestCase {
                     + "for the machine: \(result)")
         }
         XCTAssertEqual(failure.code, "now-window-act-outcome-unknown")
+    }
+
+    func testControlDispatchRecognizesGuestVerdictsWithoutInventingEffect() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer { guest.connection.cancel(); listener.stop() }
+        let control = adapter(listener)
+        for (verdict, settlement) in [
+            ("dispatched-but-unconfirmed", "dispatched-but-unconfirmed"),
+            ("confirmed - the control moved", "confirmed"),
+            ("dispatched", "unknown"),
+            ("unexpected", "confirmed")
+        ] {
+            installResponder(on: guest, verb: "ctlact") { id in
+                .init(id: id, ok: true, output: ["ctlact": [
+                    ["Dispatch", verdict], ["Settlement", settlement]
+                ]], error: nil)
+            }
+            let result = await control.controlAct(.init(element: Self.element, part: 10))
+            if verdict == "unexpected" {
+                guard case .refused = result else { return XCTFail("Unknown verdict accepted") }
+            } else if case .completed(let receipt) = result {
+                XCTAssertEqual(receipt.dispatch, .dispatched)
+                XCTAssertEqual(receipt.settlement, settlement)
+            } else {
+                XCTFail("Rejected guest verdict \(verdict)")
+            }
+        }
     }
 
     /// The same gate on the other three dispatching acts, so a fix applied

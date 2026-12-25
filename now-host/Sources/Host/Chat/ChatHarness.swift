@@ -100,6 +100,7 @@ actor ChatHarness {
         mode: ChatMode = .build,
         loadedSkills: [String] = [],
         project: ChatProjectContext? = nil,
+        questions: CodexReview? = nil,
         events: @escaping @Sendable (ChatHarnessEvent) -> Void
     ) -> Bool {
         guard running[conversation] == nil else { return false }
@@ -107,7 +108,7 @@ actor ChatHarness {
             await self.turn(
                 wireModelID: wireModelID, transcript: transcript,
                 selector: selector, origin: origin, mode: mode,
-                loadedSkills: loadedSkills, project: project,
+                loadedSkills: loadedSkills, project: project, questions: questions,
                 events: events)
             self.finished(conversation)
         }
@@ -151,6 +152,7 @@ actor ChatHarness {
         mode: ChatMode,
         loadedSkills: [String],
         project: ChatProjectContext?,
+        questions: CodexReview?,
         events: @escaping @Sendable (ChatHarnessEvent) -> Void
     ) async {
         guard let (provider, modelID) = registry.resolve(wireID: wireModelID)
@@ -182,7 +184,7 @@ actor ChatHarness {
            capability check. */
         let session = reach.suppliesDescriptors ? toolSession(
             selector: selector, mode: mode, loadedSkills: loadedSkills,
-            client: client, events: events) : nil
+            client: client, questions: questions, events: events) : nil
 
         var working = transcript
         var appended: [ChatTurn] = []
@@ -368,6 +370,8 @@ actor ChatHarness {
     func toolSession(
         selector: String?, mode: ChatMode, loadedSkills: [String] = [],
         client supplied: AgentIntegrationClient? = nil,
+        transfer: ChatArtifactTransfer? = nil,
+        questions: CodexReview? = nil,
         events: @escaping @Sendable (ChatHarnessEvent) -> Void
     ) -> ChatToolSession {
         let client = supplied ?? makeClient(selector)
@@ -376,14 +380,26 @@ actor ChatHarness {
             names: skills.names.filter { !loadedSkills.contains($0) }) {
             tools.append(loader)
         }
+        if questions != nil { tools.append(ChatQuestionTool.descriptor) }
         let dispatch = HostProjectionDispatch(face: .chat, registry: projections, audit: audit)
         return ChatToolSession(descriptors: tools, events: events) { [self] call in
+            if let questions, call.name == ChatQuestionTool.descriptor.name {
+                return await ChatQuestionTool.answer(call, with: questions)
+            }
             if call.name == Self.loadSkillToolName {
                 let (result, loaded) = await loadSkill(call)
                 if let loaded { events(.skillLoaded(name: loaded)) }
                 return result
             }
-            return await invoke(call, dispatch: dispatch, selector: selector, through: client)
+            var grant: HostWorkspaceGrant?
+            if let transfer, call.name == GuestFilesUploadFileProjection.capability.rawValue {
+                grant = await transfer.authorize(call)
+                guard grant != nil else {
+                    return .toolResult(id: call.id, text: "Transfer declined or outside the selected workspace.",
+                                       imagePNG: nil, isError: true)
+                }
+            }
+            return await invoke(call, dispatch: dispatch, selector: selector, through: client, grant: grant)
         }
     }
 
@@ -391,7 +407,7 @@ actor ChatHarness {
         _ call: ChatToolCall,
         dispatch: HostProjectionDispatch,
         selector: String?,
-        through client: AgentIntegrationClient
+        through client: AgentIntegrationClient, grant: HostWorkspaceGrant?
     ) async -> ChatContent {
         // A model's JSON is a claim, not a fact: unparseable arguments
         // are a tool error the model reads, never a crash or a dispatch.
@@ -409,7 +425,7 @@ actor ChatHarness {
         }
         let outcome = await dispatch.invoke(
             call.name,
-            arguments: .init(raw: raw),
+            arguments: .init(raw: raw, workspaceGrant: grant),
             guest: selector,
             through: client)
         return ChatToolRendering.toolResult(id: call.id, outcome: outcome)

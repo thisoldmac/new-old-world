@@ -328,6 +328,8 @@ final class AgentIntegrationProjectsTests: XCTestCase {
         let project = try XCTUnwrap(created.project)
         let descriptor = try await descriptor(of: project.projectID,
                                               through: adapter)
+        let linkedID = try XCTUnwrap(ProjectID(rawValue: project.projectID))
+        XCTAssertEqual(adapter.chatToolchainPin(linkedID), "mpw-ffff-00001486@structural-1")
         XCTAssertTrue(descriptor.contains(
             "toolchain=mpw-ffff-00001486@structural-1"), descriptor)
         XCTAssertFalse(descriptor.contains("unselected@0"))
@@ -387,6 +389,8 @@ final class AgentIntegrationProjectsTests: XCTestCase {
         let project = try XCTUnwrap(created.project)
         let descriptor = try await descriptor(of: project.projectID,
                                               through: adapter)
+        let linkedID = try XCTUnwrap(ProjectID(rawValue: project.projectID))
+        XCTAssertEqual(adapter.chatToolchainPin(linkedID), "host-retro68@1")
         XCTAssertTrue(descriptor.contains("toolchain=host-retro68@1"),
                       descriptor)
     }
