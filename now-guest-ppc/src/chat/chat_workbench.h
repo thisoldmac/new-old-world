@@ -3,6 +3,9 @@
 
 #include "chat_model.h"
 
+Boolean chat_repeatable(unsigned char key, Boolean has_text);
+Boolean chat_show_stop(Boolean streaming, Boolean searching, Boolean has_text);
+
 typedef struct {
     Boolean pending;
     char prompt[kChatPromptMax + 1];

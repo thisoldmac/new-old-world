@@ -24,8 +24,8 @@ extension CodexAppServerClient {
         }
     }
 
-    private func submitToOwner(_ target: CodexTarget, prompt: String, clientID: String,
-                               sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
+    func enqueue(_ target: CodexTarget, prompt: String,
+                 clientID: String = UUID().uuidString.lowercased()) async throws -> String {
         try Task.checkCancellation()
         // Even on Stop, collect the receipt so cleanup can address only
         // this submission. Never resend a request with an unknown outcome.
@@ -38,6 +38,12 @@ extension CodexAppServerClient {
         guard let queued = try CodexJSON.object(data)["queuedSubmission"] as? [String: Any],
               queued["clientUserMessageId"] as? String == clientID,
               let submission = queued["id"] as? String else { throw CodexTarget.unavailable }
+        return submission
+    }
+
+    private func submitToOwner(_ target: CodexTarget, prompt: String, clientID: String,
+                               sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
+        let submission = try await enqueue(target, prompt: prompt, clientID: clientID)
         sink.yield(.activity("Queued in Codex. Approvals appear on the host."))
         var accepted = false
         var detailed = true

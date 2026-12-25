@@ -207,6 +207,41 @@ final class CodexHandoffTests: XCTestCase {
         await client.stopServer()
     }
 
+    func testSteerUsesTheLiveTurnAndNeverStartsAnother() async throws {
+        let transport = ScriptedCodexTransport(responses: [
+            "turn/start": [["turn": ["id": "active"]]],
+            "turn/steer": [["turnId": "active"]]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let target = CodexTarget(id: "one", cwd: "/kit")
+        let stream = try await client.runWorkspaceTurn(target, prompt: "first", effort: nil, tools: nil)
+        try await client.steer(threadID: "one", text: "use blue")
+        do {
+            try await client.steer(threadID: "another", text: "wrong")
+            XCTFail("Steered another thread")
+        } catch {}
+        let messages = transport.snapshot().filter { ($0["method"] as? String)?.hasPrefix("turn/") == true }
+        XCTAssertEqual(messages.compactMap { $0["method"] as? String }, ["turn/start", "turn/steer"])
+        let params = try XCTUnwrap(messages.last?["params"] as? [String: Any])
+        XCTAssertEqual(params["expectedTurnId"] as? String, "active")
+        XCTAssertEqual(params["threadId"] as? String, "one")
+        XCTAssertEqual((params["input"] as? [[String: String]])?.first?["text"], "use blue")
+        withExtendedLifetime(stream) {}
+        await client.stopServer()
+    }
+
+    @MainActor
+    func testReplayBoundsTheActualEncodedAnswer() throws {
+        let replay = ChatTurnReplay(history: [], prompt: "first")
+        replay.record(.textDelta(String(repeating: "é\\\"", count: 5000)))
+        replay.add("latest", kind: "person")
+        var result = ChatResult(runningID: 42, nextSeq: 1234, id: 9, ok: true)
+        replay.attach(to: &result)
+        XCTAssertEqual(result.rows?.last?.text, "latest")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(result.rows?.count), ChatWireService.historyRows)
+        XCTAssertLessThan(try ControlMessageCodec.encode(.chatResult(result)).count, ChatDeltaChunking.controlCap)
+    }
+
     func testOwnerReplyMatchesOnlyOurClientMessage() throws {
         func turn(_ client: String, _ text: String) -> [String: Any] {
             ["status": "completed", "items": [

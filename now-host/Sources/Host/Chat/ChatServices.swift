@@ -88,6 +88,9 @@ final class ChatWireService: ObservableObject {
     // Only the front thread owns a wire stream. Suspended delivery never
     // suspends inference or redirects its output into another transcript.
     private struct WorkspaceJob {
+        var followUp: AgentFollowUp?
+        var submitting = false
+        let replay: ChatTurnReplay
         let review: CodexReview
         let request: Int
         let task: Task<Void, Never>
@@ -153,6 +156,7 @@ final class ChatWireService: ObservableObject {
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
         handle(.activity(target.newProject == nil ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
+        let replay = ChatTurnReplay(history: grant.recentRows, prompt: request.prompt)
         let review = CodexReview(request: request.id, desktop: grant.desktopChoice) { [weak self, weak asker] status in
             guard self?.handoff === grant, grant.selection == target,
                   self?.active[key]?.requestID == request.id else { return }
@@ -160,7 +164,9 @@ final class ChatWireService: ObservableObject {
         }
         let task = Task { @MainActor [self, asker] in
             var created: CodexTarget?
+            var ok = false
             defer {
+                if ok { grant.remember(replay.rows, for: target) }
                 if let created {
                     grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
                 }
@@ -168,7 +174,6 @@ final class ChatWireService: ObservableObject {
                 jobs[target.id] = nil
                 parked[target.id] = nil
             }
-            var ok = false
             var notSubmitted = false
             var failure = "Turn stopped. Check Codex before retrying."
             do {
@@ -186,9 +191,15 @@ final class ChatWireService: ObservableObject {
                     created = CodexTarget(id: id, cwd: target.cwd)
                 }
                 defer { Task { await workspace.stop() } }
+                guard handoff === grant, jobs[target.id]?.request == request.id else { return }
+                jobs[target.id]?.followUp = workspace.followUp
+                if let action = workspace.followUp?.action, active[key]?.requestID == request.id {
+                    asker.send(.chatStatus(ChatStatus(followUp: action, id: request.id, text: "Working...")))
+                }
                 let stream = workspace.events
                 for try await event in stream {
                     try Task.checkCancellation()
+                    replay.record(event)
                     if case .finished = event { ok = true }
                     guard handoff === grant, grant.selection == target,
                           active[key]?.requestID == request.id else { continue }
@@ -223,7 +234,7 @@ final class ChatWireService: ObservableObject {
                 message: ok ? nil : failure),
                 key: key, on: asker, clearActive: true)
         }
-        jobs[target.id] = WorkspaceJob(review: review, request: request.id, task: task)
+        jobs[target.id] = WorkspaceJob(replay: replay, review: review, request: request.id, task: task)
     }
 
     private func switchStream(from old: CodexTarget?, to target: CodexTarget?,
@@ -238,6 +249,10 @@ final class ChatWireService: ObservableObject {
             active[key]?.heartbeatGeneration += 1
             answer.runningID = resumed.requestID
             answer.nextSeq = resumed.seq
+            if let job = jobs[target.id] {
+                answer.followUp = job.followUp?.action
+                job.replay.attach(to: &answer)
+            }
         }
         asker.send(.chatResult(answer))
         if let id = answer.runningID {
@@ -503,8 +518,42 @@ final class ChatWireService: ObservableObject {
         }
     }
 
+    private func serveFollowUp(_ request: ChatSend, key: GuestKey, on asker: Session) {
+        guard let original = request.followUpTo, original != request.id,
+              active[key]?.requestID == original, let grant = handoff, grant.key == key,
+              grant.writableRef == request.ref, let target = grant.selection,
+              let job = jobs[target.id], job.request == original, !job.submitting,
+              let input = job.followUp, input.action == request.followUp,
+              request.mode == "build", !request.prompt.isEmpty,
+              request.prompt.utf8.count <= Self.promptCap else {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "not-running",
+                                               message: "Input unavailable. Draft kept.")))
+            return
+        }
+        jobs[target.id]?.submitting = true
+        Task {
+            defer {
+                if jobs[target.id]?.request == original { jobs[target.id]?.submitting = false }
+            }
+            do {
+                guard handoff === grant, grant.selection == target, active[key]?.requestID == original,
+                      !job.task.isCancelled else { throw CodexTarget.unavailable }
+                try await input.submit(request.prompt)
+                job.replay.add(request.prompt, kind: "person")
+                asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+            } catch {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error",
+                                                  message: "Check Codex before retrying. Draft kept.")))
+            }
+        }
+    }
+
     private func serveSend(_ request: ChatSend, on asker: Session) {
         guard let key = asker.guestKey else { return }
+        if request.followUpTo != nil || request.followUp != nil {
+            serveFollowUp(request, key: key, on: asker)
+            return
+        }
         guard active[key] == nil else {
             result(
                 ChatResult(id: request.id, ok: false, code: "busy",

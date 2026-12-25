@@ -15,6 +15,15 @@ final class CodexLibrary {
     private var following: CodexDirectory?
     private var navigating = false
     private var history: [ChatTranscriptRow] = []
+    private var lastTurn: [ChatTranscriptRow]?
+    var recentRows: [ChatTranscriptRow] {
+        lastTurn ?? Array(history.suffix(ChatWireService.historyRows))
+    }
+
+    func remember(_ rows: [ChatTranscriptRow], for target: CodexTarget) {
+        guard selection == target else { return }
+        lastTurn = rows
+    }
     private var older: String?
     private var generation = 0
     private var serial = Int.random(in: 1...1_000_000_000)
@@ -150,6 +159,7 @@ final class CodexLibrary {
         if selected != selection { desktopChoice = CodexReview.DesktopChoice() }
         selection = selected
         writableRef = token
+        lastTurn = nil
         history = []
         older = nil
         return true
@@ -178,7 +188,7 @@ final class CodexLibrary {
         }
         let stamp = generation
         let taken = max(0, request.cursor ?? 0)
-        if taken == 0 { history = []; older = nil }
+        if taken == 0 { history = []; older = nil; lastTurn = nil }
         if taken == 0 || (taken >= history.count && older != nil) {
             repeat {
                 let data = try await reader.historyData(selection, cursor: older)

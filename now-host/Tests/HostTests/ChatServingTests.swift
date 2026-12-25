@@ -651,7 +651,9 @@ final class ChatServingTests: XCTestCase {
             XCTAssertEqual(input.model, "chosen")
             XCTAssertEqual(input.effort, "high")
             XCTAssertEqual(mode, .auto)
-            return .init(events: stream, stop: {})
+            return .init(events: stream, stop: {}, followUp: AgentFollowUp(action: .steer) { text in
+                output.yield(.textDelta("Got " + text))
+            })
         }, models: ["codex": [ChatModel(providerID: "codex", modelID: "chosen", displayName: "Chosen")]])
         let saved = try XCTUnwrap(store)
         _ = try saved.createChat(title: "Other", origin: .host)
@@ -686,16 +688,32 @@ final class ChatServingTests: XCTestCase {
         let other = try await open(5, second.ref)
         XCTAssertTrue(other.ok)
         XCTAssertNil(other.runningID)
+        output.yield(.textDelta(" while away"))
+        try guest.send(.chatSend(ChatSend(followUpTo: 3, followUp: .steer, id: 30,
+                                 ref: first.ref, mode: "build", prompt: "parked")))
+        let wrong = try await result(on: guest, id: 30)
+        XCTAssertFalse(wrong.ok)
         let resumed = try await open(6, first.ref)
         XCTAssertEqual(resumed.runningID, 3)
         XCTAssertEqual(resumed.nextSeq, 1)
+        XCTAssertEqual(resumed.rows?.map(\.text), ["Build", "before while away"])
+        XCTAssertEqual(resumed.followUp, .steer)
+        for id in [31, 32, 33] {
+            try guest.send(.chatSend(ChatSend(followUpTo: id == 31 ? 99 : 3, followUp: id == 32 ? .queue : .steer,
+                                     id: id, ref: first.ref, mode: "build", prompt: "blue")))
+            let receipt = try await result(on: guest, id: id)
+            XCTAssertEqual(receipt.ok, id == 33)
+        }
+        try await waitUntil("steered response") {
+            guest.received.contains { if case .chatDelta(let d) = $0 { return d.id == 3 && d.seq == 1 && d.text == "Got blue" }; return false }
+        }
         output.yield(.textDelta("after"))
         output.yield(.finished(.endTurn))
         output.finish()
         let finished = try await result(on: guest, id: 3)
         XCTAssertTrue(finished.ok)
         XCTAssertTrue(guest.received.contains {
-            if case .chatDelta(let d) = $0 { return d.id == 3 && d.seq == 1 && d.text == "after" }
+            if case .chatDelta(let d) = $0 { return d.id == 3 && d.seq == 2 && d.text == "after" }
             return false
         })
     }

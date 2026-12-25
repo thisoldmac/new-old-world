@@ -762,9 +762,14 @@ int main(void)
             handle_mouse_down(&event);
             break;
         case keyDown:
-            /* autoKey is deliberately ignored: a held Return must not
-               machine-gun the capture history. */
             handle_key_down(&event);
+            break;
+        case autoKey:
+            /* Let the Event Manager own the user's repeat delay and rate.
+               Never repeat menu commands or dispatch to other pages. */
+            if (!(event.modifiers & (cmdKey | controlKey))
+                && workshop_is(front_document_window()))
+                chat_repeat_key(&event);
             break;
         case updateEvt:
             if (now_receive_progress_is((WindowRef)event.message)) {

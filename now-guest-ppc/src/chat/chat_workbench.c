@@ -6,6 +6,17 @@
 #include "../core/contract.h"
 #include "../core/json.h"
 
+Boolean chat_repeatable(unsigned char key, Boolean has_text)
+{
+    return key >= 32 || key == 8 || key == 28 || key == 29
+        || (has_text && (key == 30 || key == 31));
+}
+
+Boolean chat_show_stop(Boolean streaming, Boolean searching, Boolean has_text)
+{
+    return streaming && !searching && !has_text;
+}
+
 static char g_pending_object[kNowMaxControl + 1];
 
 static int hex_digit(char c)

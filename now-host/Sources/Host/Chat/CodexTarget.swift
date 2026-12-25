@@ -73,23 +73,29 @@ struct CodexTarget: Equatable, Sendable {
                           item["phase"] as? String == "final_answer" {
                     text = item["text"] as? String ?? ""
                 } else { continue }
-                let lines = CloudText.displayable(text).split(
-                    omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-                for line in lines {
-                    var rest = line
-                    repeat {
-                        var piece = rest.prefix(78)
-                        if piece.endIndex != rest.endIndex,
-                           let space = piece.lastIndex(of: " "), space != piece.startIndex {
-                            piece = rest[...space]
-                        }
-                        rows.append(ChatTranscriptRow(kind: person ? "person" : "model",
-                                                      text: String(piece),
-                                                      continuation: rest.startIndex == line.startIndex ? nil : true))
-                        rest = rest[piece.endIndex...]
-                    } while !rest.isEmpty
-                }
+                rows += lines(text, kind: person ? "person" : "model")
             }
+        }
+        return rows
+    }
+
+    static func lines(_ text: String, kind: String) -> [ChatTranscriptRow] {
+        var rows: [ChatTranscriptRow] = []
+        let lines = CloudText.displayable(text).split(
+            omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        for line in lines {
+            var rest = line
+            repeat {
+                var piece = rest.prefix(78)
+                if piece.endIndex != rest.endIndex,
+                   let space = piece.lastIndex(of: " "), space != piece.startIndex {
+                    piece = rest[...space]
+                }
+                rows.append(ChatTranscriptRow(kind: kind,
+                                              text: String(piece),
+                                              continuation: rest.startIndex == line.startIndex ? nil : true))
+                rest = rest[piece.endIndex...]
+            } while !rest.isEmpty
         }
         return rows
     }

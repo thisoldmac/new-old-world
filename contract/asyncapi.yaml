@@ -3806,6 +3806,18 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.send }
+        followUpTo:
+          type: integer
+          description: >
+            Original active request id. With followUp, submit input to that
+            selected Codex job only. A separate chat.result acknowledges
+            the new id without changing the original stream or sequence.
+            Never start a fresh turn on a mismatch or failed steer.
+        followUp:
+          enum: [steer, queue]
+          description: >
+            Use only the action advertised for this turn. Steer updates
+            the running turn. Queue submits a later message to Desktop.
         id:
           type: integer
           description: >
@@ -3888,6 +3900,9 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        followUp:
+          enum: [steer, queue]
+          description: Available input action on the active or rejoined turn.
         id: { type: integer, description: Echoes the chat.send id. }
         approval:
           type: string
@@ -4027,12 +4042,19 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.result }
+        followUp:
+          enum: [steer, queue]
+          description: Available input action on the active or rejoined turn.
         notSubmitted:
           type: boolean
           description: No prompt was submitted. The guest may restore the draft.
+        rows:
+          $ref: '#/components/schemas/ChatTranscript/properties/rows'
         runningID:
           type: integer
-          description: Original send id on reattaching an active Codex thread.
+          description: >
+            Original send id on reattaching an active Codex thread.
+            Optional rows are a bounded snapshot preceding nextSeq.
         nextSeq:
           type: integer
           description: Next delta sequence on reattachment, paired with runningID.

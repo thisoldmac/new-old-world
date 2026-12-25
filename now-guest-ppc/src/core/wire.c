@@ -3570,6 +3570,24 @@ int now_wire_chat_chats(long cursor, char *err, long cap)
 
 /* Workshop can adopt another stream. The console keeps its synchronous
    open semantics and does not opt in to background delivery. */
+int now_wire_chat_follow_up(const char *ref, const char *prompt, Boolean queue,
+                            char *err, long cap)
+{
+    char escaped[64];
+    if (!g_chat.pending) {
+        snprintf(err, (size_t)cap, "Turn already ended");
+        return -1;
+    }
+    if (encode_chat_prompt(prompt, err, cap)) return -1;
+    now_json_escape(ref, escaped, sizeof escaped);
+    ++g.offer_seq;
+    snprintf(g_chat_frame, sizeof g_chat_frame,
+             "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"mode\":\"build\","
+             "\"followUpTo\":%ld,\"followUp\":\"%s\",\"prompt\":\"%s\"}",
+             g.offer_seq, escaped, g_chat.id, queue ? "queue" : "steer", g_chat_escaped_prompt);
+    return chat_ask_begin(g_chat_frame, kChatAnswerFollowUp, err, cap);
+}
+
 int now_wire_chat_switch(const char *ref, Boolean directory, char *err, long cap)
 {
     char json[160], escaped[64];
@@ -3859,6 +3877,11 @@ static void chat_result_answer(const char *reply)
         chat_note(kChatAnswerResult, reply);
         return;
     }
+    if (g_chatask.pending && g_chatask.kind == kChatAnswerFollowUp && id == g_chatask.id) {
+        g_chatask.pending = false;
+        chat_note(kChatAnswerFollowUp, reply);
+        return;
+    }
     if (g_chatask.pending && g_chatask.kind == kChatAnswerSwitch
         && id == g_chatask.id) {
         long running = now_json_find_int(reply, "runningID", -1);
@@ -3897,6 +3920,8 @@ static void service_chat(void)
         g_chatask.pending = false;
         if (g_chatask.kind == kChatAnswerSwitch)
             chat_note(kChatAnswerSwitch, "{}");
+        else if (g_chatask.kind == kChatAnswerFollowUp)
+            chat_note(kChatAnswerFollowUp, "{}");
         else chat_note(kChatAnswerError, "no answer");
     }
     if (g_chat.pending && TickCount() > g_chat.quiet_deadline) {

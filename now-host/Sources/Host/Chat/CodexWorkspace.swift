@@ -31,7 +31,10 @@ enum CodexWorkspace {
             let stream = try await client.runWorkspaceTurn(ready, prompt: input.prompt,
                                                            effort: input.effort, tools: input.tools)
             return AgentTurnStream(events: stream, stop: { await client.stopServer() },
-                                   createdThreadID: target.newProject == nil ? nil : ready.id)
+                                   createdThreadID: target.newProject == nil ? nil : ready.id,
+                                   followUp: AgentFollowUp(action: .steer) { text in
+                                       try await client.steer(threadID: ready.id, text: text)
+                                   })
         } catch is CodexWriterBusy {
             await client.stopServer()
             guard await review.askDesktop() else {
@@ -39,7 +42,11 @@ enum CodexWorkspace {
             }
             try Task.checkCancellation()
             try await reader.validateWorkspace(target)
-            return AgentTurnStream(events: await reader.ownerStream(target, prompt: input.prompt), stop: {})
+            return AgentTurnStream(events: await reader.ownerStream(target, prompt: input.prompt), stop: {},
+                                   followUp: AgentFollowUp(action: .queue) { text in
+                                       try await reader.validateWorkspace(target)
+                                       _ = try await reader.enqueue(target, prompt: text)
+                                   })
         } catch {
             await client.stopServer()
             throw error

@@ -28,8 +28,10 @@ if roster.index("chat_sessions_view_replace(") < roster.index("} else {"):
 
 if "static ControlRef g_stop_btn;" not in module:
     raise SystemExit("Stop is not a separate stable native control")
-if "g_streaming && !in_codex() ? \"Queue\"" not in module:
-    raise SystemExit("Busy composer does not expose Queue independently of Stop")
+if "chat_show_stop(g_streaming" not in module or "g_visible && !stop" not in module:
+    raise SystemExit("Busy composer must switch the primary action when the draft changes")
+if "case autoKey:" not in (ROOT / "src/main.c").read_text() or "chat_repeat_key(&event)" not in (ROOT / "src/main.c").read_text():
+    raise SystemExit("Native key repeat never reaches the Chat editor")
 if "chat_parse_activity(reply, &g_activity)" not in module:
     raise SystemExit("Chat status bypasses the typed guest lifecycle projection")
 

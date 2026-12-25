@@ -488,6 +488,7 @@ typedef enum {
     kChatAnswerDelta,                 /* reply = the chat.delta frame */
     kChatAnswerStatus,                /* reply = the chat.status frame */
     kChatAnswerSwitch,
+    kChatAnswerFollowUp,
     kChatAnswerResult,                /* reply = the chat.result frame */
     kChatAnswerGap,                   /* reply = a reason; turn continues */
     kChatAnswerError,                 /* reply = a reason; turn is over */
@@ -521,6 +522,8 @@ int now_wire_chat_send_mode(const char *ref, const char *prompt,
                             const char *mode, char *err, long cap);
 int now_wire_chat_send(const char *ref, const char *prompt,
                        char *err, long cap);
+int now_wire_chat_follow_up(const char *ref, const char *prompt, Boolean queue,
+                            char *err, long cap);
 int now_wire_chat_cancel(char *err, long cap);
 int now_wire_chat_reset(char *err, long cap);
 /* The sessions half. Each answers exactly one frame, the models-page

@@ -530,6 +530,18 @@ actor CodexAppServerClient {
             threadID: active.threadID, turnID: turnID) }
     }
 
+    // Each workspace client owns one turn. Never fall back to turn/start
+    // when a concurrent completion races the sender.
+    func steer(threadID: String, text: String) async throws {
+        guard turns.count == 1, let (id, active) = turns.first,
+              active.threadID == threadID else { throw CodexTarget.unavailable }
+        let data = try await request(method: "turn/steer", params: [
+            "threadId": threadID, "expectedTurnId": id,
+            "input": [["type": "text", "text": text]]
+        ])
+        guard try CodexJSON.object(data)["turnId"] as? String == id else { throw CodexTarget.unavailable }
+    }
+
     private func interrupt(threadID: String, turnID: String) async throws {
         _ = try await request(method: "turn/interrupt", params: [
             "threadId": threadID, "turnId": turnID,

@@ -7,6 +7,21 @@ search:
 
 # Open issues
 
+## Active conversation controls (2026-12-24)
+
+A rejoined Codex turn returns a recent transcript with the next stream
+sequence. The host keeps a bounded tail per running job. Older history
+is still paged after completion. This does not recover a turn across
+a lost guest connection. Desktop accepts queued prompts and owns
+their subsequent execution. Reopen the thread to load those replies.
+
+A live ephemeral app-server turn accepted a steer during command
+execution and changed its final answer. The PowerPC emulator exercised
+switching, rejoining and steering with a controlled stream. A held key
+repeated in the composer. Physical keyboard timing, Desktop queue
+delivery during a live turn and the updated controls on hardware
+remain unverified.
+
 ## Codex directory and Desktop handoff (2026-12-24)
 
 New NOW Chat clears the Codex directory even when no thread was

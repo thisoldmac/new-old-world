@@ -14,6 +14,16 @@ int main(void)
     char queued[4097];
     int i;
 
+    assert(chat_show_stop(1, 0, 0));
+    assert(!chat_show_stop(1, 0, 1));
+    assert(!chat_show_stop(0, 0, 0));
+    assert(!chat_show_stop(1, 1, 0));
+    assert(chat_repeatable('a', 0) && chat_repeatable(8, 1));
+    assert(chat_repeatable(28, 1) && chat_repeatable(31, 1));
+    assert(!chat_repeatable(31, 0) && !chat_repeatable(30, 0));
+    assert(!chat_repeatable(13, 1) && !chat_repeatable(3, 1));
+    assert(!chat_repeatable(27, 1) && !chat_repeatable(9, 0));
+
     assert(chat_parse_activity(
         "{\"type\":\"chat.status\",\"id\":7,\"text\":\"Reading\","
         "\"call\":\"c1\",\"phase\":\"running\",\"verb\":\"Reading prefs.c\"}",

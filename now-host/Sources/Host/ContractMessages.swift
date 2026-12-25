@@ -777,7 +777,11 @@ struct ChatCatalog: Codable, Equatable, Sendable {
     var more: Bool? = nil
 }
 
+enum ChatFollowUp: String, Codable, Sendable { case steer, queue }
+
 struct ChatSend: Codable, Equatable, Sendable {
+    var followUpTo: Int? = nil
+    var followUp: ChatFollowUp? = nil
     var modelRef: String? = nil
     var codexMode: String? = nil
     var effort: String? = nil
@@ -932,6 +936,7 @@ struct ChatDelta: Codable, Equatable, Sendable {
 }
 
 struct ChatStatus: Codable, Equatable, Sendable {
+    var followUp: ChatFollowUp? = nil
     var id: Int
     /// One transient line of what the model is doing; also the
     /// family's keep-alive. Empty clears.
@@ -983,6 +988,8 @@ struct ChatQueued: Codable, Equatable, Sendable {
 }
 
 struct ChatResult: Codable, Equatable, Sendable {
+    var rows: [ChatTranscriptRow]? = nil
+    var followUp: ChatFollowUp? = nil
     var notSubmitted: Bool? = nil
     var runningID: Int? = nil
     var nextSeq: Int? = nil

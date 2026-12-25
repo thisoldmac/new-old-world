@@ -149,10 +149,16 @@ struct AgentTurnInput: Sendable {
     let tools: ChatToolSession
 }
 
+struct AgentFollowUp: Sendable {
+    let action: ChatFollowUp
+    let submit: @Sendable (String) async throws -> Void
+}
+
 struct AgentTurnStream: Sendable {
     let events: AsyncThrowingStream<ChatStreamEvent, Error>
     let stop: @Sendable () async -> Void
     var createdThreadID: String? = nil
+    var followUp: AgentFollowUp? = nil
 }
 
 /// One completion request in harness vocabulary. The provider owns
