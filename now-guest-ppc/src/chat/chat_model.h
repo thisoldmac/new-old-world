@@ -48,7 +48,12 @@ typedef struct {
     char ref[kChatRefMax + 1];        /* host-minted; never displayed */
     char label[32];                   /* the model's name for humans */
     char detail[96];
+    char efforts[96];
+    char effort[16];
+    int selected, desktop;
 } ChatModelRow;
+
+int chat_efforts(const ChatModelRow *model, char levels[][16], int cap);
 
 /* The sessions half. A roster row is metadata ONLY - the contract
    forbids transcript text here, and a buffer that could hold some

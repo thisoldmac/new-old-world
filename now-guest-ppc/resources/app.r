@@ -509,6 +509,11 @@ resource 'MENU' (137) {
     }
 };
 
+resource 'MENU' (146) {
+    146, textMenuProc, allEnabled, enabled, "Reasoning",
+    { "Default", noIcon, noKey, noMark, plain }
+};
+
 /* The Chat page's provider pop-up, rewritten the same way. */
 resource 'MENU' (138) {
     138, textMenuProc, allEnabled, enabled, "Providers",

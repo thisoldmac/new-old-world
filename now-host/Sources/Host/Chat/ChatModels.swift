@@ -31,6 +31,9 @@ struct ChatModel: Equatable, Sendable {
     let modelID: String
     let displayName: String
 
+    var efforts: [String] = []
+    var defaultEffort: String? = nil
+
     var wireID: String { "\(providerID)/\(modelID)" }
 }
 

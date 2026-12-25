@@ -2,6 +2,17 @@ import XCTest
 @testable import Host
 
 final class CodexHandoffTests: XCTestCase {
+    func testBundledRuntimeAndFallback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cli = root.appendingPathComponent("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+        try FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fallback = URL(fileURLWithPath: "/tmp/standalone")
+        XCTAssertEqual(ChatRuntimeLocator.codex(applications: root) { fallback }, fallback)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: cli)
+        XCTAssertEqual(ChatRuntimeLocator.codex(applications: root) { fallback }, cli)
+    }
+
     func testResumeRefusesNetworkOrAnotherWorkspaceBeforeStarting() async throws {
         for (cwd, network) in [("/other", false), ("/fixture", true)] {
             let transport = ScriptedCodexTransport(responses: [
@@ -74,7 +85,8 @@ final class CodexHandoffTests: XCTestCase {
                 "web_search": "disabled", "mcp_servers": [String: Any](),
                 "features": ["plugins": false, "hooks": false, "apps": false],
             ]]],
-            "model/list": [["data": [["id": "test", "isDefault": true]]]],
+            "model/list": [["data": [["id": "test", "isDefault": true,
+                "supportedReasoningEfforts": [["reasoningEffort": "high"]]]]]],
             "thread/resume": [["thread": ["id": "one"], "cwd": "/fixture",
                 "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": [
                     "type": "workspaceWrite", "networkAccess": false, "writableRoots": [String](),
@@ -82,7 +94,9 @@ final class CodexHandoffTests: XCTestCase {
             "turn/start": [["turn": ["id": "turn"]]]
         ])
         let client = CodexAppServerClient(transport: transport, review: review)
-        let stream = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"), prompt: "test")
+        let stream = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"), prompt: "test", effort: "high")
+        let start = transport.snapshot().first { $0["method"] as? String == "turn/start" }
+        XCTAssertEqual((start?["params"] as? [String: Any])?["effort"] as? String, "high")
         defer { withExtendedLifetime(stream) {} }
         transport.emit(["id": 200, "method": "item/commandExecution/requestApproval",
             "params": ["turnId": "turn", "threadId": "one", "command": "build"]])
@@ -136,6 +150,31 @@ final class CodexHandoffTests: XCTestCase {
         XCTAssertEqual(cmd?.failed, true)
         XCTAssertEqual(cmd?.text, "Local command - exit 9")
         XCTAssertNil(CodexAppServerClient.workSummary(["type": "reasoning"]))
+    }
+
+    func testLiveModelSelection() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let id = env["NOW_SETTINGS_FIXTURE"], let root = env["NOW_SETTINGS_ROOT"]
+        else { throw XCTSkip("Requires a disposable model selection fixture") }
+        let reader = CodexAppServerClient()
+        defer { Task { await reader.stopServer() } }
+        let target = try await reader.lookup(id)
+        guard target.cwd == root else { return XCTFail("Wrong fixture") }
+        let available = try await reader.models()
+        let model = try XCTUnwrap(available.first { $0.efforts.count > 1 })
+        let effort = try XCTUnwrap(model.efforts.first { $0 != model.defaultEffort })
+        let client = try await reader.workspaceClient(target)
+        let stream = try await client.continueThread(target, prompt: "Reply only SETTINGS_OK. No tools.",
+                                                      model: model.modelID, effort: effort)
+        var reply = ""
+        for try await event in stream {
+            if case .textDelta(let text) = event { reply += text }
+        }
+        await client.stopServer()
+        XCTAssertEqual(reply, "SETTINGS_OK")
+        let actual = try await reader.settings(target)
+        XCTAssertEqual(actual?.model, model.modelID)
+        XCTAssertEqual(actual?.effort, effort)
     }
 
     func testLiveFixture() async throws {

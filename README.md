@@ -108,7 +108,9 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   approval requests to the guest. Auto uses Codex review. Bypass allows
   full host and network access. When another Codex window owns the
   thread, you can approve sending through its queue with that window's
-  model and permissions. Stop monitoring on the guest or cancel the
+  model, reasoning and permissions. NOW prefers the Codex runtime bundled
+  with ChatGPT on macOS and falls back to the standalone CLI. The PowerPC
+  shows the last reported Desktop settings. Stop monitoring on the guest or cancel the
   accepted turn in the owning window. Use only on a trusted LAN.
   Revoke library access in Connections.
 - Chat's separate workspace lane is a coding agent on the MODERN Mac. With it on — the default, reversible in

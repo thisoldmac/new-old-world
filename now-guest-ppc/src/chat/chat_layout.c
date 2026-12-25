@@ -72,13 +72,16 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
         if (provider > kChatProviderPopupWidth) provider = kChatProviderPopupWidth;
         set_rect(&out->more_button, pane_left, row, start - kChatRowGap, bottom);
         set_rect(&out->send_button, right - kChatSendButtonWidth, row, right, bottom);
-        set_rect(&out->mode_popup, end - kChatModePopupWidth, row, end, bottom);
+        set_rect(&out->mode_popup, end - (history ? 96 : kChatModePopupWidth), row, end, bottom);
         set_rect(&out->model_popup, start, row, out->mode_popup.left - kChatRowGap, bottom);
         set_rect(&out->provider_popup, start, row, start + provider, bottom);
         set_rect(&out->skills_popup, end - kChatSkillsPopupWidth, row, end, bottom);
         set_rect(&out->project_popup, out->provider_popup.right + kChatRowGap, row,
                  out->skills_popup.left - kChatRowGap, bottom);
+        set_rect(&out->effort_popup, out->mode_popup.left - 106, row,
+                 out->mode_popup.left - kChatRowGap, bottom);
         if (history) {
+            out->model_popup.right = out->effort_popup.left - kChatRowGap;
             out->model_popup.left = pane_left;
             out->stop_button = out->send_button;
         }

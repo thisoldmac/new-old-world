@@ -362,16 +362,18 @@ actor CodexAppServerClient {
 
     func stopServer() { transport.stop() }
 
-    func continueThread(_ target: CodexTarget, prompt: String, model: String? = nil) async throws
+    func continueThread(_ target: CodexTarget, prompt: String, model: String? = nil, effort: String? = nil) async throws
         -> AsyncThrowingStream<ChatStreamEvent, Error> {
-        try await prepareWorkspace(target, selectedModel: model)
+        try await prepareWorkspace(target, selectedModel: model, effort: effort)
         try Task.checkCancellation()
-        let data = try await request(method: "turn/start", params: [
+        var params: [String: Any] = [
             "threadId": target.id, "cwd": target.cwd,
             "input": [["type": "text", "text": prompt]],
             "approvalPolicy": mode.policy, "approvalsReviewer": mode.reviewer,
             "sandboxPolicy": mode.turnSandbox,
-        ])
+        ]
+        params["effort"] = effort
+        let data = try await request(method: "turn/start", params: params)
         guard let turn = try CodexJSON.object(data)["turn"] as? [String: Any],
               let id = turn["id"] as? String else { throw CodexTarget.unavailable }
         let token = UUID()

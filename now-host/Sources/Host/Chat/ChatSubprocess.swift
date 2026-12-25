@@ -62,6 +62,15 @@ enum ChatRuntimeLocator {
         return paths
     }
 
+    static func codex(
+        applications: URL = URL(fileURLWithPath: "/Applications"),
+        fallback: () -> URL? = { executable(named: "codex") }
+    ) -> URL? {
+        let bundled = applications.appendingPathComponent(
+            "ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+        return FileManager.default.isExecutableFile(atPath: bundled.path) ? bundled : fallback()
+    }
+
     static func executable(
         named name: String,
         environment: [String: String] = ProcessInfo.processInfo.environment

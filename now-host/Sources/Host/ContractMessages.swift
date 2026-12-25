@@ -759,6 +759,11 @@ struct ChatCatalogModel: Codable, Equatable, Sendable, Identifiable {
     var label: String
     var detail: String?
 
+    var efforts: String? = nil
+    var effort: String? = nil
+    var selected: Bool? = nil
+    var desktop: Bool? = nil
+
     var id: String { ref }
 }
 
@@ -775,6 +780,7 @@ struct ChatCatalog: Codable, Equatable, Sendable {
 struct ChatSend: Codable, Equatable, Sendable {
     var modelRef: String? = nil
     var codexMode: String? = nil
+    var effort: String? = nil
     var id: Int
     /// A host-minted ref from this connection's catalog pages.
     var ref: String

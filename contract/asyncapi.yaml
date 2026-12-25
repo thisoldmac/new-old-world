@@ -3776,6 +3776,20 @@ components:
                   (MacRoman-expressible, <= 31 bytes). What every
                   popup and console listing shows; the ref never
                   surfaces.
+              efforts:
+                type: string
+                maxLength: 95
+                description: Comma-separated CLI reasoning tokens supported by this model.
+              effort:
+                type: string
+                maxLength: 15
+                description: Thread reasoning level on the selected model, otherwise its default.
+              selected:
+                type: boolean
+                description: Model reported by the currently open Codex thread.
+              desktop:
+                type: boolean
+                description: An external writer controls this thread's settings.
               detail:
                 type: string
                 description: One converted display-only sentence.
@@ -3817,6 +3831,10 @@ components:
           description: >
             Optional Codex catalog ref for a resumed thread. The host checks
             the provider and session. Omission uses the CLI default.
+        effort:
+          type: string
+          maxLength: 15
+          description: Requested Codex thread reasoning level. Empty or absent inherits runtime settings.
         codexMode:
           enum: [Ask, Auto, Bypass]
           description: >

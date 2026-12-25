@@ -95,13 +95,48 @@ struct CodexTarget: Equatable, Sendable {
     }
 }
 
+struct CodexThreadSettings: Sendable {
+    let model: String
+    let effort: String?
+    let desktop: Bool
+
+    // A separate reader reports notLoaded even for a busy thread. Inspect
+    // the existing lock without taking it. Resume remains authoritative.
+    static func writerPresent(_ id: String) -> Bool {
+        guard UUID(uuidString: id) != nil else { return false }
+        let home = ProcessInfo.processInfo.environment["CODEX_HOME"]
+            ?? NSHomeDirectory() + "/.codex"
+        let fd = open(home + "/thread-writer-locks/" + id + ".lock", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var query = flock()
+        query.l_type = Int16(F_WRLCK)
+        query.l_whence = Int16(SEEK_SET)
+        return fcntl(fd, F_GETLK, &query) == 0 && query.l_type != F_UNLCK
+    }
+}
+
 extension CodexAppServerClient {
-    func lookup(_ id: String) async throws -> CodexTarget {
+    func settings(_ target: CodexTarget) async throws -> CodexThreadSettings? {
+        let thread = try await metadata(target.id)
+        guard thread["cwd"] as? String == target.cwd,
+              let model = thread["model"] as? String else { return nil }
+        return CodexThreadSettings(model: model, effort: thread["reasoningEffort"] as? String,
+                                   desktop: CodexThreadSettings.writerPresent(target.id))
+    }
+
+    private func metadata(_ id: String) async throws -> [String: Any] {
         let data = try await request(method: "thread/read", params: [
             "threadId": id, "includeTurns": false,
         ])
         guard let thread = try CodexJSON.object(data)["thread"] as? [String: Any],
-              thread["id"] as? String == id, let cwd = thread["cwd"] as? String,
+              thread["id"] as? String == id else { throw CodexTarget.unavailable }
+        return thread
+    }
+
+    func lookup(_ id: String) async throws -> CodexTarget {
+        let thread = try await metadata(id)
+        guard let cwd = thread["cwd"] as? String,
               cwd.hasPrefix("/"), cwd != "/" else { throw CodexTarget.unavailable }
         return CodexTarget(id: id, cwd: cwd, title: CodexTarget.displayTitle(thread))
     }
@@ -124,7 +159,7 @@ extension CodexAppServerClient {
         return config
     }
 
-    func prepareWorkspace(_ target: CodexTarget, selectedModel: String? = nil) async throws {
+    func prepareWorkspace(_ target: CodexTarget, selectedModel: String? = nil, effort: String? = nil) async throws {
         let config = try await configuration(target.cwd)
         guard config["web_search"] as? String == "disabled",
               let features = config["features"] as? [String: Any],
@@ -135,11 +170,14 @@ extension CodexAppServerClient {
         else { throw CodexTarget.unavailable }
         let models = try CodexJSON.object(await request(method: "model/list", params: [:]))
         guard let rows = models["data"] as? [[String: Any]],
-              let model = rows.first(where: { row in
+              let row = rows.first(where: { row in
                   if let selectedModel { return (row["model"] as? String ?? row["id"] as? String) == selectedModel }
                   return row["isDefault"] as? Bool == true
-              })?["id"] as? String
+              }), let model = row["id"] as? String
         else { throw CodexTarget.unavailable }
+        if let effort, !CodexJSON.efforts(row).contains(effort) {
+            throw CodexNotSubmitted(reason: "Not sent. Choose a supported reasoning level.")
+        }
         try Task.checkCancellation()
         let data = try await request(method: "thread/resume", params: [
             "threadId": target.id, "cwd": target.cwd, "excludeTurns": true, "model": model,

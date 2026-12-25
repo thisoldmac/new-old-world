@@ -3479,22 +3479,22 @@ static void chat_turn_begin(void)
 }
 
 static int send_chat_turn(const char *ref, const char *prompt, const char *model,
-                          const char *mode, char *err, long cap);
+                          const char *mode, const char *effort, char *err, long cap);
 
 int now_wire_chat_send_mode(const char *ref, const char *prompt,
                             const char *mode, char *err, long cap)
 {
-    return send_chat_turn(ref, prompt, NULL, mode, err, cap);
+    return send_chat_turn(ref, prompt, NULL, mode, NULL, err, cap);
 }
 
 int now_wire_codex_send(const char *ref, const char *prompt, const char *model,
-                         const char *mode, char *err, long cap)
+                         const char *mode, const char *effort, char *err, long cap)
 {
-    return send_chat_turn(ref, prompt, model, mode, err, cap);
+    return send_chat_turn(ref, prompt, model, mode, effort, err, cap);
 }
 
 static int send_chat_turn(const char *ref, const char *prompt, const char *model,
-                          const char *mode, char *err, long cap)
+                          const char *mode, const char *effort, char *err, long cap)
 {
     char esc_ref[64];
     if (g_chat.pending) {
@@ -3513,8 +3513,8 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
         now_json_escape(model, esc_model, sizeof esc_model);
         snprintf(g_chat_frame, sizeof g_chat_frame,
                  "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\","
-                 "\"mode\":\"build\",\"modelRef\":\"%s\",\"codexMode\":\"%s\",\"prompt\":\"%s\"}",
-                 g.offer_seq, esc_ref, esc_model, mode, g_chat_escaped_prompt);
+                 "\"mode\":\"build\",\"modelRef\":\"%s\",\"codexMode\":\"%s\",\"effort\":\"%s\",\"prompt\":\"%s\"}",
+                 g.offer_seq, esc_ref, esc_model, mode, effort, g_chat_escaped_prompt);
     } else if (mode != NULL && mode[0] != '\0') {
         char esc_mode[16];
 

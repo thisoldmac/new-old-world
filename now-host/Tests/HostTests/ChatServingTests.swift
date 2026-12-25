@@ -576,7 +576,9 @@ final class ChatServingTests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard let id = env["NOW_CODEX_FIXTURE"], let root = env["NOW_CODEX_FIXTURE_DIR"],
               let binary = env["NOW_CODEX_OWNER_BIN"] else { throw XCTSkip("Requires isolated writer fixture") }
-        installChat(script: [])
+        let reader = CodexAppServerClient(projectsEnabled: true)
+        let models = try await reader.models()
+        installChat(script: [], reader: reader, models: ["codex": models])
         let guest = try await connectedGuest()
         let key = try XCTUnwrap(listener.guests.first?.key)
         let target = try await chatService.reader.lookup(id)
@@ -595,6 +597,23 @@ final class ChatServingTests: XCTestCase {
         try guest.send(.chatOpen(ChatOpen(id: 10, ref: ref)))
         let opened = try await result(on: guest, id: 10)
         XCTAssertTrue(opened.ok)
+        let settings = try await chatService.reader.settings(target)
+        XCTAssertEqual(settings?.desktop, true)
+        let expected = try XCTUnwrap(models.first { $0.modelID == settings?.model })
+        var rows: [ChatCatalogModel] = []
+        repeat {
+            let page = try await modelsPage(on: guest, provider: "codex", cursor: rows.count, id: 100 + rows.count)
+            let batch = try XCTUnwrap(page.models)
+            rows += batch
+            if page.more != true || batch.isEmpty { break }
+        } while rows.count < models.count
+        XCTAssertEqual(rows.count, models.count)
+        let selected = rows.filter { $0.selected == true }
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertEqual(selected.first?.desktop, true)
+        XCTAssertEqual(selected.first?.label, expected.displayName)
+        XCTAssertEqual(selected.first?.effort, settings?.effort)
+        XCTAssertEqual(selected.first?.efforts, expected.efforts.joined(separator: ","))
         for sendID in [11, 13] {
             try guest.send(.chatSend(ChatSend(id: sendID, ref: ref, mode: "build",
                 prompt: "Reply only OWNER_OK. No tools.")))
@@ -627,9 +646,10 @@ final class ChatServingTests: XCTestCase {
         let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
         let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
         defer { output.finish() }
-        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, model, mode, _ in
+        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, model, effort, mode, _ in
             XCTAssertEqual(selected, target)
             XCTAssertEqual(model, "chosen")
+            XCTAssertEqual(effort, "high")
             XCTAssertEqual(mode, .auto)
             return .init(events: stream, stop: {})
         }, models: ["codex": [ChatModel(providerID: "codex", modelID: "chosen", displayName: "Chosen")]])
@@ -655,7 +675,7 @@ final class ChatServingTests: XCTestCase {
         XCTAssertEqual(refusedModel.notSubmitted, true)
         let catalog = try await modelsPage(on: guest, provider: "codex", id: 21)
         let model = try XCTUnwrap(catalog.models?.first?.ref)
-        try guest.send(.chatSend(ChatSend(modelRef: model, codexMode: "Auto", id: 3,
+        try guest.send(.chatSend(ChatSend(modelRef: model, codexMode: "Auto", effort: "high", id: 3,
                                           ref: first.ref, mode: "build", prompt: "Build")))
         output.yield(.textDelta("before"))
         try await waitUntil("first delta") {

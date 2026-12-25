@@ -3,7 +3,9 @@ import Foundation
 /// Only a refused resume is eligible for handoff. Never retry turn/start,
 /// where the writer might have accepted the message before the error.
 struct CodexWriterBusy: Error {}
-struct CodexNotSubmitted: Error {}
+struct CodexNotSubmitted: Error {
+    var reason = "Not sent. Another Codex window owns this thread."
+}
 
 extension CodexAppServerClient {
     func ownerStream(_ target: CodexTarget, prompt: String) -> AsyncThrowingStream<ChatStreamEvent, Error> {

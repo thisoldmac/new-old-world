@@ -21,7 +21,7 @@ final class SystemCodexAppServerTransport: CodexAppServerTransport,
     private var receive: (@Sendable (String) -> Void)?
 
     init(
-        executable: URL? = ChatRuntimeLocator.executable(named: "codex"),
+        executable: URL? = ChatRuntimeLocator.codex(),
         environment: [String: String] = ChatSubprocessEnvironment.minimal(),
         arguments: [String] = SystemCodexAppServerTransport.arguments
     ) {

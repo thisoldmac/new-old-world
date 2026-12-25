@@ -58,7 +58,8 @@ enum {
        stated above. */
     kChatModeMenuID = 143,
     kChatProjectMenuID = 144,
-    kChatSkillsMenuID = 145
+    kChatSkillsMenuID = 145,
+    kChatEffortMenuID = 146
 };
 
 static WindowRef g_owner;
@@ -70,6 +71,9 @@ static Boolean g_more;
 static ControlRef g_provider_popup;
 static ControlRef g_model_popup;
 static ControlRef g_mode_popup;
+static ControlRef g_effort_popup;
+static char g_efforts[12][16];
+static int g_effort_count, g_effort_sel;
 static ControlRef g_project_popup;
 static ControlRef g_skills_popup;
 static ControlRef g_sidebar_toggle;
@@ -351,7 +355,7 @@ static void sync_workbench_controls(void)
 
     if (g_send_btn != NULL) {
         HiliteControl(g_send_btn, (short)(g_search ? 0 : reading_only() || g_older_page
-                      || g_history_loading || (in_codex() && g_streaming)
+                      || g_history_loading || (in_codex() && (g_streaming || g_models_loading))
                       ? 255 : 0));
         CopyCStringToPascal((g_search == 'k' || g_search == 'K') ? "Open" : g_search ? "Find" :
                             g_streaming && !in_codex() ? "Queue"
@@ -737,6 +741,49 @@ static void rebuild_provider_popup(void)
     }
 }
 
+static Boolean desktop_owned(void)
+{
+    return in_codex() && g_model_sel >= 0 && g_model_sel < g_model_count
+        && g_models[g_model_sel].desktop;
+}
+
+static void sync_mode_popup(void);
+
+static void rebuild_effort_popup(void)
+{
+    MenuRef menu = popup_menu(g_effort_popup, kChatEffortMenuID);
+    ChatModelRow *model = g_model_sel >= 0 && g_model_sel < g_model_count
+        ? &g_models[g_model_sel] : NULL;
+    Boolean desktop = desktop_owned();
+    int i;
+    g_effort_count = 0;
+    g_effort_sel = 0;
+    if (!menu) return;
+    while (CountMenuItems(menu)) DeleteMenuItem(menu, 1);
+    if (model && in_codex()) {
+        g_effort_count = chat_efforts(model, g_efforts, 12);
+        for (i = 0; i < g_effort_count; ++i) {
+            char title[16];
+            strcpy(title, g_efforts[i]);
+            title[0] = (char)(title[0] - 'a' + 'A');
+            if (!strcmp(title, "Xhigh")) strcpy(title, "Extra High");
+            fill_menu_item(menu, i + 1, title, true);
+            if (!strcmp(model->effort, g_efforts[i])) g_effort_sel = i;
+        }
+    }
+    if (!g_effort_count || (desktop && strcmp(model->effort, g_efforts[g_effort_sel]))) {
+        while (CountMenuItems(menu)) DeleteMenuItem(menu, 1);
+        fill_menu_item(menu, 1, desktop && model->effort[0] ? model->effort : "Default", false);
+        g_effort_count = g_effort_sel = 0;
+    }
+    SetControlMaximum(g_effort_popup, CountMenuItems(menu));
+    SetControlValue(g_effort_popup, g_effort_sel + 1);
+    HiliteControl(g_effort_popup, desktop || g_effort_count < 2 ? 255 : 0);
+    HiliteControl(g_model_popup, desktop ? 255 : 0);
+    sync_mode_popup();
+    if (g_visible && in_codex()) Draw1Control(g_effort_popup);
+}
+
 static void rebuild_model_popup(void)
 {
     MenuRef menu = popup_menu(g_model_popup, kChatModelsMenuID);
@@ -771,6 +818,7 @@ static void rebuild_model_popup(void)
                                         : "(pick a provider)",
                        false);
     }
+    rebuild_effort_popup();
     if (g_model_popup != NULL) {
         SetControlMaximum(g_model_popup, CountMenuItems(menu));
         SetControlValue(g_model_popup,
@@ -899,13 +947,13 @@ static void composer_controls(void)
     SetControlTitle(g_more_btn, label);
     SetControlVisibility(g_more_btn, show && !in_codex(), true);
     SetControlVisibility(g_model_popup, show && !g_more, true);
+    SetControlVisibility(g_effort_popup, show && in_codex() && !g_more, true);
     SetControlVisibility(g_mode_popup, show && !g_more, true);
     SetControlVisibility(g_provider_popup, show && g_more, true);
     SetControlVisibility(g_project_popup, show && g_more, true);
     SetControlVisibility(g_skills_popup, show && g_more, true);
 }
 
-static void sync_mode_popup(void);
 static void want_models(void);
 
 static void show_settings(void)
@@ -1058,7 +1106,16 @@ static void sync_mode_popup(void)
     if (g_mode_popup == NULL) {
         return;
     }
-    if (in_codex()) has_tools = true;
+    if (in_codex()) {
+        MenuRef mode = popup_menu(g_mode_popup, kChatModeMenuID);
+        Str255 title;
+        CopyCStringToPascal(desktop_owned() ? "Desktop" : kCodexModes[0], title);
+        if (mode) SetMenuItemText(mode, 1, title);
+        SetControlValue(g_mode_popup, desktop_owned() ? 1 : g_codex_mode + 1);
+        HiliteControl(g_mode_popup, desktop_owned() ? 255 : 0);
+        if (g_visible) Draw1Control(g_mode_popup);
+        return;
+    }
     HiliteControl(g_mode_popup, (short)(has_tools ? 0 : 255));
     if (!has_tools) {
         /* Chat is what the host will run for it anyway: a turn with no
@@ -1192,6 +1249,7 @@ static void chat_note(int kind, const char *reply)
             break;
         }
         for (i = 0; i < n && g_model_count < kChatMaxModels; ++i) {
+            if (in_codex() && page[i].selected) g_model_sel = g_model_count;
             g_models[g_model_count++] = page[i];
         }
         if (more && g_model_count < kChatMaxModels) {
@@ -1208,6 +1266,7 @@ static void chat_note(int kind, const char *reply)
             g_models_loading = false;
         }
         rebuild_model_popup();
+        sync_workbench_controls();
         break;
     }
     case kChatAnswerRoster: {
@@ -1486,6 +1545,7 @@ static void chat_note(int kind, const char *reply)
             }
             chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
         }
+        if (in_codex() && g_streaming && parsed && ok) want_models();
         finish_turn();
         g_status[0] = '\0';
         inval_status();
@@ -1559,7 +1619,7 @@ static void send_prompt(void)
         inval_status();
         return;
     }
-    if (g_model_sel < 0 || g_model_sel >= g_model_count) {
+    if ((in_codex() && g_models_loading) || g_model_sel < 0 || g_model_sel >= g_model_count) {
         strcpy(g_status, "Pick a serving model first");
         inval_status();
         return;
@@ -1570,7 +1630,8 @@ static void send_prompt(void)
        showed another would be lying about what the turn may do. */
     if ((in_codex()
          ? now_wire_codex_send(g_thread.ref, prompt, g_models[g_model_sel].ref,
-                               kCodexModes[g_codex_mode], err, sizeof err)
+                               desktop_owned() ? "Ask" : kCodexModes[g_codex_mode],
+                               g_effort_count ? g_efforts[g_effort_sel] : "", err, sizeof err)
          : now_wire_chat_send_mode(g_models[g_model_sel].ref, prompt,
                                    kChatModes[g_mode_sel], err, sizeof err)) != 0) {
         snprintf(g_status, sizeof g_status, "%.120s", err);
@@ -1796,6 +1857,9 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     g_model_popup = now_control_new(owner, &g_r.model_popup, text, false,
                                popupTitleLeftJust, kChatModelsMenuID, 0,
                                popupMenuProc + popupFixedWidth, 0);
+    g_effort_popup = now_control_new(owner, &g_r.effort_popup, text, false,
+                                popupTitleLeftJust, kChatEffortMenuID, 0,
+                                popupMenuProc + popupFixedWidth, 0);
     g_mode_popup = now_control_new(owner, &g_r.mode_popup, text, false,
                               popupTitleLeftJust, kChatModeMenuID, 0,
                               popupMenuProc + popupFixedWidth, 0);
@@ -1856,7 +1920,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         }
     }
     if (g_more_btn == NULL || g_provider_popup == NULL || g_model_popup == NULL
-        || g_mode_popup == NULL || g_project_popup == NULL
+        || g_mode_popup == NULL || g_effort_popup == NULL || g_project_popup == NULL
         || g_skills_popup == NULL
         || g_sidebar_toggle == NULL
         || g_new_btn == NULL || g_send_btn == NULL || g_stop_btn == NULL
@@ -1896,6 +1960,7 @@ static void chat_dispose(void)
     g_provider_popup = NULL;
     g_model_popup = NULL;
     g_mode_popup = NULL;
+    g_effort_popup = NULL;
     g_project_popup = NULL;
     g_skills_popup = NULL;
     /* The roster went with the controls: it is per-connection state
@@ -1961,6 +2026,7 @@ static void chat_show(Boolean visible)
         HideControl(g_more_btn);
         HideControl(g_provider_popup);
         HideControl(g_model_popup);
+        HideControl(g_effort_popup);
         HideControl(g_mode_popup);
         HideControl(g_project_popup);
         HideControl(g_skills_popup);
@@ -2002,6 +2068,9 @@ static void apply_layout(void)
     SizeControl(g_sidebar_toggle,
                 (short)(g_r.sidebar_toggle.right - g_r.sidebar_toggle.left),
                 (short)(g_r.sidebar_toggle.bottom - g_r.sidebar_toggle.top));
+    MoveControl(g_effort_popup, g_r.effort_popup.left, g_r.effort_popup.top);
+    SizeControl(g_effort_popup, g_r.effort_popup.right - g_r.effort_popup.left,
+                g_r.effort_popup.bottom - g_r.effort_popup.top);
     MoveControl(g_mode_popup, g_r.mode_popup.left, g_r.mode_popup.top);
     SizeControl(g_mode_popup,
                 (short)(g_r.mode_popup.right - g_r.mode_popup.left),
@@ -2525,6 +2594,7 @@ static void opened_chat(int row)
     }
     g_older_page = false;
     g_chat_sel = row;
+    if (in_codex() || !strcmp(g_models_provider, "codex")) want_models();
     show_settings();
     inval(&g_body);
     clear_queue_projection();
@@ -2592,13 +2662,25 @@ static Boolean chat_click(const EventRecord *event, Point local)
         }
         return true;
     }
+    if (desktop_owned() && (control == g_model_popup || control == g_effort_popup
+                            || control == g_mode_popup)) return true;
+    if (control == g_effort_popup && part != 0) {
+        if (TrackControl(control, local, (ControlActionUPP)-1L)) {
+            int picked = GetControlValue(control) - 1;
+            if (picked >= 0 && picked < g_effort_count) g_effort_sel = picked;
+        }
+        return true;
+    }
     if (control == g_model_popup && part != 0) {
         if (TrackControl(g_model_popup, local,
                          (ControlActionUPP)-1L) != 0) {
             int picked = GetControlValue(g_model_popup) - 1;
 
             if (picked >= 0 && picked < g_model_count) {
-                g_model_sel = picked;
+                if (picked != g_model_sel) {
+                    g_model_sel = picked;
+                    rebuild_effort_popup();
+                }
             }
         }
         return true;
@@ -3038,6 +3120,9 @@ static void chat_activate(Boolean active)
         ActivateControl(g_more_btn);
         ActivateControl(g_provider_popup);
         ActivateControl(g_model_popup);
+        ActivateControl(g_effort_popup);
+        HiliteControl(g_model_popup, desktop_owned() ? 255 : 0);
+        HiliteControl(g_effort_popup, desktop_owned() || g_effort_count < 2 ? 255 : 0);
         ActivateControl(g_mode_popup);
         sync_mode_popup();
         ActivateControl(g_new_btn);
@@ -3054,6 +3139,7 @@ static void chat_activate(Boolean active)
         DeactivateControl(g_more_btn);
         DeactivateControl(g_provider_popup);
         DeactivateControl(g_model_popup);
+        DeactivateControl(g_effort_popup);
         DeactivateControl(g_mode_popup);
         DeactivateControl(g_new_btn);
         DeactivateControl(g_send_btn);
@@ -3243,6 +3329,7 @@ static void chat_status_text(char *out, long cap)
     }
     if (in_codex()) {
         snprintf(out, (size_t)cap, "%s", reading_only() ? "Read only"
+                 : desktop_owned() ? "Desktop controls model and reasoning. Last reported settings shown."
                  : g_codex_mode == 2 ? "Bypass: full host and network access"
                  : g_codex_mode == 1 ? "Codex reviews requests" : "Ask before escalation");
         return;

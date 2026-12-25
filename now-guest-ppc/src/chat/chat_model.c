@@ -91,9 +91,28 @@ int chat_parse_models(const char *reply, ChatModelRow *rows, int max,
         }
         now_json_find_text(object, "detail", row->detail,
                            sizeof row->detail);
+        now_json_find_string(object, "efforts", row->efforts, sizeof row->efforts);
+        now_json_find_string(object, "effort", row->effort, sizeof row->effort);
+        row->selected = now_json_find_bool(object, "selected", 0);
+        row->desktop = row->selected && now_json_find_bool(object, "desktop", 0);
         ++count;
     }
     return count;
+}
+
+int chat_efforts(const ChatModelRow *model, char levels[][16], int cap)
+{
+    const char *p = model->efforts;
+    int n = 0;
+    while (*p && n < cap) {
+        size_t len = strspn(p, "abcdefghijklmnopqrstuvwxyz");
+        if (!len || len > 15 || (p[len] && p[len] != ',')) break;
+        memcpy(levels[n], p, len);
+        levels[n++][len] = 0;
+        p += len;
+        if (*p) ++p;
+    }
+    return n;
 }
 
 int chat_parse_roster(const char *reply, ChatRosterRow *rows, int max,

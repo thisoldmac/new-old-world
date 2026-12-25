@@ -65,6 +65,20 @@ static void test_model_pages_carry_refs_and_more(void)
     assert(strcmp(rows[0].label, "Qwen3.5-122B-A10B-Heretic") == 0);
     assert(strcmp(rows[1].detail, "local") == 0);
 
+    {
+        n = chat_parse_models("{\"models\":[{\"ref\":\"m4\",\"selected\":true,"
+            "\"desktop\":true,\"effort\":\"high\",\"efforts\":\"low,high\"}]}",
+            rows, kChatPageRows, &more, from, sizeof from);
+        assert(n == 1 && rows[0].desktop && rows[0].selected);
+        assert(!strcmp(rows[0].effort, "high"));
+        {
+            char levels[2][16];
+            assert(chat_efforts(rows, levels, 2) == 2);
+            assert(!strcmp(levels[1], "high"));
+            assert(chat_efforts(rows, levels, 1) == 1);
+        }
+    }
+
     /* The last page: more false (or absent) ends the loop. */
     n = chat_parse_models(
         "{\"type\":\"chat.catalog\",\"id\":6,\"provider\":\"omlx\","

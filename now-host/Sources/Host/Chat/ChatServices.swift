@@ -87,16 +87,16 @@ final class ChatWireService: ObservableObject {
         let events: AsyncThrowingStream<ChatStreamEvent, Error>
         let stop: @Sendable () async -> Void
     }
-    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, String?, CodexMode, CodexReview) async throws -> WorkspaceStream
+    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, String?, String?, CodexMode, CodexReview) async throws -> WorkspaceStream
     private let openWorkspace: OpenWorkspace
 
     private static func resumeWorkspace(reader: CodexAppServerClient, target: CodexTarget,
-                                        prompt: String, model: String?, mode: CodexMode, review: CodexReview) async throws -> WorkspaceStream {
+                                        prompt: String, model: String?, effort: String?, mode: CodexMode, review: CodexReview) async throws -> WorkspaceStream {
         guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
         let client = try await reader.workspaceClient(target, mode: mode, review: review)
         do {
             try Task.checkCancellation()
-            let stream = try await client.continueThread(target, prompt: prompt, model: model)
+            let stream = try await client.continueThread(target, prompt: prompt, model: model, effort: effort)
             return WorkspaceStream(events: stream, stop: { await client.stopServer() })
         } catch is CodexWriterBusy {
             await client.stopServer()
@@ -195,7 +195,8 @@ final class ChatWireService: ObservableObject {
             var notSubmitted = false
             var failure = "Turn stopped. Check Codex before retrying."
             do {
-                let workspace = try await openWorkspace(reader, target, request.prompt, model, mode, review)
+                let effort = request.effort.flatMap { $0.isEmpty ? nil : $0 }
+                let workspace = try await openWorkspace(reader, target, request.prompt, model, effort, mode, review)
                 defer { Task { await workspace.stop() } }
                 let stream = workspace.events
                 for try await event in stream {
@@ -213,9 +214,9 @@ final class ChatWireService: ObservableObject {
                     case .finished: ok = true
                     }
                 }
-            } catch is CodexNotSubmitted {
+            } catch let refusal as CodexNotSubmitted {
                 notSubmitted = true
-                failure = "Not sent. Another Codex window owns this thread."
+                failure = refusal.reason
             } catch let ChatFault.refuse(_, reason) {
                 ok = false
                 failure = String(CloudText.displayable(reason).prefix(90))
@@ -443,32 +444,46 @@ final class ChatWireService: ObservableObject {
         }
         Task { [weak self, weak asker] in
             guard let self else { return }
-            let list = await self.models(providerID) ?? []
+            var list = await self.models(providerID) ?? []
+            var settings: CodexThreadSettings?
+            if providerID == "codex", self.opened == key, let target = self.handoff?.selection {
+                settings = try? await self.reader.settings(target)
+                guard self.opened == key, self.handoff?.selection == target else { return }
+                if let settings, settings.desktop, !list.contains(where: { $0.modelID == settings.model }) {
+                    list.append(ChatModel(providerID: providerID, modelID: settings.model, displayName: settings.model))
+                }
+            }
             await MainActor.run {
                 guard let asker else { return }
                 self.sendModelsPage(
-                    request, providerID: providerID, list: list,
+                    request, providerID: providerID, list: list, settings: settings,
                     key: key, on: asker)
             }
         }
     }
 
     private func sendModelsPage(
-        _ request: ChatModels, providerID: String, list: [ChatModel],
+        _ request: ChatModels, providerID: String, list: [ChatModel], settings: CodexThreadSettings?,
         key: GuestKey, on asker: Session
     ) {
         let start = min(max(0, request.cursor ?? 0), list.count)
-        let page = list[start..<min(start + Self.pageRows, list.count)]
+        // Leave room for per-model reasoning options in a control frame.
+        let limit = providerID == "codex" ? Self.pageRows / 2 : Self.pageRows
+        let page = list[start..<min(start + limit, list.count)]
         let rows = page.map { model -> ChatCatalogModel in
             let count = (minted[key] ?? 0) + 1
             minted[key] = count
             let ref = "m\(count)"
             refs[key, default: [:]][ref] = model.wireID
             refLabels[key, default: [:]][ref] = model.displayName
+            let selected = settings?.model == model.modelID
+            let desktop = selected && settings?.desktop == true
+            let current = selected ? settings?.effort : nil
             return ChatCatalogModel(
-                ref: ref,
-                label: ChatWireText.label(model.displayName),
-                detail: nil)
+                ref: ref, label: ChatWireText.label(model.displayName), detail: nil,
+                efforts: model.efforts.isEmpty ? nil : model.efforts.joined(separator: ","),
+                effort: current ?? (desktop ? nil : model.defaultEffort),
+                selected: selected ? true : nil, desktop: desktop ? true : nil)
         }
         asker.send(.chatCatalog(ChatCatalog(
             id: request.id, provider: providerID, models: rows,

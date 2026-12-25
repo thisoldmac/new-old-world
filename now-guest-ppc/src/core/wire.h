@@ -516,7 +516,7 @@ int now_wire_chat_model_page(const char *provider, long cursor,
 /* mode is "chat", "plan" or "build"; NULL or empty sends none, which
    the host reads as chat - the safe reading of silence. */
 int now_wire_codex_send(const char *ref, const char *prompt, const char *model,
-                         const char *review, char *err, long cap);
+                         const char *review, const char *effort, char *err, long cap);
 int now_wire_chat_send_mode(const char *ref, const char *prompt,
                             const char *mode, char *err, long cap);
 int now_wire_chat_send(const char *ref, const char *prompt,

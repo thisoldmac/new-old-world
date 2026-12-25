@@ -7,6 +7,15 @@ search:
 
 # Open issues
 
+## Desktop model and reasoning (2026-12-24)
+
+A second app-server can read saved settings and queue a prompt. It
+cannot apply thread/settings/update to the active writer. The owner
+accepted an effort change that remained invisible to the reader.
+The PowerPC displays the last reported settings while the writer holds
+the local lock. Lock inspection is advisory and depends on the runtime's
+file layout. The resume response remains the authority at send time.
+
 ## Continuing a thread with an active writer (2026-12-24)
 
 A separate app-server refused thread/resume with an active writer.

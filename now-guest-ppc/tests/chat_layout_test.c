@@ -112,6 +112,11 @@ static void check_lines(const Rect *body, int prompt_lines)
     assert(r.mode_popup.top == r.send_button.top);
     assert(r.input.right == r.send_button.right);
     assert(r.model_popup.left == r.input.left);
+    assert(r.effort_popup.right > r.effort_popup.left);
+    assert(r.mode_popup.right - r.mode_popup.left >= 94);
+    assert(r.model_popup.right > r.model_popup.left);
+    no_overlap(&r.model_popup, &r.effort_popup);
+    no_overlap(&r.effort_popup, &r.mode_popup);
     no_overlap(&r.input, &r.send_button);
     no_overlap(&r.input, &r.stop_button);
     no_overlap(&r.queue_cancel_button, &r.latest_button);

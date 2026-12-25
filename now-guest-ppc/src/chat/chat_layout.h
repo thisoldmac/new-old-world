@@ -62,6 +62,7 @@ typedef struct ChatLayoutRects {
     Rect provider_popup;
     Rect model_popup;
     Rect sidebar_toggle;              /* collapse/expand, leftmost */
+    Rect effort_popup;
     Rect mode_popup;
     Rect project_popup;
     Rect skills_popup;                /* inserts a /command into the prompt */
