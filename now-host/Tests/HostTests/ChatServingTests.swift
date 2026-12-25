@@ -69,6 +69,7 @@ final class ChatServingTests: XCTestCase {
             "fake": [ChatModel(providerID: "fake", modelID: "m",
                                displayName: "m")]
         ],
+        projectCatalog: @escaping () -> [ProjectStatus] = { [] },
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
     ) {
@@ -90,7 +91,7 @@ final class ChatServingTests: XCTestCase {
             heartbeatInterval: heartbeatInterval,
             openWorkspace: openWorkspace,
             permissions: permissions, reader: reader,
-            mintLinkedProject: mintLinkedProject)
+            projectCatalog: projectCatalog, mintLinkedProject: mintLinkedProject)
         listener.chatService = chatService
     }
 
@@ -1147,6 +1148,73 @@ final class ChatServingTests: XCTestCase {
         XCTAssertEqual(record.intendedHome, .guest)
     }
 
+    func testHarnessProjectDestinationsAreIndependentOfVisibleFolders() async throws {
+        let projects = (0..<25).map { i in
+            ["id": "folder-\(i)", "name": "Folder \(i)", "roots": [["path": "/fixture"]]] as [String: Any]
+        }
+        let transport = ScriptedCodexTransport(responses: [
+            "project/list": [["data": projects]], "threadSection/list": [["data": []]],
+            "thread/list": [["data": []]]
+        ])
+        let reader = CodexAppServerClient(transport: transport, projectsEnabled: true)
+        installChat(script: [], reader: reader)
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        func page(_ id: Int, _ offset: Int = 0) async throws -> ChatProjectRoster {
+            try guest.send(.chatProjects(ChatProjects(id: id, navigator: "codex", cursor: offset)))
+            return try await projectRoster(on: guest, id: id)
+        }
+        let denied = try await page(1)
+        XCTAssertTrue(denied.projects.isEmpty)
+        chatService.allowLibrary(key)
+        try guest.send(.chatChats(ChatChats(id: 2, navigator: "codex", toggle: "projects")))
+        _ = try await roster(on: guest, id: 2)
+        var rows = [ChatProjectRow]()
+        for id in 3...8 {
+            let batch = try await page(id, rows.count)
+            rows += batch.projects
+            if !batch.more { break }
+        }
+        XCTAssertEqual(rows.count, 26)
+        let library = try XCTUnwrap(chatService.handoff)
+        let draft = try XCTUnwrap(rows.first?.draft)
+        let target = try XCTUnwrap(library.resolve(draft))
+        XCTAssertTrue(target.projectlessDraft)
+        XCTAssertNil(target.newProject)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.cwd))
+        XCTAssertEqual(library.resolve(try XCTUnwrap(rows.last?.draft))?.newProject, "folder-24")
+        XCTAssertTrue(library.select(draft))
+        library.materialize(target, as: CodexTarget(id: "created", cwd: target.cwd), ref: draft, prompt: "Test")
+        let fresh = try await page(9)
+        XCTAssertNotEqual(fresh.projects.first?.draft, draft)
+        XCTAssertEqual(library.resolve(draft)?.id, "created")
+        try guest.send(.chatProjects(ChatProjects(id: 10, navigator: "now")))
+        let now = try await projectRoster(on: guest, id: 10)
+        XCTAssertTrue(now.projects.isEmpty)
+        await reader.stopServer()
+    }
+
+    func testExistingCodeProjectLinksOnlyOnSelection() async throws {
+        let project = ProjectStatus(projectID: .mint(), name: "Existing", home: .host,
+            formatVersion: 1, revision: 1, currentCommit: "", contentDigest: "",
+            verifiedGuestDigest: nil, guestState: .notApplicable, activeWorkspaceID: nil)
+        installChat(script: [], projectCatalog: { [project] })
+        let guest = try await connectedGuest()
+        try guest.send(.chatProjects(ChatProjects(id: 1, navigator: "now")))
+        let before = try await projectRoster(on: guest, id: 1)
+        XCTAssertEqual(before.projects.map(\.label), ["Existing"])
+        XCTAssertEqual(try store?.listProjects().count, 0)
+        let ref = try XCTUnwrap(before.projects.first?.ref)
+        try guest.send(.chatReset(ChatReset(id: 2, project: ref)))
+        let answer = try await result(on: guest, id: 2)
+        XCTAssertTrue(answer.ok)
+        try guest.send(.chatProjects(ChatProjects(id: 3, navigator: "now")))
+        let after = try await projectRoster(on: guest, id: 3)
+        XCTAssertEqual(after.projects.map(\.ref), [ref])
+        XCTAssertEqual(after.projects.first?.current, true)
+        XCTAssertEqual(try store?.listProjects().first?.linkedProjectID, project.projectID)
+    }
+
     func testCreatingAProjectFilesTheChatAndRemembersItsHome() async throws {
         installChat(script: [])
         let guest = try await connectedGuest()
@@ -1161,6 +1229,16 @@ final class ChatServingTests: XCTestCase {
         XCTAssertEqual(projects.projects.map(\.label), ["Beeper"])
         XCTAssertEqual(projects.projects.first?.home, "guest")
         XCTAssertEqual(projects.projects.first?.current, true)
+        let ref = try XCTUnwrap(projects.projects.first?.ref)
+        for (id, destination) in [(83, "none"), (85, ref), (87, "expired")] {
+            try guest.send(.chatReset(ChatReset(id: id, project: destination)))
+            let answer = try await result(on: guest, id: id)
+            XCTAssertEqual(answer.ok, destination != "expired")
+            try guest.send(.chatProjects(ChatProjects(id: id + 1, navigator: "now")))
+            let listed = try await projectRoster(on: guest, id: id + 1)
+            XCTAssertEqual(listed.projects.first?.current == true, destination != "none")
+        }
+        XCTAssertEqual(try store?.list().count, 3)
     }
 
     /* The guest's mode popup is a promise, and it can only be honest if

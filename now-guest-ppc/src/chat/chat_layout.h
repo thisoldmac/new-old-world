@@ -58,7 +58,7 @@ typedef struct ChatLayoutSpec {
 } ChatLayoutSpec;
 
 typedef struct ChatLayoutRects {
-    Rect harness;
+    Rect harness, destination;
     Rect new_button;
     Rect more_button;                /* flips the composer toolbar */
     Rect provider_popup;

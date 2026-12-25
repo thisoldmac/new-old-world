@@ -27,6 +27,17 @@ final class CodexLibrary {
         return row
     }
 
+    func projectlessRow() -> ChatProjectRow {
+        let ref = sidebarToken("projectless")
+        if archives[ref] == nil {
+            let id = UUID().uuidString
+            let folder = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Lab/NOW/Chats").appendingPathComponent(id)
+            archives[ref] = CodexTarget(id: id, cwd: folder.path, projectlessDraft: true)
+        }
+        return ChatProjectRow(ref: "none", label: "No project", draft: ref)
+    }
+
     func register(_ target: CodexTarget) -> String {
         let ref = sidebarToken(target.id)
         archives[ref] = target
@@ -195,8 +206,9 @@ final class CodexLibrary {
     /// Preserve the editor's opaque ref when a first send creates the
     /// durable thread. Opening the project again offers a fresh draft.
     func materialize(_ draft: CodexTarget, as thread: CodexTarget, ref: String, prompt: String) {
-        guard draft.newProject != nil, draft.cwd == thread.cwd else { return }
+        guard draft.isDraft, draft.cwd == thread.cwd else { return }
         tokens[thread.id] = ref
+        if draft.projectlessDraft { tokens["projectless"] = nil }
         if let project = draft.newProject { tokens["draft:" + project] = nil }
         if selection == draft { selection = thread }
         guard archives[ref] == draft else { return }
@@ -211,7 +223,7 @@ final class CodexLibrary {
 
     func page(_ request: ChatHistory, reader: CodexAppServerClient) async throws -> ChatTranscript {
         guard let selection else { throw CodexTarget.unavailable }
-        if selection.newProject != nil {
+        if selection.isDraft {
             return ChatTranscript(id: request.id, rows: [], more: false)
         }
         let stamp = generation

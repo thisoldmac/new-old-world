@@ -12,9 +12,12 @@ enum CodexWorkspace {
         reader: CodexAppServerClient, target: CodexTarget, input: AgentTurnInput,
         mode: CodexMode, review: CodexReview
     ) async throws -> AgentTurnStream {
-        if target.newProject == nil {
+        if !target.isDraft {
             try await reader.validateWorkspace(target)
         } else {
+            if target.projectlessDraft {
+                try FileManager.default.createDirectory(atPath: target.cwd, withIntermediateDirectories: true)
+            }
             var directory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: target.cwd, isDirectory: &directory),
                   directory.boolValue,
@@ -31,7 +34,7 @@ enum CodexWorkspace {
             let stream = try await client.runWorkspaceTurn(ready, prompt: input.prompt,
                                                            effort: input.effort, tools: input.tools)
             return AgentTurnStream(events: stream, stop: { await client.stopServer() },
-                                   createdThreadID: target.newProject == nil ? nil : ready.id,
+                                   createdThreadID: target.isDraft ? ready.id : nil,
                                    followUp: AgentFollowUp(action: .steer) { text in
                                        try await client.steer(threadID: ready.id, text: text)
                                    })

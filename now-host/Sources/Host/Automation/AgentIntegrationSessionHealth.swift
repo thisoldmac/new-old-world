@@ -39,6 +39,11 @@ final class AgentIntegrationHostAdapter {
     private let mirrorEngines: MirrorStateEngineRegistry?
     private let hostIssues: () -> [AgentIntegrationHostIssue]
     private let projectStore: ProjectStore?
+
+    func chatProjectCatalog() -> [ProjectStatus] {
+        (try? projectStore?.list()) ?? []
+    }
+
     /// Injected for the tests' sake only: a project create resolving a
     /// guest-mpw pin must read what the GUEST measured, and a stub of
     /// that read is the only honest way to test the resolution without

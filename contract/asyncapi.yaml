@@ -4299,7 +4299,10 @@ components:
         type: { const: chat.projects }
         id: { type: integer }
         cursor: { type: integer }
-      description: List the projects a chat may be filed under.
+        navigator:
+          enum: [now, codex]
+          description: Defaults to NOW. Codex requires library access and lists all folders independently of sidebar expansion.
+      description: List projects for the chosen harness. Codex starts with a projectless draft (ref none).
     ChatProjectRoster:
       type: object
       required: [type, id, projects, more]
@@ -4319,6 +4322,10 @@ components:
               label:
                 type: string
                 description: Converted, <= 31 bytes.
+              draft:
+                type: string
+                maxLength: 8
+                description: Codex chat.open ref for a new thread. Missing for folders without a single usable root.
               home:
                 enum: [host, guest]
                 description: >
@@ -4439,6 +4446,10 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.reset }
+        project:
+          type: string
+          maxLength: 8
+          description: NOW project ref for the new chat, none for an unfiled chat. Omission inherits the current project.
         id:
           type: integer
           description: >

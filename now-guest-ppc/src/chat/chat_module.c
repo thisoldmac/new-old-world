@@ -106,7 +106,7 @@ static Boolean g_asked_catalog;
    one link, and reconnecting mints new ones. */
 /* The extra slot holds an in-flight project draft, never a visible command. */
 static ChatRosterRow g_chats[kChatMaxChats + 1];
-static ControlRef g_harness;
+static ControlRef g_harness, g_destination;
 static char g_scope[9] = "restore";
 static char g_query[81], g_toggle[9], g_folder_ref[9];
 static short g_width = 220;
@@ -151,9 +151,8 @@ static int g_project_count;
 /* The roster's restart rule, applied to the projects: the next answer
    REPLACES the rows, later pages of it append. */
 static Boolean g_project_restart;
-/* A create was sent; the next chat.result that lands is its answer,
-   and an ok one means the roster moved. */
-static Boolean g_created_project;
+/* Refresh both NOW menus after filing or creating a project. */
+static Boolean g_filing_project;
 /* The loadable skills, listed once per connection: the catalogue is
    part of the app bundle over there and does not move under a running
    host. Choosing one TYPES its command into the prompt - visible,
@@ -263,7 +262,7 @@ static ChatLayoutSpec layout_spec(void)
 {
     ChatLayoutSpec spec;
 
-    spec.codex = in_codex();
+    spec.codex = codex_sidebar() || in_codex();
     spec.sidebar_width = g_width;
     spec.sidebar_shown = g_sidebar_shown;
     spec.prompt_lines = g_prompt_lines;
@@ -890,6 +889,36 @@ static void rebuild_skills_popup(void)
     }
 }
 
+/* New Chat chooses a destination without moving the open conversation.
+   Codex supplies its own projectless draft as the first row. */
+static void select_destination(const char *ref)
+{
+    int i;
+    if (!strcmp(ref, "none")) ref = "";
+    if (ref != g_folder_ref) strcpy(g_folder_ref, ref);
+    /* Browsing another folder sets the next New Chat destination. The
+       composer must still show the workspace that will receive Send. */
+    if (in_codex()) ref = g_thread.project;
+    if (!g_destination) return;
+    for (i = 0; i < g_project_count; ++i)
+        if (!strcmp(g_projects[i].ref, ref)) break;
+    SetControlValue(g_destination, i == g_project_count ? 1 : i + (codex_sidebar() ? 1 : 2));
+}
+
+static void rebuild_destination(void)
+{
+    MenuRef menu = popup_menu(g_destination, 148);
+    int i, item = 1;
+    if (!menu || g_modal_up) return;
+    while (CountMenuItems(menu)) DeleteMenuItem(menu, CountMenuItems(menu));
+    fill_menu_item(menu, item++, "Don't work in a project", true);
+    for (i = codex_sidebar() ? 1 : 0; i < g_project_count; ++i)
+        fill_menu_item(menu, item++, g_projects[i].label, !codex_sidebar() || g_projects[i].draft[0]);
+    SetControlMaximum(g_destination, item - 1);
+    select_destination(g_folder_ref);
+    HiliteControl(g_destination, codex_sidebar() && !g_project_count ? 255 : 0);
+}
+
 /* The project pop-up: "No project" first, always, then the host's
    roster. Item 1 is the decline, so a person can always get out of a
    project without finding one to switch to. */
@@ -907,6 +936,10 @@ static void rebuild_project_popup(void)
     }
     while (CountMenuItems(menu) > 0) {
         DeleteMenuItem(menu, 1);
+    }
+    if (codex_sidebar()) {
+        rebuild_destination();
+        return;
     }
     fill_menu_item(menu, 1, "No project", true);
     for (i = 0; i < g_project_count; ++i) {
@@ -928,6 +961,8 @@ static void rebuild_project_popup(void)
             current = i + 1;
         }
     }
+    select_destination(current ? g_projects[current - 1].ref : "");
+    rebuild_destination();
     /* Last, after a separator: the one row that is a verb. */
     fill_menu_item(menu, (short)(g_project_count + 2), "-", false);
     fill_menu_item(menu, (short)(g_project_count + 3),
@@ -973,6 +1008,8 @@ static void ask_models(void);
 static void run_queue(void);
 static void open_chat(int row);
 static void opened_chat(int row);
+static void begin_now_chat(void);
+static Boolean g_resetting;
 
 static void apply_layout(void);
 
@@ -982,6 +1019,7 @@ static void composer_controls(void)
     Str255 label;
     CopyCStringToPascal(g_more ? "Done" : "More", label);
     SetControlTitle(g_more_btn, label);
+    SetControlVisibility(g_destination, g_visible && !g_more, true);
     SetControlVisibility(g_more_btn, show && !in_codex(), true);
     SetControlVisibility(g_model_popup, show && !g_more, true);
     SetControlVisibility(g_effort_popup, show && in_codex() && !g_more, true);
@@ -1109,7 +1147,7 @@ static void ask_projects(void)
 {
     char err[96];
 
-    if (now_wire_chat_projects(0, err, sizeof err) != 0) {
+    if (now_wire_chat_projects(0, codex_sidebar(), err, sizeof err) != 0) {
         return;                       /* the popup simply stays as it was */
     }
     g_project_restart = true;
@@ -1333,10 +1371,12 @@ static void chat_note(int kind, const char *reply)
                 if (!strcmp(g_scope, "restore")) {
                     g_width = now_json_find_int(reply, "width", 220);
                     g_sidebar_shown = !now_json_find_bool(reply, "collapsed", 0);
-                    apply_layout();
                     inval(&g_body);
                 }
-                strcpy(g_scope, scope);
+                if (strcmp(g_scope, scope)) {
+                    strcpy(g_scope, scope);
+                    apply_layout();
+                }
                 SetControlValue(g_harness, codex_sidebar() ? 1 : 2);
             }
             g_roster_restart = false;
@@ -1389,9 +1429,7 @@ static void chat_note(int kind, const char *reply)
             /* The roster is done, so the slot is free: now the projects.
                Chained rather than parallel, for the reason stated at the
                ask site. */
-            if (g_project_count == 0) {
-                ask_projects();
-            }
+            ask_projects();
         }
         inval(&g_r.sidebar);
         break;
@@ -1413,12 +1451,13 @@ static void chat_note(int kind, const char *reply)
             break;
         }
         g_project_count += n;
-        if (more && g_project_count < kChatMaxProjects) {
+        if (more && n && g_project_count < kChatMaxProjects) {
             char err[96];
 
-            (void)now_wire_chat_projects((long)g_project_count, err,
-                                         sizeof err);
+            if (!now_wire_chat_projects((long)g_project_count, codex_sidebar(), err, sizeof err)) break;
         }
+        if (codex_sidebar() && g_project_count && strcmp(g_projects[0].ref, "none"))
+            g_project_count = 0;
         rebuild_project_popup();
         break;
     }
@@ -1598,6 +1637,7 @@ static void chat_note(int kind, const char *reply)
         if (row < 0 || (row >= g_chat_count && row != kChatMaxChats)) break;
         if (!now_json_find_bool(reply, "ok", 0)) {
             chat_sessions_view_select(g_chat_sel);
+            select_destination(g_thread.project);
             strcpy(g_status, "Could not switch. Refresh the list and try again.");
             inval_status();
             break;
@@ -1641,6 +1681,20 @@ static void chat_note(int kind, const char *reply)
                                        message, sizeof message);
 
         g_history_loading = false;
+        if (g_resetting) {
+            g_resetting = false;
+            if (parsed && ok) begin_now_chat();
+            else {
+                if (in_codex()) {
+                    strcpy(g_scope, "codex");
+                    SetControlValue(g_harness, 1);
+                }
+                strcpy(g_status, "Could not start a new chat. Refresh the project list.");
+                g_want_lists = true;
+                inval_status();
+            }
+            break;
+        }
         if (g_reattached) {
             g_reattached = false;
             if (parsed && ok) {
@@ -1670,6 +1724,7 @@ static void chat_note(int kind, const char *reply)
             chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
         }
         if (in_codex() && g_streaming && parsed && ok) {
+            strcpy(g_thread.role, "thread");
             /* A first turn gives a project draft its durable title. */
             want_models();
             g_want_lists = true;
@@ -1677,17 +1732,15 @@ static void chat_note(int kind, const char *reply)
         finish_turn();
         g_status[0] = '\0';
         inval_status();
-        if (g_created_project) {
-            /* The create's answer, and the slot just freed: the roster
-               moved on the host, so re-list rather than guessing. */
-            g_created_project = false;
-            if (ok) {
-                ask_projects();       /* the answer replaces the rows */
-            }
+        if (g_filing_project) {
+            g_filing_project = false;
+            ask_projects();
         }
         break;
     }
     case kChatAnswerError:
+        g_filing_project = false;
+        g_resetting = false;
         g_opening = -1;
         g_history_loading = false;
         /* An unanswered LISTING is not a dead turn: it means this host
@@ -1857,9 +1910,10 @@ static void cancel_queue(void)
 
 static void send_or_queue(void)
 {
+    if (g_resetting || g_filing_project) return;
     if (g_search) { find_in_page(); return; }
     if (codex_sidebar() && !in_codex()) {
-        strcpy(g_status, "Choose a project with New Chat or open a thread.");
+        strcpy(g_status, "Choose New Chat or open a thread.");
         inval_status();
         return;
     }
@@ -1909,64 +1963,40 @@ static void stop_turn(void)
     }
 }
 
-static void start_project(int index)
+static void open_draft(const char *ref, const char *folder, const char *label)
 {
     ChatRosterRow *draft = &g_chats[kChatMaxChats];
-    ChatRosterRow *folder;
-    if (index < 0 || index >= g_chat_count) return;
-    folder = &g_chats[index];
-    if (!folder->draft[0] || g_opening >= 0) return;
+    if (!*ref || g_opening >= 0) return;
     memset(draft, 0, sizeof *draft);
     strcpy(draft->origin, "codex");
     strcpy(draft->role, "draft");
-    strcpy(draft->ref, folder->draft);
-    strcpy(draft->project, folder->ref);
-    strcpy(draft->detail, folder->label);
+    strcpy(draft->ref, ref);
+    if (strcmp(folder, "none")) strcpy(draft->project, folder);
+    strcpy(draft->detail, label);
     strcpy(draft->label, "New Chat");
     open_chat(kChatMaxChats);
 }
 
+static void start_project(int index)
+{
+    if (index < 0 || index >= g_chat_count) return;
+    open_draft(g_chats[index].draft, g_chats[index].ref, g_chats[index].label);
+}
+
 static void choose_project(void)
 {
-    int i, count = 0, map[kChatMaxChats];
-    MenuRef menu;
-    Point point;
-    long choice;
-    Str255 title;
-    for (i = 0; i < g_chat_count; ++i) {
-        if (!*g_chats[i].draft) continue;
-        if (g_folder_ref[0] && !strcmp(g_chats[i].ref, g_folder_ref)) {
-            start_project(i);
+    int i;
+    const char *ref = *g_folder_ref ? g_folder_ref : "none";
+    for (i = 0; i < g_project_count; ++i) {
+        ChatProjectRow *project = &g_projects[i];
+        if (strcmp(project->ref, ref)) continue;
+        if (project->draft[0]) {
+            open_draft(project->draft, project->ref, project->label);
             return;
         }
-        map[count++] = i;
     }
-    if (!count) {
-        g_query[0] = 0;
-        for (i = 0; i < g_chat_count; ++i)
-            if (!strcmp(g_chats[i].ref, "projects") && !g_chats[i].expanded)
-                strcpy(g_toggle, "projects");
-        g_want_lists = true;
-        strcpy(g_status, "Choose a project, then New Chat.");
-        inval_status();
-        return;
-    }
-    menu = NewMenu(148, (ConstStr255Param)"\p");
-    if (!menu) return;
-    for (i = 0; i < count; ++i) {
-        AppendMenu(menu, (ConstStr255Param)"\p ");
-        CopyCStringToPascal(g_chats[map[i]].label, title);
-        SetMenuItemText(menu, i + 1, title);
-    }
-    InsertMenu(menu, hierMenu);
-    point.h = g_r.new_button.left;
-    point.v = g_r.new_button.bottom;
-    LocalToGlobal(&point);
-    choice = PopUpMenuSelect(menu, point.v, point.h, 1);
-    DeleteMenu(148);
-    DisposeMenu(menu);
-    if (LoWord(choice) > 0 && LoWord(choice) <= count)
-        start_project(map[LoWord(choice) - 1]);
+    strcpy(g_status, "Choose an available project or no project.");
+    inval_status();
 }
 
 static void new_chat(void)
@@ -1975,18 +2005,24 @@ static void new_chat(void)
 
     finish_search();
     if (g_opening >= 0 || g_submitting || g_history_loading || g_want_history
-        || g_chats_state == kChatListLoading) return;
+        || g_chats_state == kChatListLoading || now_wire_chat_ask_pending()) return;
     if (codex_sidebar()) { choose_project(); return; }
     if (g_streaming) {
         strcpy(g_status, "Stop the answer first");
         inval_status();
         return;
     }
-    if (now_wire_chat_reset(err, sizeof err) != 0) {
+    if (now_wire_chat_reset(*g_folder_ref ? g_folder_ref : "none", err, sizeof err) != 0) {
         snprintf(g_status, sizeof g_status, "%.120s", err);
         inval_status();
         return;
     }
+    g_resetting = true;
+}
+
+static void begin_now_chat(void)
+{
+    g_status[0] = 0;
     memset(&g_thread, 0, sizeof g_thread);
     g_older_page = false;
     show_settings();
@@ -2094,6 +2130,14 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     text[0] = 0;
     g_harness = now_control_new(owner, &g_r.harness, text, false, popupTitleLeftJust,
                                 147, 0, popupMenuProc + popupFixedWidth, 0);
+    g_destination = now_control_new(owner, &g_r.destination, text, false, popupTitleLeftJust,
+                                    148, 0, popupMenuProc + popupFixedWidth, 0);
+    if (g_harness) {
+        MenuRef menu = popup_menu(g_harness, 147);
+        if (menu) DisableMenuItem(menu, 3);
+        SetControlMaximum(g_harness, 3);
+        SetControlValue(g_harness, 1);
+    }
     CopyCStringToPascal("New Chat", text);
     g_new_btn = now_control_new(owner, &g_r.new_button, text, false, 0, 0, 1,
                            pushButProc, 0);
@@ -2140,7 +2184,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         || g_mode_popup == NULL || g_effort_popup == NULL || g_project_popup == NULL
         || g_skills_popup == NULL
         || g_sidebar_toggle == NULL
-        || g_harness == NULL || g_new_btn == NULL || g_send_btn == NULL || g_stop_btn == NULL
+        || g_destination == NULL || g_harness == NULL || g_new_btn == NULL || g_send_btn == NULL || g_stop_btn == NULL
         || g_latest_btn == NULL || g_queue_cancel_btn == NULL
         || g_scroll == NULL || g_te == NULL
         || g_scroll_action_upp == NULL) {
@@ -2187,6 +2231,9 @@ static void chat_dispose(void)
     g_want_skills = false;
     g_asked_skills = false;
     g_sidebar_toggle = NULL;
+    g_destination = NULL;
+    g_project_count = 0;
+    g_folder_ref[0] = 0;
     g_harness = NULL;
     g_new_btn = NULL;
     g_send_btn = NULL;
@@ -2249,6 +2296,7 @@ static void chat_show(Boolean visible)
         HideControl(g_project_popup);
         HideControl(g_skills_popup);
         HideControl(g_sidebar_toggle);
+        HideControl(g_destination);
         HideControl(g_harness);
         HideControl(g_new_btn);
         HideControl(g_send_btn);
@@ -2332,6 +2380,8 @@ static void apply_layout(void)
     SizeControl(g_scroll,
                 (short)(g_r.scrollbar.right - g_r.scrollbar.left),
                 (short)(g_r.scrollbar.bottom - g_r.scrollbar.top));
+    MoveControl(g_destination, g_r.destination.left, g_r.destination.top);
+    SizeControl(g_destination, g_r.destination.right - g_r.destination.left, kChatTopRowHeight);
     if (g_r.sidebar_visible) {
         MoveControl(g_harness, g_r.harness.left, g_r.harness.top);
         SizeControl(g_harness, g_r.harness.right - g_r.harness.left, kChatTopRowHeight);
@@ -2537,12 +2587,14 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
 
         conn_peer_label(peer, sizeof peer);
         if (in_codex()) {
-            if (!strcmp(g_thread.role, "draft"))
+            if (!strcmp(g_thread.role, "draft") && !g_thread.project[0])
+                strcpy(empty, "Start a conversation without a project.");
+            else if (!strcmp(g_thread.role, "draft"))
                 snprintf(empty, sizeof empty, "Start a new conversation in %.40s.", g_thread.detail);
             else strcpy(empty, g_history_loading || g_want_history
                           ? "Loading Codex history..." : "No messages on this page.");
         } else if (codex_sidebar()) {
-            strcpy(empty, "Open a thread or choose New Chat to select a project.");
+            strcpy(empty, "Choose a project below or click New Chat to start.");
         } else if (g_model_count > 0) {
             snprintf(empty, sizeof empty, "Start a conversation on %.24s or open a saved chat.",
                      peer);
@@ -2806,7 +2858,7 @@ static void open_chat(int row)
             g_focus_row = row;
             strcpy(g_focus_ref, g_chats[row].ref);
         }
-        if (!strcmp(g_chats[row].role, "project")) strcpy(g_folder_ref, g_chats[row].ref);
+        if (!strcmp(g_chats[row].role, "project")) select_destination(g_chats[row].ref);
         if (!strcmp(g_chats[row].ref, "results")) g_query[0] = 0;
         else strcpy(g_toggle, g_chats[row].ref);
         g_want_lists = true;
@@ -2839,6 +2891,9 @@ static void opened_chat(int row)
         g_want_lists = true;
         return;
     }
+    Boolean keep_prompt = row == kChatMaxChats && prompt_size() &&
+        (!in_codex() || !strcmp(g_thread.role, "draft")) &&
+        !chat_editor_has_draft(g_chats[row].ref);
     memset(&g_thread, 0, sizeof g_thread);
     if (strcmp(g_chats[row].origin, "codex") == 0
         || strcmp(g_chats[row].origin, "archive") == 0) {
@@ -2846,13 +2901,14 @@ static void opened_chat(int row)
     }
     g_older_page = false;
     g_chat_sel = row == kChatMaxChats ? -1 : row;
-    strcpy(g_folder_ref, g_thread.project);
+    select_destination(g_chats[row].project);
     if (g_query[0]) { g_query[0] = 0; g_want_lists = true; }
     if (in_codex() || !strcmp(g_models_provider, "codex")) want_models();
     show_settings();
     inval(&g_body);
     clear_queue_projection();
-    chat_editor_switch(g_te, g_chats[row].ref);
+    if (keep_prompt) chat_editor_rebind(g_chats[row].ref);
+    else chat_editor_switch(g_te, g_chats[row].ref);
     prompt_grew_or_shrank();
     reset_page();
     g_history_taken = 0;
@@ -2957,19 +3013,51 @@ static Boolean chat_click(const EventRecord *event, Point local)
         return true;
     }
     part = FindControl(local, g_owner, &control);
+    if (control == g_destination && part != 0) {
+        if (g_streaming || g_submitting || g_history_loading || g_want_history ||
+            g_opening >= 0 || now_wire_chat_ask_pending()) {
+            strcpy(g_status, "Finish the current request before changing projects.");
+            inval_status();
+        } else if (TrackControl(control, local, (ControlActionUPP)-1L)) {
+            int picked = GetControlValue(control);
+            int index = picked - (codex_sidebar() ? 1 : 2);
+            if (picked == 1) g_folder_ref[0] = 0;
+            else if (index >= 0 && index < g_project_count) strcpy(g_folder_ref, g_projects[index].ref);
+            else return true;
+            if (codex_sidebar() || chat_transcript_count(&g_transcript)) {
+                new_chat();
+            } else {
+                char err[96];
+                if (now_wire_chat_project(*g_folder_ref ? "select" : "none",
+                                          g_folder_ref, NULL, NULL, err, sizeof err) == 0)
+                    g_filing_project = true;
+                else {
+                    snprintf(g_status, sizeof g_status, "%.95s", err);
+                    inval_status();
+                }
+            }
+        }
+        return true;
+    }
     if (control == g_harness && part != 0) {
         if (g_streaming || g_opening >= 0 || g_want_history || g_history_loading || now_wire_chat_ask_pending()) {
             strcpy(g_status, "Finish the current request before switching harnesses.");
             inval_status();
-        } else if (TrackControl(control, local, NULL)) {
+        } else if (TrackControl(control, local, (ControlActionUPP)-1L)) {
             Boolean next = GetControlValue(control) == 1;
+            if (GetControlValue(control) == 3) {
+                SetControlValue(control, codex_sidebar() ? 1 : 2);
+                return true;
+            }
             if (next != codex_sidebar()) {
                 strcpy(g_scope, next ? "codex" : "now");
                 g_toggle[0] = g_folder_ref[0] = g_query[0] = 0;
+                g_project_count = 0;
+                rebuild_project_popup();
                 finish_search();
                 g_focus_ref[0] = 0;
                 g_focus_row = -1;
-                if (!next && in_codex()) new_chat();
+                if (!next) new_chat();
                 if (next) {
                     chat_editor_switch(g_te, "");
                     reset_page();
@@ -2993,7 +3081,7 @@ static Boolean chat_click(const EventRecord *event, Point local)
             return true;
         }
         if (row >= 0 && row < g_chat_count && !strcmp(g_chats[row].role, "project")) {
-            strcpy(g_folder_ref, g_chats[row].ref);
+            select_destination(g_chats[row].ref);
             if (event->modifiers & optionKey) { start_project(row); return true; }
         }
         chat_sessions_view_track(local);
@@ -3106,16 +3194,12 @@ static Boolean chat_click(const EventRecord *event, Point local)
                 rebuild_model_popup();
                 rebuild_project_popup();
                 rebuild_skills_popup();
-                if (got) {
-                    ok = now_wire_chat_project("create", NULL, name, home,
-                                               err, sizeof err) == 0;
-                    if (ok) {
-                        g_created_project = true;
-                    }
-                }
+                if (!got) return true;
+                ok = now_wire_chat_project("create", NULL, name, home, err, sizeof err) == 0;
             } else {
-                ok = 1;               /* the separator */
+                return true;           /* the separator */
             }
+            if (ok) g_filing_project = true;
             if (!ok) {
                 snprintf(g_status, sizeof g_status, "%.120s", err);
                 inval_status();
@@ -3491,7 +3575,7 @@ static Boolean chat_key(const EventRecord *event)
                 if (!contains_query(start, prefix)) continue;
                 g_focus_row = j;
                 strcpy(g_focus_ref, g_chats[j].ref);
-                if (*g_chats[j].draft) strcpy(g_folder_ref, g_chats[j].ref);
+                if (*g_chats[j].draft) select_destination(g_chats[j].ref);
                 chat_sessions_view_select(j);
                 break;
             }
@@ -3536,7 +3620,7 @@ static Boolean chat_key(const EventRecord *event)
         if (row >= 0 && row < g_chat_count) {
             g_focus_row = row;
             strcpy(g_focus_ref, g_chats[row].ref);
-            if (*g_chats[row].draft) strcpy(g_folder_ref, g_chats[row].ref);
+            if (*g_chats[row].draft) select_destination(g_chats[row].ref);
             chat_sessions_view_select(row);
         }
         return true;
@@ -3597,6 +3681,8 @@ static void chat_activate(Boolean active)
         HiliteControl(g_effort_popup, desktop_owned() || g_effort_count < 2 ? 255 : 0);
         ActivateControl(g_mode_popup);
         sync_mode_popup();
+        ActivateControl(g_harness);
+        ActivateControl(g_destination);
         ActivateControl(g_new_btn);
         ActivateControl(g_send_btn);
         ActivateControl(g_stop_btn);
@@ -3613,6 +3699,8 @@ static void chat_activate(Boolean active)
         DeactivateControl(g_model_popup);
         DeactivateControl(g_effort_popup);
         DeactivateControl(g_mode_popup);
+        DeactivateControl(g_harness);
+        DeactivateControl(g_destination);
         DeactivateControl(g_new_btn);
         DeactivateControl(g_send_btn);
         DeactivateControl(g_stop_btn);
@@ -3754,8 +3842,11 @@ static void chat_idle(void)
             g_focus_row = -1;
             strcpy(g_scope, "restore");
             g_toggle[0] = g_folder_ref[0] = g_query[0] = 0;
+            g_project_count = 0;
+            rebuild_project_popup();
             g_chat_count = 0;
             g_managing = false;
+            g_resetting = g_filing_project = false;
             g_chat_sel = g_opening = -1;
             finish_search();
             chat_editor_reset();

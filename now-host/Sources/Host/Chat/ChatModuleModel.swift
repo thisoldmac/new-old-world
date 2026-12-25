@@ -177,6 +177,7 @@ final class ChatModuleModel: ObservableObject {
     /// The adapter's project-minting authority, carried into the wire
     /// service so a chat-created project also becomes a real
     /// ProjectStore project (the associate seam, wired 2026-08-19).
+    private let projectCatalog: () -> [ProjectStatus]
     private let mintLinkedProject:
         (String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>
@@ -229,6 +230,7 @@ final class ChatModuleModel: ObservableObject {
             }
         self.transientSessionRuntime = ChatSessionRuntime(
             store: chatStore, defaults: defaults)
+        self.projectCatalog = { agentIntegration.chatProjectCatalog() }
         self.mintLinkedProject = { name, home, toolchain in
             await agentIntegration.mintChatLinkedProject(
                 name: name, home: home, toolchain: toolchain)
@@ -449,7 +451,7 @@ final class ChatModuleModel: ObservableObject {
             store: chatStore,
             runtimeRegistry: chatSessionRegistry,
             permissions: .standard,
-            mintLinkedProject: mintLinkedProject)
+            projectCatalog: projectCatalog, mintLinkedProject: mintLinkedProject)
         service.requestAccess = CodexHandoffView.request
         return service
     }()

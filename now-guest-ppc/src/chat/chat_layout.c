@@ -91,6 +91,18 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
             out->model_popup.left = pane_left;
             out->stop_button = out->send_button;
         }
+        /* Keep the project and model together under the prompt. Wrap
+           that pair before either native popup loses its readable title. */
+        if (out->model_popup.right - out->model_popup.left < 360) {
+            row -= kChatTopRowHeight + kChatRowGap;
+            set_rect(&out->destination, pane_left, row, pane_left + 196, row + kChatTopRowHeight);
+            set_rect(&out->model_popup, out->destination.right + kChatRowGap, row,
+                     right, row + kChatTopRowHeight);
+        } else {
+            set_rect(&out->destination, out->model_popup.left, row,
+                     out->model_popup.left + 196, bottom);
+            out->model_popup.left = out->destination.right + kChatRowGap;
+        }
         set_rect(&out->input, pane_left, row - kChatRowGap - input_h, right, row - kChatRowGap);
     }
     y = top + kChatTopRowHeight + kChatRowGap;

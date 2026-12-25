@@ -205,6 +205,7 @@ int chat_parse_projects(const char *reply, ChatProjectRow *rows, int max,
                                 sizeof row->label)) {
             strncpy(row->label, row->ref, sizeof row->label - 1);
         }
+        now_json_find_string(object, "draft", row->draft, sizeof row->draft);
         now_json_find_string(object, "home", row->home, sizeof row->home);
         row->current = now_json_find_bool(object, "current", 0) == 1;
         ++count;

@@ -166,7 +166,7 @@ final class ChatWireService: ObservableObject {
         let model = wireModel.map { String($0.dropFirst("codex/".count)) }
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
-        handle(.activity(target.newProject == nil ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
+        handle(.activity(!target.isDraft ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
         let replay = ChatTurnReplay(history: grant.recentRows, prompt: request.prompt)
         let review = CodexReview(request: request.id, desktop: grant.desktopChoice,
                                  automaticDesktop: { [weak self] in
@@ -308,7 +308,12 @@ final class ChatWireService: ObservableObject {
     /// chat they reopen a week later would be a surprise.
     private var loadedSkills: [GuestKey: [String]] = [:]
     private var chatRefs: [GuestKey: [String: ChatID]] = [:]
-    private var projectRefs: [GuestKey: [String: ChatProjectID]] = [:]
+    private enum ProjectDestination: Equatable {
+        case folder(ChatProjectID)
+        case code(ProjectID)
+    }
+    private let projectCatalog: () -> [ProjectStatus]
+    private var projectRefs: [GuestKey: [String: ProjectDestination]] = [:]
     /// Mints the ProjectStore half of a created chat project — the
     /// once-dead `linkedProjectID`/`associate` seam, wired. Injected
     /// because the store project is the adapter's authority, not this
@@ -387,6 +392,7 @@ final class ChatWireService: ObservableObject {
         openWorkspace: CodexWorkspace.Open? = nil,
         permissions: UserDefaults? = nil,
         reader: CodexAppServerClient = CodexAppServerClient(projectsEnabled: true),
+        projectCatalog: @escaping () -> [ProjectStatus] = { [] },
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
     ) {
@@ -407,6 +413,7 @@ final class ChatWireService: ObservableObject {
         }
         self.heartbeatInterval = heartbeatInterval
         self.openWorkspace = openWorkspace ?? CodexWorkspace.open
+        self.projectCatalog = projectCatalog
         self.mintLinkedProject = mintLinkedProject
     }
 
@@ -471,7 +478,7 @@ final class ChatWireService: ObservableObject {
             var list = await self.models(providerID) ?? []
             var settings: CodexThreadSettings?
             if providerID == "codex", self.opened == key, let target = self.handoff?.selection {
-                if target.newProject == nil { settings = try? await self.reader.settings(target) }
+                if !target.isDraft { settings = try? await self.reader.settings(target) }
                 guard self.opened == key, self.handoff?.selection == target else { return }
                 if let settings, settings.desktop, !list.contains(where: { $0.modelID == settings.model }) {
                     list.append(ChatModel(providerID: providerID, modelID: settings.model, displayName: settings.model))
@@ -742,18 +749,25 @@ final class ChatWireService: ObservableObject {
                 message: "Cancel the streaming answer first")))
             return
         }
+        if let store {
+            var project = (try? currentSummary(key, store: store))?.projectID
+            if let ref = request.project {
+                project = resolveProject(ref, key: key, store: store)
+                guard ref == "none" || project != nil else {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                        code: "unknown-model", message: "Refresh the project list")))
+                    return
+                }
+            }
+            guard let chat = try? store.createChat(in: project, origin: .guest) else {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                    code: "provider-error", message: "Could not create chat")))
+                return
+            }
+            currentChat[key] = chat.id
+        }
         if handoff?.key == key { handoff?.resetToChats() }
         conversations[key] = []
-        /* A blank page is now a NEW CHAT rather than an erasure: the
-           one it replaces is on disk and listed a moment later. It
-           inherits the project the person was working in, because
-           "new chat" while inside a project means another chat in that
-           project, not a trip back to the top. */
-        if let store {
-            let project = (try? currentSummary(key, store: store))?.projectID
-            currentChat[key] = try? store.createChat(
-                in: project, origin: .guest).id
-        }
         asker.send(.chatResult(ChatResult(
             id: request.id, ok: true, code: nil, message: nil)))
     }
@@ -936,7 +950,7 @@ final class ChatWireService: ObservableObject {
                 }
                 let projectID: ChatProjectID?
                 if let project = request.project {
-                    guard let resolved = projectRefs[key]?[project] else {
+                    guard let resolved = resolveProject(project, key: key, store: store) else {
                         asker.send(.chatResult(ChatResult(
                             id: request.id, ok: false, code: "unknown-model",
                             message: "No project with that ref on this connection")))
@@ -1121,7 +1135,7 @@ final class ChatWireService: ObservableObject {
             Task {
                 do {
                     guard let grant = handoff, grant.key == key, let target = grant.resolve(request.ref),
-                          jobs[target.id] == nil, target.newProject == nil else { throw CodexTarget.unavailable }
+                          jobs[target.id] == nil, !target.isDraft else { throw CodexTarget.unavailable }
                     try await grant.sidebar.manage(request, target: target, reader: reader)
                     asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
                 } catch {
@@ -1236,20 +1250,51 @@ final class ChatWireService: ObservableObject {
     private func serveProjects(_ request: ChatProjects, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
-        let all = (try? store.listProjects()) ?? []
-        let start = min(max(0, request.cursor ?? 0), all.count)
-        let page = all[start..<min(start + Self.rosterRows, all.count)]
-        let current = (try? currentSummary(key, store: store))??.projectID
-        let rows = page.map { record -> ChatProjectRow in
-            ChatProjectRow(
-                ref: mintProjectRef(record.id, key: key),
-                label: ChatWireText.label(record.name),
-                home: record.intendedHome?.rawValue,
-                current: record.id == current ? true : nil)
+        if request.navigator == "codex" {
+            guard let grant = handoff, grant.key == key else {
+                asker.send(.chatProjectRoster(ChatProjectRoster(id: request.id, projects: [], more: false)))
+                return
+            }
+            Task {
+                let page = try? await grant.sidebar.projectPage(request, library: grant, reader: reader)
+                let empty = ChatProjectRoster(id: request.id, projects: [], more: false)
+                asker.send(.chatProjectRoster(handoff === grant ? page ?? empty : empty))
+            }
+            return
         }
+        let folders = (try? store.listProjects()) ?? []
+        let current = (try? currentSummary(key, store: store))??.projectID
+        let linked = Set(folders.compactMap(\.linkedProjectID))
+        var rows = folders.map { record in
+            ChatProjectRow(ref: mintProjectRef(.folder(record.id), key: key),
+                           label: ChatWireText.label(record.name), home: record.intendedHome?.rawValue,
+                           current: record.id == current ? true : nil)
+        }
+        for project in projectCatalog() where !linked.contains(project.projectID) {
+            rows.append(ChatProjectRow(ref: mintProjectRef(.code(project.projectID), key: key),
+                                       label: ChatWireText.label(project.name), home: project.home.rawValue))
+        }
+        let start = max(0, request.cursor ?? 0)
+        let page = rows.dropFirst(start).prefix(Self.rosterRows)
         asker.send(.chatProjectRoster(ChatProjectRoster(
-            id: request.id, projects: Array(rows),
-            more: start + page.count < all.count)))
+            id: request.id, projects: Array(page), more: start + page.count < rows.count)))
+    }
+
+    /// Browsing never creates folders. On selection, reuse a link made
+    /// since discovery or create one pointing to the existing code project.
+    private func resolveProject(_ ref: String, key: GuestKey, store: ChatStore) -> ChatProjectID? {
+        switch projectRefs[key]?[ref] {
+        case .folder(let id): return id
+        case .code(let id):
+            guard let project = projectCatalog().first(where: { $0.projectID == id }),
+                  let folders = try? store.listProjects() else { return nil }
+            let folder = folders.first { $0.linkedProjectID == id }
+                ?? (try? store.createProject(name: project.name, linkedProjectID: id, intendedHome: project.home))
+            guard let folder else { return nil }
+            projectRefs[key]?[ref] = .folder(folder.id)
+            return folder.id
+        case nil: return nil
+        }
     }
 
     private func serveProject(_ request: ChatProject, on asker: Session) {
@@ -1270,7 +1315,7 @@ final class ChatWireService: ObservableObject {
             answer(true)
         case "select":
             guard let ref = request.ref,
-                  let project = projectRefs[key]?[ref] else {
+                  let project = resolveProject(ref, key: key, store: store) else {
                 return answer(false, "unknown-model",
                               "No project with that ref on this connection")
             }
@@ -1345,7 +1390,7 @@ final class ChatWireService: ObservableObject {
         return ref
     }
 
-    private func mintProjectRef(_ id: ChatProjectID, key: GuestKey) -> String {
+    private func mintProjectRef(_ id: ProjectDestination, key: GuestKey) -> String {
         if let existing = projectRefs[key]?
             .first(where: { $0.value == id })?.key {
             return existing
@@ -1358,8 +1403,7 @@ final class ChatWireService: ObservableObject {
     }
 
     private func projectRef(for id: ChatProjectID, key: GuestKey) -> String? {
-        projectRefs[key]?.first(where: { $0.value == id })?.key
-            ?? mintProjectRef(id, key: key)
+        mintProjectRef(.folder(id), key: key)
     }
 
     private static let when: DateFormatter = {

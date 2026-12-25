@@ -525,7 +525,7 @@ int now_wire_chat_send(const char *ref, const char *prompt,
 int now_wire_chat_follow_up(const char *ref, const char *prompt, Boolean queue,
                             char *err, long cap);
 int now_wire_chat_cancel(char *err, long cap);
-int now_wire_chat_reset(char *err, long cap);
+int now_wire_chat_reset(const char *project, char *err, long cap);
 /* The sessions half. Each answers exactly one frame, the models-page
    discipline: an ask carries its own cursor and the caller loops until
    the answer says there is no more. Nothing here transfers a
@@ -540,7 +540,7 @@ int now_wire_chat_chats(long cursor, char *err, long cap);
 int now_wire_chat_switch(const char *ref, Boolean directory, char *err, long cap);
 int now_wire_chat_open(const char *ref, char *err, long cap);
 int now_wire_chat_history(long cursor, char *err, long cap);
-int now_wire_chat_projects(long cursor, char *err, long cap);
+int now_wire_chat_projects(long cursor, Boolean codex, char *err, long cap);
 /* The loadable-skills catalogue; a row's command is what a person
    types (or a popup inserts) into the prompt to load it. */
 int now_wire_chat_skills(char *err, long cap);

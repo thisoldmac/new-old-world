@@ -892,6 +892,7 @@ struct ChatTranscript: Codable, Equatable, Sendable {
 
 struct ChatProjects: Codable, Equatable, Sendable {
     var id: Int
+    var navigator: String? = nil
     var cursor: Int? = nil
 }
 
@@ -901,6 +902,7 @@ struct ChatProjectRow: Codable, Equatable, Sendable, Identifiable {
     /// "host" | "guest" — where the authoritative copy lives. Absent
     /// for a project that files chats and owns no code.
     var home: String? = nil
+    var draft: String? = nil
     var current: Bool? = nil
 
     var id: String { ref }
@@ -1022,6 +1024,7 @@ struct ChatCancel: Codable, Equatable, Sendable {
 
 struct ChatReset: Codable, Equatable, Sendable {
     var id: Int
+    var project: String? = nil
 }
 
 /// One item as pixels, rendered entirely by the host: decode (HEIC

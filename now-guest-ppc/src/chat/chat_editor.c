@@ -50,6 +50,12 @@ void chat_editor_reset(void)
     next = 0;
 }
 
+/* A project change before first send keeps the text and undo state. */
+void chat_editor_rebind(const char *ref)
+{
+    strcpy(current, ref);
+}
+
 void chat_editor_bind(const char *ref)
 {
     if (!current[0]) strcpy(current, ref);

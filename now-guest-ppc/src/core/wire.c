@@ -3662,14 +3662,14 @@ int now_wire_chat_history(long cursor, char *err, long cap)
     return chat_ask_begin(json, kChatAnswerTranscript, err, cap);
 }
 
-int now_wire_chat_projects(long cursor, char *err, long cap)
+int now_wire_chat_projects(long cursor, Boolean codex, char *err, long cap)
 {
     char json[96];
 
     ++g.offer_seq;
     snprintf(json, sizeof json,
-             "{\"type\":\"chat.projects\",\"id\":%ld,\"cursor\":%ld}",
-             g.offer_seq, cursor);
+             "{\"type\":\"chat.projects\",\"id\":%ld,\"cursor\":%ld,\"navigator\":\"%s\"}",
+             g.offer_seq, cursor, codex ? "codex" : "now");
     return chat_ask_begin(json, kChatAnswerProjects, err, cap);
 }
 
@@ -3812,7 +3812,7 @@ int now_wire_chat_cancel(char *err, long cap)
     return cloud_send(json, err, cap);
 }
 
-int now_wire_chat_reset(char *err, long cap)
+int now_wire_chat_reset(const char *project, char *err, long cap)
 {
     char json[96];
 
@@ -3825,8 +3825,15 @@ int now_wire_chat_reset(char *err, long cap)
         return -1;
     }
     ++g.offer_seq;
-    snprintf(json, sizeof json,
-             "{\"type\":\"chat.reset\",\"id\":%ld}", g.offer_seq);
+    if (project && *project) {
+        char escaped[48];
+        now_json_escape(project, escaped, sizeof escaped);
+        snprintf(json, sizeof json,
+                 "{\"type\":\"chat.reset\",\"id\":%ld,\"project\":\"%s\"}", g.offer_seq, escaped);
+    } else {
+        snprintf(json, sizeof json,
+                 "{\"type\":\"chat.reset\",\"id\":%ld}", g.offer_seq);
+    }
     if (cloud_send(json, err, cap) != 0) {
         return -1;
     }

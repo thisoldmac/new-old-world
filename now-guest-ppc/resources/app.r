@@ -525,7 +525,15 @@ resource 'MENU' (147) {
     147, textMenuProc, allEnabled, enabled, "Harness",
     {
         "Codex", noIcon, noKey, noMark, plain;
-        "NOW Chat", noIcon, noKey, noMark, plain
+        "NOW Chat", noIcon, noKey, noMark, plain;
+        "Claude", noIcon, noKey, noMark, plain
+    }
+};
+
+resource 'MENU' (148) {
+    148, textMenuProc, allEnabled, enabled, "New Chat Project",
+    {
+        "No project", noIcon, noKey, noMark, plain
     }
 };
 

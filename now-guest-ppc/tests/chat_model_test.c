@@ -351,6 +351,12 @@ static void test_projects_carry_their_home(void)
     assert(strcmp(rows[0].home, "guest") == 0);
     assert(rows[0].current);
     assert(strcmp(rows[1].home, "host") == 0);
+    assert(!rows[0].draft[0]);
+    n = chat_parse_projects("{\"projects\":[{\"ref\":\"none\",\"draft\":\"x1234567\"},"
+                            "{\"ref\":\"x2\",\"draft\":\"x3\"}],\"more\":true}",
+                            rows, kChatMaxProjects, &more);
+    assert(n == 2 && more && !strcmp(rows[0].draft, "x1234567"));
+    assert(!strcmp(rows[1].draft, "x3"));
 }
 
 static void test_skills_carry_command_and_detail(void)

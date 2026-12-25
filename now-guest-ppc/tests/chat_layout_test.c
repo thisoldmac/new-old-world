@@ -46,7 +46,12 @@ static void check_lines(const Rect *body, int prompt_lines)
     assert(r.new_button.left == body->left + kChatMargin);
     assert(r.model_popup.top > r.input.bottom);
     assert(r.mode_popup.top == r.send_button.top);
-    assert(r.provider_popup.top == r.model_popup.top);
+    inside(&r.destination, body);
+    assert(r.destination.top > r.input.bottom);
+    no_overlap(&r.destination, &r.model_popup);
+    no_overlap(&r.destination, &r.mode_popup);
+    no_overlap(&r.destination, &r.more_button);
+    no_overlap(&r.destination, &r.send_button);
     assert(r.input.right == r.send_button.right);
     assert(r.status.top == r.new_button.top);
     if (r.sidebar_visible) {
@@ -116,10 +121,14 @@ static void check_lines(const Rect *body, int prompt_lines)
     chat_layout_compute(body, &spec, &r);
     assert(r.latest_button.top == r.new_button.top);
     assert(r.send_button.top > r.input.bottom);
-    assert(r.model_popup.top == r.send_button.top);
+    assert(r.destination.top == r.model_popup.top);
     assert(r.mode_popup.top == r.send_button.top);
     assert(r.input.right == r.send_button.right);
-    assert(r.model_popup.left == r.input.left);
+    assert(r.destination.left == r.input.left);
+    assert(r.destination.right - r.destination.left >= 160);
+    assert(r.destination.bottom <= r.send_button.bottom);
+    no_overlap(&r.destination, &r.model_popup);
+    no_overlap(&r.destination, &r.effort_popup);
     assert(r.effort_popup.right > r.effort_popup.left);
     assert(r.mode_popup.right - r.mode_popup.left >= 94);
     assert(r.model_popup.right > r.model_popup.left);

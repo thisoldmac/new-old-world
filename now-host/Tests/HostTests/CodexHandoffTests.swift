@@ -2,6 +2,28 @@ import XCTest
 @testable import Host
 
 final class CodexHandoffTests: XCTestCase {
+    func testProjectlessStartOmitsBothProjectAndResumeIdentity() async throws {
+        let transport = ScriptedCodexTransport(responses: [
+            "config/read": [["config": [
+                "web_search": "disabled", "mcp_servers": [String: Any](),
+                "features": ["plugins": false, "hooks": false, "apps": false]
+            ]]],
+            "model/list": [["data": [["id": "test", "isDefault": true]]]],
+            "thread/start": [["thread": ["id": "created"], "cwd": "/fixture",
+                "approvalPolicy": "on-request", "approvalsReviewer": "user",
+                "sandbox": ["type": "workspaceWrite", "networkAccess": false, "writableRoots": [String]()]]]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let draft = CodexTarget(id: "draft", cwd: "/fixture", projectlessDraft: true)
+        let created = try await client.prepareWorkspace(draft)
+        XCTAssertEqual(created.id, "created")
+        let start = try XCTUnwrap(transport.snapshot().first { $0["method"] as? String == "thread/start" })
+        let params = try XCTUnwrap(start["params"] as? [String: Any])
+        XCTAssertNil(params["projectId"])
+        XCTAssertNil(params["threadId"])
+        await client.stopServer()
+    }
+
     func testBundledRuntimeAndFallback() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let cli = root.appendingPathComponent("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")

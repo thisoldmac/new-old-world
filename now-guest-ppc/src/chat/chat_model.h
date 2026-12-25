@@ -62,7 +62,7 @@ enum {
     kChatRosterRows = 12,             /* the roster answer's maxItems */
     kChatHistoryRows = 24,            /* one history page's maxItems */
     kChatMaxChats = 224,               /* accumulated across pages */
-    kChatMaxProjects = 24,
+    kChatMaxProjects = 512,
     kChatMaxSkills = 12               /* the skillroster's maxItems */
 };
 
@@ -81,6 +81,7 @@ typedef struct {
 typedef struct {
     char ref[kChatRefMax + 1];
     char label[32];
+    char draft[kChatRefMax + 1];
     char home[8];                     /* "host" | "guest" | empty */
     Boolean current;
 } ChatProjectRow;

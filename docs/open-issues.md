@@ -7,6 +7,25 @@ search:
 
 # Open issues
 
+## New Chat destinations (2026-12-24)
+
+Choose Codex or NOW Chat above the thread list. Claude is disabled.
+The project menu sits under the prompt beside the model. The pair
+wraps together on narrow screens. Choosing another project starts a
+draft there and leaves a saved thread in its original project.
+More in NOW Chat still controls filing of the current conversation.
+
+A Codex draft without a project gets a separate directory under
+`~/Lab/NOW/Chats` on first send. It starts without a project ID.
+Folders without one usable root remain visible but disabled. The
+picker uses the same Codex inventory as the navigator even during a
+search or with Projects closed. NOW Chat lists existing chat folders and code projects. Selecting
+an unlinked code project creates its associated chat folder on demand.
+The PowerPC menu holds up to 512 entries from the wire. On Mac OS 9.1
+in the emulator, switching projects preserved the typed Codex draft.
+The test used a fixture catalog for each harness. Real Desktop
+thread creation and physical PowerBook selection remain unverified.
+
 ## Project navigator (2026-12-24)
 
 The PowerPC Chat page has separate Codex and NOW Chat views. In Codex,
@@ -22,8 +41,8 @@ Desktop settings translates existing local project assignments. This
 layout is private to Desktop and may change. If the lookup is unavailable,
 only an unambiguous root can supply missing membership. Recent and search
 still include threads without a known project. ChatGPT-only pins and
-projects are outside the local Codex library. New threads require one
-usable project root. The console retains its existing directory calls.
+projects are outside the local Codex library. Starting inside a project requires one
+usable root. The console retains its existing directory calls.
 
 The PowerPC emulator rendered native disclosure triangles, nested
 folders, selection and paging. The host directory check is opt-in

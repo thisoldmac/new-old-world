@@ -55,16 +55,7 @@ final class CodexSidebar {
             }
             let query = String((ask.query ?? "").prefix(80))
             if query != search { offsets["results"] = 0; search = query }
-            if projects.isEmpty || (ask.toggle?.isEmpty != false && (refreshed?.timeIntervalSinceNow ?? -60) < -15) {
-                let directory = try await reader.sidebarProjects()
-                membership = await Task.detached { CodexMembership.desktop() }.value
-                let order = membership.order
-                projects = directory.sorted {
-                    (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max)
-                }
-                section = try? await reader.pinnedSection()
-                refreshed = Date()
-            }
+            try await refreshProjects(reader, allowRefresh: ask.toggle?.isEmpty != false)
             unread.removeAll()
             groups.removeAll(keepingCapacity: true)
             let rows = try await build(library, reader: reader)
@@ -167,17 +158,50 @@ final class CodexSidebar {
         return ordered
     }
 
-    private func build(_ library: CodexLibrary, reader: CodexAppServerClient) async throws -> [ChatRosterRow] {
-        let folders = projects.map { project -> ChatRosterRow in
+    private func refreshProjects(_ reader: CodexAppServerClient, allowRefresh: Bool) async throws {
+        guard refreshed == nil || (allowRefresh && (refreshed?.timeIntervalSinceNow ?? 0) < -15) else { return }
+        let directory = try await reader.sidebarProjects()
+        membership = await Task.detached { CodexMembership.desktop() }.value
+        let order = membership.order
+        projects = directory.sorted {
+            (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max)
+        }
+        section = try? await reader.pinnedSection()
+        refreshed = Date()
+    }
+
+    private func projectRows(_ library: CodexLibrary) -> [ChatRosterRow] {
+        let counts = Dictionary(grouping: projects, by: { ChatWireText.label($0.name) })
+        var seen = [String: Int]()
+        return projects.map { project in
             var row = library.sidebarRow(project)
-            groups[row.ref] = project.id
             row.expanded = expanded.contains(project.id)
-            let same = projects.filter { ChatWireText.label($0.name) == row.label }
-            if same.count > 1, let index = same.firstIndex(where: { $0.id == project.id }) {
-                row.label = String(row.label.prefix(24)) + " (" + String(index + 1) + ")"
+            if (counts[row.label]?.count ?? 0) > 1 {
+                seen[row.label, default: 0] += 1
+                row.label = String(row.label.prefix(24)) + " (" + String(seen[row.label, default: 1]) + ")"
             }
             return row
         }
+    }
+
+    private var destinations = [ChatProjectRow]()
+
+    func projectPage(_ request: ChatProjects, library: CodexLibrary,
+                     reader: CodexAppServerClient) async throws -> ChatProjectRoster {
+        let start = max(0, request.cursor ?? 0)
+        if start == 0 {
+            try await refreshProjects(reader, allowRefresh: false)
+            destinations = [library.projectlessRow()] + projectRows(library).map {
+                ChatProjectRow(ref: $0.ref, label: $0.label, draft: $0.draft)
+            }
+        }
+        let page = destinations.dropFirst(start).prefix(ChatWireService.rosterRows)
+        return ChatProjectRoster(id: request.id, projects: Array(page), more: start + page.count < destinations.count)
+    }
+
+    private func build(_ library: CodexLibrary, reader: CodexAppServerClient) async throws -> [ChatRosterRow] {
+        let folders = projectRows(library)
+        for (row, project) in zip(folders, projects) { groups[row.ref] = project.id }
         func threads(_ key: String, project: CodexProject? = nil) async throws -> [ChatRosterRow] {
             let matches = try await fetch(reader, key: key, project: project)
             return matches.compactMap { item in
