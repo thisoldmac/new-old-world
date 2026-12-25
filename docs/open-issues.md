@@ -16,6 +16,12 @@ workspace file, checked it with a shell command and repeated the check
 in a second turn. The audit, files and Codex history agreed. The second
 turn initially refused the same directory under its /private/var alias.
 
+In a follow-up run on guest build `701bf6b76ec8`, the agent compiled
+and ran a host C program using the live count. It queried the guest
+again, loaded two NOW skills and cross-compiled a Classic application.
+The MacBinary contained an APPL file with a PowerPC PEF data fork and
+a resource fork. Launch and redeployment remain untested.
+
 New project threads require one workspace root. Existing threads do
 not gain a new tool catalog on resume. Desktop-owned turns retain the
 queue limitations below. Cross-harness approval UI, structured agent

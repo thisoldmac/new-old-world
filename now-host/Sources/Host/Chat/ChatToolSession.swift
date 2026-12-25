@@ -6,9 +6,17 @@ import Foundation
 struct ChatToolSession: Sendable {
     let descriptors: [ChatToolDescriptor]
     let events: @Sendable (ChatHarnessEvent) -> Void
-    let execute: @Sendable (ChatToolCall) async -> ChatContent
+    private let execute: @Sendable (ChatToolCall) async -> ChatContent
 
-    func invoke(_ call: ChatToolCall) async -> ChatContent {
+    init(descriptors: [ChatToolDescriptor],
+         events: @escaping @Sendable (ChatHarnessEvent) -> Void,
+         execute: @escaping @Sendable (ChatToolCall) async -> ChatContent) {
+        self.descriptors = descriptors
+        self.events = events
+        self.execute = execute
+    }
+
+    func respond(to call: ChatToolCall) async -> ChatContent {
         events(.toolStarted(callID: call.id, name: call.name, argumentsJSON: call.argumentsJSON))
         let result: ChatContent
         if !Task.isCancelled, descriptors.contains(where: { $0.name == call.name }) {

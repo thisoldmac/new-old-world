@@ -237,7 +237,7 @@ actor CodexAppServerClient {
                 turns[turnID]?.worker = Task {
                     await previous?.value
                     guard turns[turnID]?.token == active.token, !Task.isCancelled else { return }
-                    let result = await session.invoke(call)
+                    let result = await session.respond(to: call)
                     guard turns[turnID]?.token == active.token, !Task.isCancelled else { return }
                     do {
                         try transport.send(CodexJSON.data([

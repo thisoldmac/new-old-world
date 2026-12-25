@@ -256,7 +256,7 @@ actor ChatHarness {
                             message: "Tools unavailable", appended: appended)))
                         return
                     }
-                    let result = await session.invoke(call)
+                    let result = await session.respond(to: call)
                     results.append(result)
                 }
                 let toolTurn = ChatTurn(role: .tool, content: results)
