@@ -183,6 +183,10 @@ static Boolean g_jump_earlier;
 static Boolean g_history_loading;
 static int g_opening = -1;
 static char g_search;
+/* Only text survives a disconnect. Recovery is explicit so no stale
+   thread, destination or authority can follow the draft to a new host. */
+static char g_recovery[kChatPromptMax + 1];
+static Boolean g_offline;
 static char g_saved_prompt[kChatPromptMax + 1];
 static char g_codex_prompt[kChatPromptMax + 1];
 static char g_codex_ref[kChatRefMax + 1];
@@ -393,6 +397,8 @@ static void sync_latest_control(void)
                          g_visible && (!g_follow.following || g_history.newer), true);
 }
 
+static Boolean desktop_owned(void);
+
 static void sync_workbench_controls(void)
 {
     Str255 title;
@@ -402,7 +408,7 @@ static void sync_workbench_controls(void)
 
     if (g_stop_btn != NULL && !stop) set_visible(g_stop_btn, false, true);
     if (g_send_btn != NULL) {
-        set_hilite(g_send_btn, (short)(g_search ? 0 : (codex_sidebar() && !in_codex()) || reading_only() || g_history.newer
+        set_hilite(g_send_btn, (short)(g_search ? 0 : g_offline || (codex_sidebar() && !in_codex()) || reading_only() || g_history.newer
                       || g_history_loading || g_submitting
                       || (live ? !g_follow_up[0] : (in_codex() && g_models_loading))
                       ? 255 : 0));
@@ -417,6 +423,8 @@ static void sync_workbench_controls(void)
         set_visible(g_send_btn, g_visible && !stop, true);
     }
     if (g_stop_btn != NULL && stop) {
+        CopyCStringToPascal(live && !strcmp(g_follow_up, "queue") ? "Detach" : "Stop", title);
+        set_title(g_stop_btn, title);
         set_visible(g_stop_btn, g_visible, true);
     }
     sync_latest_control();
@@ -1047,6 +1055,7 @@ static void ask_models(void);
 static void run_queue(void);
 static void open_chat(int row);
 static void opened_chat(int row);
+static void choose_project(void);
 static void begin_now_chat(void);
 static Boolean g_resetting;
 
@@ -1472,6 +1481,14 @@ static void chat_note(int kind, const char *reply)
             inval_status();
             break;
         }
+        if (g_offline) {
+            g_offline = false;
+            reset_page();
+            g_top = 0;
+            chat_follow_latest(&g_follow);
+            g_status[0] = 0;
+            inval(&g_r.transcript);
+        }
         if (g_roster_restart) {
             /* The first page of a fresh roster replaces what was
                drawn; later pages of the same listing append. */
@@ -1570,6 +1587,12 @@ static void chat_note(int kind, const char *reply)
         if (codex_sidebar() && g_project_count && strcmp(g_projects[0].ref, "none"))
             g_project_count = 0;
         rebuild_project_popup();
+        /* The host mints a cheap projectless destination. Opening it
+           selects a workspace only. thread/start waits for the first send. */
+        if (codex_sidebar() && !in_codex() && g_project_count && g_projects[0].draft[0]
+            && !g_search && !*g_query && !*g_folder_ref && g_opening < 0
+            && !now_wire_chat_ask_pending()) choose_project();
+        sync_workbench_controls();
         break;
     }
     case kChatAnswerSkills: {
@@ -1799,7 +1822,8 @@ static void chat_note(int kind, const char *reply)
             } else {
                 snprintf(line, sizeof line, "%.20s", code);
             }
-            chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
+            if (strcmp(code, "cancelled") || !g_last_failure_marker[0])
+                chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
         }
         if (in_codex() && g_streaming && parsed && ok) {
             strcpy(g_thread.role, "thread");
@@ -1988,10 +2012,14 @@ static void cancel_queue(void)
 
 static void send_or_queue(void)
 {
-    if (g_resetting || g_filing_project) return;
+    if (g_resetting || g_filing_project || g_offline) return;
     if (g_search) { find_in_page(); return; }
     if (codex_sidebar() && !in_codex()) {
-        strcpy(g_status, "Choose New Chat or open a thread.");
+        if (g_chat_count == 1 && !strcmp(g_chats[0].ref, "access")) {
+            open_chat(0);
+            return;
+        }
+        strcpy(g_status, "Waiting for a workspace. Your draft is kept.");
         inval_status();
         return;
     }
@@ -2672,7 +2700,9 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
             else strcpy(empty, g_history_loading || g_want_history
                           ? "Loading Codex history..." : "No messages on this page.");
         } else if (codex_sidebar()) {
-            strcpy(empty, "Choose a project below or click New Chat to start.");
+            strcpy(empty, g_chat_count == 1 && !strcmp(g_chats[0].ref, "access")
+                   ? "Choose Request Codex access, then approve on the host."
+                   : "Open a thread or choose a project for a new chat.");
         } else if (g_model_count > 0) {
             snprintf(empty, sizeof empty, "Start a conversation on %.24s or open a saved chat.",
                      peer);
@@ -2725,6 +2755,7 @@ static void draw_status_line(void)
     const char *notice = g_search == 'K' || g_search == 'F' ? "No match on this page"
         : g_search == 'k' ? "Find a chat or project"
         : g_search ? "Find in conversation"
+        : g_streaming ? NULL
         : g_status[0] ? g_status
         : g_history.newer ? "Choose Latest to reply"
         : NULL;
@@ -3552,6 +3583,8 @@ Boolean chat_edit_enabled(char key)
         return g_focus_row < 0 && g_chat_sel >= 0 && g_chat_sel < g_chat_count
             && !strcmp(g_chats[g_chat_sel].role, "thread")
             && (key != 'p' || g_chats[g_chat_sel].pinned >= 0);
+    if (key == 'd') return *g_recovery && !g_search && !prompt_size()
+        && !g_offline && !reading_only() && (!codex_sidebar() || in_codex());
     if (key == 'c') return (*g_te)->selEnd > (*g_te)->selStart;
     if (key == 'b' || key == 'n' || key == 'f' || key == 'k') return true;
     if (key == '.') return g_streaming;
@@ -3566,6 +3599,13 @@ Boolean chat_edit(char key)
 {
     RGBColor saved;
     if (!chat_edit_enabled(key)) return false;
+    if (key == 'd') {
+        prompt_set(g_recovery);
+        g_recovery[0] = 0;
+        prompt_grew_or_shrank();
+        sync_workbench_controls();
+        return true;
+    }
     if (key == 'p' || key == 'r' || key == 'h') { thread_action(g_chat_sel, key); return true; }
     if (key == 'b') { toggle_sidebar(); return true; }
     if (key == 'n') { new_chat(); return true; }
@@ -3940,6 +3980,11 @@ static void chat_idle(void)
             g_resetting = g_filing_project = false;
             g_chat_sel = g_opening = -1;
             finish_search();
+            if (prompt_size()) {
+                prompt_text(g_recovery, sizeof g_recovery);
+                prompt_clear();
+            }
+            g_offline = true;
             chat_editor_reset();
             g_reattached = false;
             g_review[0] = 0;
@@ -3954,8 +3999,8 @@ static void chat_idle(void)
                 memset(&g_thread, 0, sizeof g_thread);
                 g_history_loading = g_want_history = false;
                 reset_history();
-                reset_page();
-                prompt_clear();
+                chat_follow_latest(&g_follow);
+                sync_workbench_controls();
                 show_settings();
                 strcpy(g_status, "Disconnected. Reopen the thread after reconnecting.");
                 finish_turn();
@@ -3976,6 +4021,7 @@ static void chat_idle(void)
 
 static const char *chat_header(Boolean title)
 {
+    if (g_offline) return title ? "Offline" : "Reconnecting...";
     if (!in_codex() && codex_sidebar()) return title ? "Codex" : "Select a project or thread";
     if (!in_codex()) {
         static char context[90];
@@ -4002,8 +4048,18 @@ static void chat_status_text(char *out, long cap)
         snprintf(out, (size_t)cap, "Chat needs the connection");
         return;
     }
+    if (g_offline) {
+        snprintf(out, (size_t)cap, "Restoring conversations...");
+        return;
+    }
     if (g_streaming) {
-        snprintf(out, (size_t)cap, "Receiving reply...");
+        snprintf(out, (size_t)cap, "%s", !strcmp(g_follow_up,"queue")
+            ? "Desktop owns execution. Detach ends monitoring after pickup."
+            : g_status[0] ? g_status : "Receiving reply...");
+        return;
+    }
+    if (*g_recovery) {
+        snprintf(out, (size_t)cap, "Unsent text saved. Open its chat and choose Edit > Recover Draft.");
         return;
     }
     if (in_codex()) {

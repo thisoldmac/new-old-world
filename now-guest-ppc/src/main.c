@@ -73,11 +73,11 @@ static const unsigned char k_sharing_menu_item[] = {
     '.', '.', '.', ' '
 };
 /* Chat owns its TextEdit selection. Other pages retain page-level Copy. */
-static const char k_chat_commands[] = "zxvakfbln.prh";
+static const char k_chat_commands[] = "zxvakfbln.prhd";
 static const char *const k_chat_labels[] = {
     "Undo/Z", "Cut/X", "Paste/V", "Select All/A", "Search Chats/F", "Find in Conversation/K",
     "Toggle Chats/B", "Focus Prompt/L", "New Chat/N", "Stop/.",
-    "Pin or Unpin", "Rename Thread...", "Archive Thread..."
+    "Pin or Unpin", "Rename Thread...", "Archive Thread...", "Recover Draft"
 };
 enum { kFirstChatCommand = 5 };
 static const unsigned char k_edit_menu_title[] = {
