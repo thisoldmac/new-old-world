@@ -1574,7 +1574,12 @@ static void chat_note(int kind, const char *reply)
             for (i = 0; i < g_chat_count && *g_focus_ref; ++i)
                 if (!strcmp(g_focus_ref, g_chats[i].ref)) { g_focus_row = i; break; }
             chat_sessions_view_replace(g_chats, g_chat_count, g_focus_row >= 0 ? g_focus_row : g_chat_sel);
-            if (!in_codex()) sync_workbench_controls();
+            if (!in_codex()) {
+                sync_workbench_controls();
+                /* The empty pane describes the action in the settled roster. */
+                if (codex_sidebar() && !g_view && !chat_transcript_count(&g_transcript))
+                    inval(&g_r.transcript);
+            }
             if (g_chat_sel >= 0 && !in_codex())
                 chat_editor_bind(g_chats[g_chat_sel].ref);
             /* The roster is done, so the slot is free: now the projects.
@@ -2784,9 +2789,13 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
             else strcpy(empty, g_history_loading || g_want_history
                           ? "Loading Codex history..." : "No messages on this page.");
         } else if (codex_sidebar()) {
-            strcpy(empty, g_chat_count == 1 && !strcmp(g_chats[0].ref, "access")
-                   ? "Choose Connect to Codex or switch to NOW Chat above the list."
-                   : "Open a thread or choose a project for a new chat.");
+            if (g_chat_count == 1 && !strcmp(g_chats[0].ref, "access"))
+                snprintf(empty, sizeof empty, "Choose %.31s or switch to NOW Chat.", g_chats[0].label);
+            else if (g_chat_count == 1 && !strcmp(g_chats[0].ref, "check"))
+                strcpy(empty, "Check approval on the host or switch to NOW Chat.");
+            else if (g_chat_count == 1 && !strcmp(g_chats[0].role, "empty"))
+                strcpy(empty, "Switch to NOW Chat above the list.");
+            else strcpy(empty, "Open a thread or choose a project for a new chat.");
         } else if (g_model_count > 0) {
             snprintf(empty, sizeof empty, "Start a conversation on %.24s or open a saved chat.",
                      peer);
