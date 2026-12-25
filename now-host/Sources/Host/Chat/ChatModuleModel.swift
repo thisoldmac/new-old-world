@@ -451,6 +451,7 @@ final class ChatModuleModel: ObservableObject {
             store: chatStore,
             runtimeRegistry: chatSessionRegistry,
             permissions: .standard,
+            reader: CodexAppServerClient(projectsEnabled: true),
             projectCatalog: projectCatalog, mintLinkedProject: mintLinkedProject)
         service.requestAccess = CodexHandoffView.request
         return service

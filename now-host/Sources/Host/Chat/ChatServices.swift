@@ -372,7 +372,7 @@ final class ChatWireService: ObservableObject {
     ///
     /// Well under the deadline rather than near it, because the frame
     /// still has a slow wire to cross.
-    static let heartbeat: TimeInterval = 20
+    nonisolated static let heartbeat: TimeInterval = 20
 
     private let heartbeatInterval: TimeInterval
 
@@ -391,7 +391,7 @@ final class ChatWireService: ObservableObject {
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
         openWorkspace: CodexWorkspace.Open? = nil,
         permissions: UserDefaults? = nil,
-        reader: CodexAppServerClient = CodexAppServerClient(projectsEnabled: true),
+        reader: CodexAppServerClient,
         projectCatalog: @escaping () -> [ProjectStatus] = { [] },
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
