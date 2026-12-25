@@ -4,10 +4,12 @@ struct CodexTarget: Equatable, Sendable {
     let id: String
     let cwd: String
     var title: String? = nil
+    // A local draft has no Codex ID until the first submitted turn.
+    var newProject: String? = nil
     var project: String { URL(fileURLWithPath: cwd).lastPathComponent }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.cwd == rhs.cwd
+        lhs.id == rhs.id && lhs.cwd == rhs.cwd && lhs.newProject == rhs.newProject
     }
 
     static func displayTitle(_ thread: [String: Any]) -> String? {
@@ -149,7 +151,7 @@ extension CodexAppServerClient {
         let config = try await configuration(target.cwd)
         let servers = config["mcp_servers"] as? [String: Any] ?? [:]
         let args = try CodexTarget.workspaceArguments(servers: Array(servers.keys))
-        return CodexAppServerClient(transport: SystemCodexAppServerTransport(arguments: args), mode: mode, review: review)
+        return CodexAppServerClient(transport: SystemCodexAppServerTransport(arguments: args), projectsEnabled: true, mode: mode, review: review)
     }
 
     private func configuration(_ cwd: String) async throws -> [String: Any] {
@@ -159,7 +161,8 @@ extension CodexAppServerClient {
         return config
     }
 
-    func prepareWorkspace(_ target: CodexTarget, selectedModel: String? = nil, effort: String? = nil) async throws {
+    func prepareWorkspace(_ target: CodexTarget, selectedModel: String? = nil, effort: String? = nil,
+                          tools: ChatToolSession? = nil) async throws -> CodexTarget {
         let config = try await configuration(target.cwd)
         guard config["web_search"] as? String == "disabled",
               let features = config["features"] as? [String: Any],
@@ -179,17 +182,32 @@ extension CodexAppServerClient {
             throw CodexNotSubmitted(reason: "Not sent. Choose a supported reasoning level.")
         }
         try Task.checkCancellation()
-        let data = try await request(method: "thread/resume", params: [
-            "threadId": target.id, "cwd": target.cwd, "excludeTurns": true, "model": model,
+        var params: [String: Any] = [
+            "cwd": target.cwd, "model": model,
             "approvalPolicy": mode.policy, "approvalsReviewer": mode.reviewer,
             "sandbox": mode == .bypass ? "danger-full-access" : "workspace-write",
             "config": ["sandbox_workspace_write": [
                 "network_access": false, "writable_roots": [String](),
             ] as [String: Any]],
-        ])
+        ]
+        if let project = target.newProject {
+            params["projectId"] = project
+            if let tools {
+                params["dynamicTools"] = try CodexDynamicTools.definitions(tools)
+                params["developerInstructions"] = "Use now_ tools for the requesting classic Mac. "
+                    + "Use local shell and file tools for the modern host workspace. "
+                    + "Use chat_load_skill to consult NOW skills when available."
+            }
+        } else {
+            params["threadId"] = target.id
+            params["excludeTurns"] = true
+        }
+        let data = try await request(method: target.newProject == nil ? "thread/resume" : "thread/start", params: params)
         let result = try CodexJSON.object(data)
         guard let thread = result["thread"] as? [String: Any],
-              thread["id"] as? String == target.id, result["cwd"] as? String == target.cwd,
+              let id = thread["id"] as? String, !id.isEmpty,
+              target.newProject == nil ? id == target.id : thread["projectId"] as? String == target.newProject,
+              result["cwd"] as? String == target.cwd,
               result["approvalPolicy"] as? String == mode.policy,
               result["approvalsReviewer"] as? String == mode.reviewer,
               let sandbox = result["sandbox"] as? [String: Any],
@@ -197,5 +215,6 @@ extension CodexAppServerClient {
               mode == .bypass || (sandbox["networkAccess"] as? Bool == false &&
                   sandbox["writableRoots"] as? [String] == [])
         else { throw CodexTarget.unavailable }
+        return CodexTarget(id: id, cwd: target.cwd, title: target.title)
     }
 }

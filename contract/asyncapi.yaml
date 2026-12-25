@@ -4119,6 +4119,9 @@ components:
                   codex is a session-bound host-authorized continuation,
                   outside the saved chat store. Open it for recent visible
                   text only. Its opaque ref also selects the thread on send.
+                  In a project the host may offer a new thread with empty
+                  history. The first send starts it in the selected root.
+                  The same reference continues it on later sends.
                   archive opens a read-only Codex thread. browse opens
                   a directory page: repeat chat.chats from cursor zero,
                   leaving the active conversation unchanged. A browse row

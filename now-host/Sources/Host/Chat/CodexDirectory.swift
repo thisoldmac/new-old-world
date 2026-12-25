@@ -5,6 +5,12 @@ struct CodexProject: Decodable, Sendable {
     let id: String
     let name: String
     let roots: [Root]
+
+    var draftRoot: String? {
+        guard roots.count == 1, let path = roots.first?.path, path.hasPrefix("/"),
+              URL(fileURLWithPath: path).standardizedFileURL.path != "/" else { return nil }
+        return path
+    }
 }
 
 /// Page checkpoints retain cursors and unconsumed rows from both feeds.
@@ -67,7 +73,10 @@ struct CodexDirectory: Sendable {
             return page.data.prefix(Self.limit).map(Entry.project)
         }
         var entries: [Entry] = []
-        for _ in 0..<Self.limit {
+        // The project action shares the twelve-row roster with Back,
+        // Home and Next. Leave its seat before consuming either feed.
+        let capacity = Self.limit - (project?.draftRoot == nil ? 0 : 1)
+        for _ in 0..<capacity {
             try await primary.fill(reader, project: project, legacy: false)
             try await legacy.fill(reader, project: project, legacy: true)
             let first = primary.rows.first?.updatedAt ?? Int.min

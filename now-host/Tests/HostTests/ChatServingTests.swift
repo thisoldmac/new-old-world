@@ -646,7 +646,7 @@ final class ChatServingTests: XCTestCase {
         let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
         let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
         defer { output.finish() }
-        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, model, effort, mode, _ in
+        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, model, effort, mode, _, _ in
             XCTAssertEqual(selected, target)
             XCTAssertEqual(model, "chosen")
             XCTAssertEqual(effort, "high")
@@ -749,7 +749,12 @@ final class ChatServingTests: XCTestCase {
         try await library.navigate("projects", reader: reader)
         let ref = try XCTUnwrap(library.listing?.first { $0.label == "Tools" }?.ref)
         try await library.navigate(ref, reader: reader)
-        XCTAssertEqual(library.listing?.filter { $0.origin == "codex" }.map(\.label), ["Legacy", "Native"])
+        XCTAssertEqual(library.listing?.filter { $0.origin == "codex" }.map(\.label), ["New Codex thread", "Legacy", "Native"])
+        let newRef = try XCTUnwrap(library.listing?.first { $0.label == "New Codex thread" }?.ref)
+        XCTAssertTrue(library.select(newRef))
+        XCTAssertEqual(library.selection?.cwd, "/tools")
+        let empty = try await library.page(ChatHistory(id: 42), reader: reader)
+        XCTAssertTrue(empty.rows.isEmpty)
         XCTAssertFalse(library.canNavigate(ref))
         let params = try XCTUnwrap(transport.messages.last?["params"] as? [String: Any])
         XCTAssertTrue(params["projectId"] is NSNull)

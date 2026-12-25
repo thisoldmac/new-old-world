@@ -50,15 +50,14 @@ final class ChatSessionTests: XCTestCase {
         for row in rows {
             XCTAssertNotNil(row.tools, "\(row.provider) reported no reach")
         }
-        /* The four API providers speak through the harness; the two
-           subprocess runtimes are text-only. Claude's row is "none"
+        /* The API providers and Codex use the harness catalog. Claude's row is "none"
            here because this model's lane store reads the suite the
            test injected, where the grant is off — a deterministic
            answer again, rather than one the desk could change. */
         XCTAssertEqual(rows.first { $0.provider == "anthropic" }?.tools,
                        "full")
         XCTAssertEqual(rows.first { $0.provider == "claude" }?.tools, "none")
-        XCTAssertEqual(rows.first { $0.provider == "codex" }?.tools, "none")
+        XCTAssertEqual(rows.first { $0.provider == "codex" }?.tools, "full")
     }
 
     private func store() throws -> ChatStore {

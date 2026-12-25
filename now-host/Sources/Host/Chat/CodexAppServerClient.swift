@@ -14,6 +14,9 @@ actor CodexAppServerClient {
             AsyncThrowingStream<ChatStreamEvent, Error>.Continuation
         let temporaryDirectory: URL?
         var hasMessage = false
+        var session: ChatToolSession?
+        var calls = Set<String>()
+        var worker: Task<Void, Never>?
     }
 
     private let transport: CodexAppServerTransport
@@ -220,6 +223,29 @@ actor CodexAppServerClient {
         guard let method = object["method"] as? String else { return }
         let params = object["params"] as? [String: Any] ?? [:]
         if let id = object["id"] as? Int {
+            if method == "item/tool/call", let turnID = params["turnId"] as? String,
+               let thread = params["threadId"] as? String, let active = turns[turnID],
+               active.threadID == thread, let session = active.session,
+               let call = CodexDynamicTools.call(params) {
+                guard turns[turnID]?.calls.insert(call.id).inserted == true else {
+                    refuseServerRequest(id: id, method: method, params: params)
+                    return
+                }
+                // A classic guest has a single foreground action slot. Keep
+                // parallel model calls ordered without blocking the RPC reader.
+                let previous = active.worker
+                turns[turnID]?.worker = Task {
+                    await previous?.value
+                    guard turns[turnID]?.token == active.token, !Task.isCancelled else { return }
+                    let result = await session.invoke(call)
+                    guard turns[turnID]?.token == active.token, !Task.isCancelled else { return }
+                    do {
+                        try transport.send(CodexJSON.data([
+                            "id": id, "result": CodexDynamicTools.response(result)]))
+                    } catch { failTurn(turnID, reason: "Could not send tool result") }
+                }
+                return
+            }
             if mode == .ask, let review,
                let turnID = params["turnId"] as? String,
                let threadID = params["threadId"] as? String,
@@ -301,6 +327,7 @@ actor CodexAppServerClient {
             let item = params["item"] as? [String: Any]
             let type = item?["type"] as? String ?? ""
             var allowed = ["agentMessage", "reasoning", "userMessage"]
+            if active.session != nil { allowed.append("dynamicToolCall") }
             if active.temporaryDirectory == nil {
                 allowed += ["commandExecution", "fileChange", "contextCompaction",
                             "plan", "compacted", "imageView"]
@@ -364,7 +391,12 @@ actor CodexAppServerClient {
 
     func continueThread(_ target: CodexTarget, prompt: String, model: String? = nil, effort: String? = nil) async throws
         -> AsyncThrowingStream<ChatStreamEvent, Error> {
-        try await prepareWorkspace(target, selectedModel: model, effort: effort)
+        let ready = try await prepareWorkspace(target, selectedModel: model, effort: effort)
+        return try await runWorkspaceTurn(ready, prompt: prompt, effort: effort, tools: nil)
+    }
+
+    func runWorkspaceTurn(_ target: CodexTarget, prompt: String, effort: String?,
+                          tools: ChatToolSession?) async throws -> AsyncThrowingStream<ChatStreamEvent, Error> {
         try Task.checkCancellation()
         var params: [String: Any] = [
             "threadId": target.id, "cwd": target.cwd,
@@ -379,7 +411,7 @@ actor CodexAppServerClient {
         let token = UUID()
         let (stream, sink) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
         turns[id] = ActiveTurn(token: token, threadID: target.id,
-                               continuation: sink, temporaryDirectory: nil)
+                               continuation: sink, temporaryDirectory: nil, session: tools)
         turnByToken[token] = id
         sink.onTermination = { _ in Task { await self.cancelTurn(token: token) } }
         for (method, params) in earlyTurnEvents.removeValue(forKey: id) ?? [] {
@@ -403,7 +435,7 @@ actor CodexAppServerClient {
                     code: "no-credentials",
                     reason: "Sign in with ChatGPT in Providers")
             }
-            let threadData = try await request(method: "thread/start", params: [
+            var start: [String: Any] = [
                 "model": completion.model,
                 "cwd": directory.path,
                 "ephemeral": true,
@@ -420,7 +452,14 @@ actor CodexAppServerClient {
                         "multi_agent": false,
                     ],
                 ],
-            ])
+            ]
+            if let session = completion.toolSession {
+                start["baseInstructions"] = "Use the supplied New Old World tools for the connected Macintosh."
+                start["dynamicTools"] = try CodexDynamicTools.definitions(session)
+                start["isolatedDynamicTools"] = true
+                start["environments"] = [String]()
+            }
+            let threadData = try await request(method: "thread/start", params: start)
             let thread = try CodexJSON.object(threadData)["thread"]
                 as? [String: Any]
             guard let threadID = thread?["id"] as? String else {
@@ -443,7 +482,7 @@ actor CodexAppServerClient {
             }
             turns[turnID] = ActiveTurn(
                 token: token, threadID: threadID,
-                continuation: continuation, temporaryDirectory: directory)
+                continuation: continuation, temporaryDirectory: directory, session: completion.toolSession)
             turnByToken[token] = turnID
             let early = earlyTurnEvents.removeValue(forKey: turnID) ?? []
             early.forEach { deliver(method: $0.0, params: $0.1,
@@ -491,6 +530,7 @@ actor CodexAppServerClient {
 
     private func removeTurn(_ turnID: String) {
         guard let active = turns.removeValue(forKey: turnID) else { return }
+        active.worker?.cancel()
         turnByToken.removeValue(forKey: active.token)
         if let directory = active.temporaryDirectory {
             try? FileManager.default.removeItem(at: directory)

@@ -78,6 +78,12 @@ final class CodexLibrary {
         }
         archives = [:]
         projects = [:]
+        if let project = page.project, let root = project.draftRoot {
+            let token = mint()
+            archives[token] = CodexTarget(id: UUID().uuidString, cwd: root, newProject: project.id)
+            rows.append(ChatRosterRow(ref: token, label: "New Codex thread", origin: "codex",
+                                      detail: ChatWireText.label(project.name)))
+        }
         for entry in entries {
             switch entry {
             case .project(let project):
@@ -95,7 +101,7 @@ final class CodexLibrary {
         following = page.hasMore ? page : nil
         if page.hasMore {
             rows.append(ChatRosterRow(ref: "next", label: page.isProjects ? "More projects" : "Older threads", origin: "browse"))
-        } else if entries.isEmpty {
+        } else if entries.isEmpty && page.project?.draftRoot == nil {
             rows[rows.count - 1].label = page.isProjects ? "No projects - Back" : "No threads - Back"
         }
         pages = path
@@ -118,8 +124,24 @@ final class CodexLibrary {
         return true
     }
 
+    /// Preserve the editor's opaque ref when a first send creates the
+    /// durable thread. Opening the project again offers a fresh draft.
+    func materialize(_ draft: CodexTarget, as thread: CodexTarget, ref: String, prompt: String) {
+        guard draft.newProject != nil, draft.cwd == thread.cwd else { return }
+        tokens[thread.id] = ref
+        if selection == draft { selection = thread }
+        guard archives[ref] == draft else { return }
+        archives[ref] = thread
+        if let row = directory?.firstIndex(where: { $0.ref == ref }) {
+            directory?[row].label = ChatWireText.label(prompt)
+        }
+    }
+
     func page(_ request: ChatHistory, reader: CodexAppServerClient) async throws -> ChatTranscript {
         guard let selection else { throw CodexTarget.unavailable }
+        if selection.newProject != nil {
+            return ChatTranscript(id: request.id, rows: [], more: false)
+        }
         let stamp = generation
         let taken = max(0, request.cursor ?? 0)
         if taken == 0 { history = []; older = nil }

@@ -238,7 +238,7 @@ final class ChatModuleModel: ObservableObject {
         }
         selectedWireModelID = defaults.string(forKey: Self.modelKey) ?? ""
 
-        let codexClient = CodexAppServerClient()
+        let codexClient = CodexAppServerClient(projectsEnabled: true)
         self.codexClient = codexClient
         /* The lane store reads THIS model's defaults, not the process
            default suite. Two reasons, and the second is why it is a

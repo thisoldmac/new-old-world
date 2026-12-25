@@ -86,18 +86,31 @@ final class ChatWireService: ObservableObject {
     struct WorkspaceStream {
         let events: AsyncThrowingStream<ChatStreamEvent, Error>
         let stop: @Sendable () async -> Void
+        var created: CodexTarget? = nil
     }
-    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, String?, String?, CodexMode, CodexReview) async throws -> WorkspaceStream
+    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, String?, String?, CodexMode, CodexReview, ChatToolSession) async throws -> WorkspaceStream
     private let openWorkspace: OpenWorkspace
 
     private static func resumeWorkspace(reader: CodexAppServerClient, target: CodexTarget,
-                                        prompt: String, model: String?, effort: String?, mode: CodexMode, review: CodexReview) async throws -> WorkspaceStream {
-        guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
+                                        prompt: String, model: String?, effort: String?, mode: CodexMode, review: CodexReview,
+                                        tools: ChatToolSession) async throws -> WorkspaceStream {
+        if target.newProject == nil {
+            guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
+        } else {
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: target.cwd, isDirectory: &directory),
+                  directory.boolValue,
+                  URL(fileURLWithPath: target.cwd).resolvingSymlinksInPath().path != "/" else {
+                throw CodexNotSubmitted(reason: "Project folder unavailable")
+            }
+        }
         let client = try await reader.workspaceClient(target, mode: mode, review: review)
         do {
             try Task.checkCancellation()
-            let stream = try await client.continueThread(target, prompt: prompt, model: model, effort: effort)
-            return WorkspaceStream(events: stream, stop: { await client.stopServer() })
+            let ready = try await client.prepareWorkspace(target, selectedModel: model, effort: effort, tools: tools)
+            let stream = try await client.runWorkspaceTurn(ready, prompt: prompt, effort: effort, tools: tools)
+            return WorkspaceStream(events: stream, stop: { await client.stopServer() },
+                                   created: target.newProject == nil ? nil : ready)
         } catch is CodexWriterBusy {
             await client.stopServer()
             guard await review.ask("Use Desktop model and permissions instead?") else {
@@ -179,14 +192,18 @@ final class ChatWireService: ObservableObject {
         let model = wireModel.map { String($0.dropFirst("codex/".count)) }
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
-        handle(.activity("Resuming Codex"), key: key, on: asker)
+        handle(.activity(target.newProject == nil ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
         let review = CodexReview(request: request.id) { [weak self, weak asker] status in
             guard self?.handoff === grant, grant.selection == target,
                   self?.active[key]?.requestID == request.id else { return }
             asker?.send(.chatStatus(status))
         }
-        let task = Task { @MainActor in
+        let task = Task { @MainActor [self, asker] in
+            var created: CodexTarget?
             defer {
+                if let created {
+                    grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
+                }
                 review.stop()
                 jobs[target.id] = nil
                 parked[target.id] = nil
@@ -196,7 +213,15 @@ final class ChatWireService: ObservableObject {
             var failure = "Turn stopped. Check Codex before retrying."
             do {
                 let effort = request.effort.flatMap { $0.isEmpty ? nil : $0 }
-                let workspace = try await openWorkspace(reader, target, request.prompt, model, effort, mode, review)
+                let tools = await harness.toolSession(selector: key.text, mode: .build) { [weak self, weak asker] event in
+                    Task { @MainActor [weak self, weak asker] in
+                        guard let self, let asker, self.handoff === grant,
+                              grant.selection == target, self.active[key]?.requestID == request.id else { return }
+                        self.handle(event, key: key, on: asker)
+                    }
+                }
+                let workspace = try await openWorkspace(reader, target, request.prompt, model, effort, mode, review, tools)
+                created = workspace.created
                 defer { Task { await workspace.stop() } }
                 let stream = workspace.events
                 for try await event in stream {
@@ -447,7 +472,7 @@ final class ChatWireService: ObservableObject {
             var list = await self.models(providerID) ?? []
             var settings: CodexThreadSettings?
             if providerID == "codex", self.opened == key, let target = self.handoff?.selection {
-                settings = try? await self.reader.settings(target)
+                if target.newProject == nil { settings = try? await self.reader.settings(target) }
                 guard self.opened == key, self.handoff?.selection == target else { return }
                 if let settings, settings.desktop, !list.contains(where: { $0.modelID == settings.model }) {
                     list.append(ChatModel(providerID: providerID, modelID: settings.model, displayName: settings.model))

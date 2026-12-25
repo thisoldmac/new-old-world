@@ -3,17 +3,12 @@ import Foundation
 final class CodexChatProvider: ChatProvider, @unchecked Sendable {
     let id = "codex"
     let label = "Codex (ChatGPT)"
-    /* Text-only, and said out loud. The app-server client disables every
-       tool and sandbox affordance it has (CodexAppServerClient's
-       `shell_tool: false`), so this provider answers from knowledge and
-       cannot look at the classic machine. It is not a lane yet: giving
-       Codex hands is a second authority argument, not a flag. */
-    let toolReach = ChatToolReach.none(
-        reason: "Codex answers from knowledge; it cannot use New Old "
-            + "World's tools")
+    // NOW owns the chat, mode and guest. Codex can request a tool
+    // mid-completion through the same session used by other providers.
+    let toolReach = ChatToolReach.harness
     let client: CodexAppServerClient
 
-    init(client: CodexAppServerClient = CodexAppServerClient()) {
+    init(client: CodexAppServerClient = CodexAppServerClient(projectsEnabled: true)) {
         self.client = client
     }
 

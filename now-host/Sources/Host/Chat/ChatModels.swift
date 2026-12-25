@@ -161,6 +161,9 @@ struct ChatCompletionRequest: Sendable {
     /// subfolder per project is the cheap honest fence. API providers
     /// ignore it — they have no working directory.
     var workspaceSubdirectory: String? = nil
+    // Native agents call back during a turn. Completion providers return
+    // toolUse instead. Both routes share the same per-turn permission set.
+    var toolSession: ChatToolSession? = nil
 }
 
 /// Wire-bound display text: converted, and inside the contract's

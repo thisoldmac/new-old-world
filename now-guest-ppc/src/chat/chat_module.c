@@ -1877,7 +1877,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     CopyCStringToPascal("More", text);
     g_more_btn = now_control_new(owner, &g_r.more_button, text, false, 0, 0, 1,
                                 pushButProc, 0);
-    CopyCStringToPascal("New Chat", text);
+    CopyCStringToPascal("New NOW Chat", text);
     g_new_btn = now_control_new(owner, &g_r.new_button, text, false, 0, 0, 1,
                            pushButProc, 0);
     CopyCStringToPascal("Send", text);
@@ -3262,6 +3262,14 @@ static void chat_idle(void)
     ask_when_free();
     if (conn_phase() != kConnConnected) {
         if (g_asked_catalog || in_codex() || g_chat_count > 0) {
+            /* A model ref is valid only for the catalog's connection.
+               Keep the provider preference, but never send a stale ref
+               while the new host is still loading its catalog. */
+            g_model_count = 0;
+            g_model_sel = -1;
+            g_models_loading = g_want_models = false;
+            g_models_provider[0] = 0;
+            rebuild_model_popup();
             g_chat_count = 0;
             g_chat_sel = g_opening = -1;
             finish_search();
@@ -3302,7 +3310,8 @@ static const char *chat_header(Boolean title)
     if (!in_codex()) {
         static char context[90];
         int i;
-        if (title || !g_provider_count || g_provider_sel < 0 || g_provider_sel >= g_provider_count)
+        if (title) return "NOW Chat";
+        if (!g_provider_count || g_provider_sel < 0 || g_provider_sel >= g_provider_count)
             return NULL;
         for (i = 0; i < g_project_count; ++i) {
             if (g_projects[i].current) {
