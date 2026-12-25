@@ -7,6 +7,40 @@ search:
 
 # Open issues
 
+## Development and control receipts on PowerPC (2026-12-25)
+
+On Mac OS 9.2.2 the first MPW action finished in ToolServer while the
+build still reported zero actions complete. Only created Workshop pages
+received idle calls. The PowerPC outer loop now advances the service before
+the Workshop reads its state. After a fresh launch into Chat, without
+opening Projects, the guest completed an active build, reported an
+intentional MrC error from an inactive candidate, then built a corrected
+candidate. Promotion and the active rebuild agreed on the source digest.
+The typed launch test matched the resulting process.
+
+Two host operations lost information during conversion. Import rewrote
+the file identity records before measuring the tree, normalizing line
+endings. The original host rejected a CR-only manifest and the fixed host
+imported the same bytes unchanged with the same guest. Also, listing two
+projects trapped on a duplicate Project key. The host now keeps the ordered
+rows and reads individual receipt fields only when unique. The same
+two-project catalog returned both entries after the fix.
+
+The host previously accepted only the literal dispatched verdict. It now
+recognizes both PowerPC control verdicts and keeps settlement separate.
+Ten push-button receipts reported dispatch with unconfirmed settlement.
+Screen captures independently showed 42 for both 1 + 41 and 36 + 6.
+The moved-control verdict has loopback coverage only.
+
+After a network interruption and reboot, host build `0cd7715c9ae5` and
+guest build `e38808b7ec22` reconnected. The promoted project reimported
+with its CR-only manifest byte-for-byte intact. A cold ToolServer build
+with Finder initially in front produced `product-50d53820eb0b17a3`.
+The launch test, keyboard arithmetic, divide-by-zero recovery, Quit and
+relaunch passed. Direct control observation returned only 11 of the 19
+buttons in one walk. The semantic snapshot listed all 19. A caller
+needing a direct reference still has to account for clipping.
+
 ## Focus during an automatic application relaunch (2026-12-24)
 
 The host panel installed build `fab79141908d` on a Wallstreet running
