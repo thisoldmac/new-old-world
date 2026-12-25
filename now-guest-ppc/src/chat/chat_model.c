@@ -115,6 +115,21 @@ int chat_efforts(const ChatModelRow *model, char levels[][16], int cap)
     return n;
 }
 
+ChatRowChange chat_row_change(const ChatRosterRow *old, const ChatRosterRow *next)
+{
+    /* Item IDs are positions. Reparenting or reordering changes their meaning.
+       Selection is owned by the browser, and most metadata is never drawn. */
+    if (strcmp(old->ref, next->ref) || strcmp(old->parent, next->parent)
+        || strcmp(old->role, next->role) || old->expanded != next->expanded)
+        return kChatRowStructure;
+    if (strcmp(old->activity, next->activity)
+        || strcmp(*old->title ? old->title : old->label,
+                  *next->title ? next->title : next->label)
+        || (!strcmp(next->parent, "results") && strncmp(old->detail, next->detail, 12)))
+        return kChatRowLabel;
+    return kChatRowSame;
+}
+
 int chat_parse_roster(const char *reply, ChatRosterRow *rows, int max,
                       int *more)
 {
@@ -684,6 +699,16 @@ int chat_paragraph_end(const ChatTranscript *t, int row)
     return row + 1;
 }
 
+static void put_history_row(ChatTranscript *t, int i, const ChatHistoryRow *row)
+{
+    int kind = row->kind;
+    const char *prefix = kind == kChatLineModel ? "" : kind == kChatLinePerson ? "> " : "* ";
+    strcpy(t->lines[i], prefix);
+    strncat(t->lines[i], row->text, kChatCols - 1 - strlen(prefix));
+    t->kind[i] = kind;
+    t->continued[i] = row->continuation;
+}
+
 int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n)
 {
     int keep, i;
@@ -692,16 +717,64 @@ int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n)
     memmove(t->lines[n], t->lines[0], keep * sizeof t->lines[0]);
     memmove(t->kind + n, t->kind, keep * sizeof t->kind[0]);
     memmove(t->continued + n, t->continued, keep * sizeof t->continued[0]);
-    for (i = 0; i < n; ++i) {
-        int kind = rows[i].kind;
-        const char *prefix = kind == kChatLineModel ? "" :
-            kind == kChatLinePerson ? "> " : "* ";
-        strcpy(t->lines[i], prefix);
-        strncat(t->lines[i], rows[i].text, kChatCols - 1 - strlen(prefix));
-        t->kind[i] = kind;
-        t->continued[i] = rows[i].continuation;
-    }
+    for (i = 0; i < n; ++i) put_history_row(t, i, rows + i);
     t->count = keep + n;
     chat_transcript_clear_selection(t);
     return n;
+}
+
+Boolean chat_history_prefetch(const ChatTranscript *t)
+{
+    int i;
+    /* Four ordinary frames, extended through the newest prompt. Read
+       past its first line so a multi-line prompt survives a page seam. */
+    if (t->count == kChatMaxLines) return 0;
+    if (t->count < 4 * kChatHistoryRows) return 1;
+    for (i = t->count - 1; i >= 0 && t->kind[i] != kChatLinePerson; --i) {}
+    while (i >= 0 && t->kind[i] == kChatLinePerson) --i;
+    return i < 0;
+}
+
+int chat_history_cursor(const ChatHistoryWindow *w)
+{
+    return w->forward ? w->newer - w->forward : w->taken;
+}
+
+/* Return the displacement of existing source rows. Forward reads use
+   the same end-relative cursor as older reads. A byte-limited answer
+   may stop short of the seam: retry closer, never splice across a gap. */
+int chat_history_merge(ChatHistoryWindow *w, ChatTranscript *t,
+                       const ChatHistoryRow *rows, int n, Boolean more)
+{
+    int i, drop, keep;
+    if (n < 1 || n > kChatHistoryRows || t->answering) return 0;
+    if (!w->forward) {
+        drop = t->count + n - kChatMaxLines;
+        if (drop > 0) w->newer += drop;
+        w->taken += n;
+        w->more = more;
+        return chat_prepend_history(t, rows, n);
+    }
+    if (n < w->forward) {
+        w->forward = n;
+        return 0;
+    }
+    rows += n - w->forward;
+    n = w->forward;
+    w->forward = 0;
+    drop = t->count + n - kChatMaxLines;
+    if (drop < 0) drop = 0;
+    keep = t->count - drop;
+    if (drop) {
+        memmove(t->lines, t->lines[drop], keep * sizeof t->lines[0]);
+        memmove(t->kind, t->kind + drop, keep * sizeof t->kind[0]);
+        memmove(t->continued, t->continued + drop, keep * sizeof t->continued[0]);
+        w->taken -= drop;
+        w->more = 1;
+    }
+    for (i = 0; i < n; ++i) put_history_row(t, keep + i, rows + i);
+    t->count = keep + n;
+    w->newer -= n;
+    chat_transcript_clear_selection(t);
+    return -drop;
 }

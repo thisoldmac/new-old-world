@@ -522,17 +522,21 @@ void workshop_draw(void)
        theme-gray a beat before the rail repainted them, one visible
        flicker per page switch. BeginUpdate has already clipped the
        visRgn, so each erase touches only invalidated pixels. */
-    EraseRect(&g_lay.body);
     {
         RgnHandle gutter = NewRgn();
         RgnHandle rail = NewRgn();
 
         if (gutter != NULL && rail != NULL) {
+            RectRgn(gutter, &g_lay.body);
+            if (instance && instance->created && ops && ops->subtract_opaque)
+                ops->subtract_opaque(gutter, rail);
+            EraseRgn(gutter);
             RectRgn(gutter, &g_lay.sidebar);
             RectRgn(rail, &g_lay.rail_list);
             DiffRgn(gutter, rail, gutter);
             EraseRgn(gutter);
         } else {
+            EraseRect(&g_lay.body);
             EraseRect(&g_lay.sidebar);
         }
         if (gutter != NULL) {

@@ -21,7 +21,7 @@ enum {
     kChatPageRows = 16,               /* one models page, the frame bound */
     kChatMaxModels = 64,              /* accumulated across pages */
     kChatRefMax = 8,                  /* ChatSend.ref maxLength */
-    kChatMaxLines = 300,              /* transcript ring */
+    kChatMaxLines = 600,              /* transcript ring */
     kChatCols = 96,                   /* stored bytes per line */
     kChatWrapCols = 88,               /* wrap width for streamed text */
     kChatPromptMax = 2048            /* ChatSend.prompt, before JSON encoding */
@@ -130,6 +130,9 @@ int chat_parse_providers(const char *reply, ChatProviderRow *rows,
    the person switched popups reads as stale, not as content. */
 int chat_parse_models(const char *reply, ChatModelRow *rows, int max,
                       int *more, char *provider_out, long provider_cap);
+typedef enum { kChatRowSame, kChatRowLabel, kChatRowStructure } ChatRowChange;
+ChatRowChange chat_row_change(const ChatRosterRow *old, const ChatRosterRow *next);
+
 /* One roster page: returns the row count and sets *more when another
    page follows, the models-page shape exactly. */
 int chat_parse_roster(const char *reply, ChatRosterRow *rows, int max,
@@ -205,6 +208,17 @@ typedef struct {
     int sel_extent;
 } ChatTranscript;
 
+/* A window into history, counted from the newest end on the host.
+   newer counts rows evicted from the bottom when reading older pages. */
+typedef struct {
+    int taken, newer, forward;
+    Boolean more;
+} ChatHistoryWindow;
+
+Boolean chat_history_prefetch(const ChatTranscript *t);
+int chat_history_cursor(const ChatHistoryWindow *window);
+int chat_history_merge(ChatHistoryWindow *window, ChatTranscript *t,
+                       const ChatHistoryRow *rows, int n, Boolean more);
 int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n);
 int chat_paragraph_start(const ChatTranscript *t, int row);
 int chat_paragraph_end(const ChatTranscript *t, int row);

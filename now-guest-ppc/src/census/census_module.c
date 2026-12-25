@@ -1189,7 +1189,8 @@ static const WorkshopModuleOps k_ops = {
     census_status_text,
     census_describe_scene,
     census_copy_text,
-    NULL    /* header */
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *census_module_ops(void)

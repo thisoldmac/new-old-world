@@ -289,7 +289,8 @@ static const WorkshopModuleOps k_ops = {
     prefs_status_line,
     prefs_describe_scene,
     NULL,   /* copy_text: two sentences about how to use the rail */
-    NULL    /* header */
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *preferences_module_ops(void)

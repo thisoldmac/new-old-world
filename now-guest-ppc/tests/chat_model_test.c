@@ -610,8 +610,87 @@ static void test_typeset(void)
     assert(source.dropped == 0);
 }
 
+static void test_history_window(void)
+{
+    static ChatTranscript t;
+    ChatHistoryWindow w = {0};
+    ChatHistoryRow rows[kChatHistoryRows] = {0};
+    int i;
+    chat_transcript_reset(&t);
+    /* A long reply, followed backwards by a prompt split at a page seam. */
+    for (i = 0; i < 5; ++i) {
+        chat_history_merge(&w, &t, rows, kChatHistoryRows, 1);
+        assert(chat_history_prefetch(&t));
+    }
+    rows[0].kind = kChatLinePerson;
+    chat_history_merge(&w, &t, rows, 1, 1);
+    assert(chat_history_prefetch(&t));
+    rows[0].kind = kChatLineModel;
+    rows[1].kind = kChatLinePerson;
+    chat_history_merge(&w, &t, rows, 2, 1);
+    assert(!chat_history_prefetch(&t));
+
+    /* Walk off both ends. Row values are distances from the newest
+       edge, so duplicates, skips and reversed pages all fail. */
+    memset(&w, 0, sizeof w);
+    chat_transcript_reset(&t);
+    while (w.taken < kChatMaxLines + 40) {
+        for (i = 0; i < kChatHistoryRows; ++i)
+            snprintf(rows[i].text, kChatCols, "%d", w.taken + kChatHistoryRows - i);
+        chat_history_merge(&w, &t, rows, kChatHistoryRows, 1);
+    }
+    assert(t.count == kChatMaxLines && w.newer == w.taken - t.count);
+    assert(!chat_history_prefetch(&t));
+    while (w.newer) {
+        int cursor;
+        w.forward = w.newer < kChatHistoryRows ? w.newer : kChatHistoryRows;
+        if (w.forward > 13) {
+            int old = w.newer;
+            assert(chat_history_merge(&w, &t, rows, 13, 1) == 0);
+            assert(w.newer == old && w.forward == 13);
+        }
+        cursor = chat_history_cursor(&w);
+        for (i = 0; i < kChatHistoryRows; ++i)
+            snprintf(rows[i].text, kChatCols, "%d", cursor + kChatHistoryRows - i);
+        chat_history_merge(&w, &t, rows, kChatHistoryRows, 1);
+        assert(w.newer == cursor && w.taken == cursor + t.count);
+    }
+    for (i = 0; i < t.count; ++i) {
+        char want[32];
+        snprintf(want, sizeof want, "%d", t.count - i);
+        assert(!strcmp(t.lines[i] + (t.kind[i] == kChatLinePerson ? 2 : 0), want));
+    }
+}
+
+static void test_sidebar_damage(void)
+{
+    ChatRosterRow row = {0}, next;
+    strcpy(row.ref, "a");
+    strcpy(row.title, "Thread");
+    next = row;
+    next.current = 1;
+    strcpy(next.detail, "changed time");
+    strcpy(next.label, "hidden");
+    assert(chat_row_change(&row, &next) == kChatRowSame);
+    strcpy(next.activity, "running");
+    assert(chat_row_change(&row, &next) == kChatRowLabel);
+    next = row;
+    strcpy(next.title, "Renamed");
+    assert(chat_row_change(&row, &next) == kChatRowLabel);
+    next = row;
+    strcpy(next.parent, "results");
+    assert(chat_row_change(&row, &next) == kChatRowStructure);
+    row = next;
+    strcpy(next.detail, "Other folder");
+    assert(chat_row_change(&row, &next) == kChatRowLabel);
+    next.expanded = 1;
+    assert(chat_row_change(&row, &next) == kChatRowStructure);
+}
+
 int main(void)
 {
+    test_sidebar_damage();
+    test_history_window();
     test_activity_group();
     test_typeset();
     test_history_seams();

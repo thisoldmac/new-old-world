@@ -15,6 +15,17 @@ The host panel installed the composer build on a PowerBook G3 and the
 project picker appeared after reconnect. A connector-initiated install
 on physical hardware remains unverified.
 
+## Chat repaint and scrollback (2026-12-24)
+
+The PowerPC sidebar uses a steady running marker. The Mac OS 9.1
+emulator showed one selection after switching threads and no change
+in the sidebar pixels across 176 sampled frames of a running turn.
+A 671-row fixture with a 120-line reply paged from the latest answer
+to the first row and back without using Earlier. The guest asks for
+96 rows on open and continues through the latest prompt, up to 600
+resident rows. Longer exchanges use the same moving window. Physical
+redraw timing and paging while Desktop changes history remain unverified.
+
 ## New Chat destinations (2026-12-24)
 
 Choose Codex or NOW Chat above the thread list. Claude is disabled.

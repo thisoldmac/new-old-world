@@ -423,7 +423,8 @@ static const WorkshopModuleOps k_ops = {
     mirror_status,
     mirror_describe_scene,
     mirror_copy_text,
-    NULL    /* header */
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *mirror_module_ops(void)

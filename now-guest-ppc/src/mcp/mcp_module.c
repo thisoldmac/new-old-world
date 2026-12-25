@@ -339,7 +339,8 @@ static const WorkshopModuleOps k_ops = {
     mcp_describe_scene,
     /* copy_text: a tier and three lines about it, all visible at once. */
     NULL,
-    NULL    /* header */
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *mcp_module_ops(void)

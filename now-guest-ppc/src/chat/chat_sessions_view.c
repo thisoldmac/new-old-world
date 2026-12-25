@@ -19,7 +19,7 @@ static Boolean g_rebuilding;
 static Boolean g_tree;
 static IconRef g_folder;
 static short g_width, g_height;
-static unsigned long g_pulse;
+static Boolean g_drafts[kChatMaxChats];
 enum { kItemHeight = 20, kItemPitch = kItemHeight + 1 };
 static int g_pending = -1;
 
@@ -89,8 +89,8 @@ static OSStatus item_data(ControlRef browser, DataBrowserItemID item,
     title = *row->title ? row->title : row->label;
     if (!strcmp(row->activity, "approval")) mark = "? ";
     else if (!strcmp(row->activity, "failed")) mark = "! ";
-    else if (!strcmp(row->activity, "running")) mark = g_pulse & 1 ? ">> " : " > ";
-    else if (chat_editor_has_draft(row->ref)) mark = "Edit: ";
+    else if (!strcmp(row->activity, "running")) mark = ">> ";
+    else if (g_drafts[item - 1]) mark = "Edit: ";
     else if (!strcmp(row->activity, "unread")) mark = "\245 ";
     else if (!strcmp(row->role, "more")) mark = row->ref[0] == 'b' ? "< " : "> ";
     else if (!strcmp(row->role, "empty")) mark = "- ";
@@ -198,9 +198,9 @@ OSErr chat_sessions_view_create(WindowRef owner, const Rect *bounds,
     SetDataBrowserListViewHeaderBtnHeight(g_browser, 0);
     SetDataBrowserTableViewRowHeight(g_browser, kItemHeight);
     SetDataBrowserHasScrollBars(g_browser, false, true);
-    SetDataBrowserSelectionFlags(g_browser,
-                                 kDataBrowserSelectOnlyOne
-                                 | kDataBrowserNeverEmptySelectionSet);
+    /* Assigning another selection must be able to clear the first
+       highlight, including when moving out of a container. */
+    SetDataBrowserSelectionFlags(g_browser, kDataBrowserSelectOnlyOne);
     HideControl(g_browser);
     return noErr;
 }
@@ -218,7 +218,7 @@ void chat_sessions_view_dispose(void)
 
 void chat_sessions_view_show(Boolean visible)
 {
-    if (g_browser == NULL) return;
+    if (!g_browser || IsControlVisible(g_browser) == visible) return;
     if (visible) ShowControl(g_browser);
     else HideControl(g_browser);
 }
@@ -235,6 +235,11 @@ void chat_sessions_view_layout(const Rect *bounds)
         HideControl(g_browser);
         return;
     }
+    {
+        Rect old;
+        GetControlBounds(g_browser, &old);
+        if (EqualRect(&old, bounds) && g_width == width && g_height == height) return;
+    }
     g_width = width;
     g_height = height;
     MoveControl(g_browser, bounds->left, bounds->top);
@@ -250,17 +255,18 @@ void chat_sessions_view_select(int selected)
     if (g_browser == NULL || selected < 0 || selected >= g_count) return;
     item = (DataBrowserItemID)(selected + 1);
     g_rebuilding = true;
-    SetDataBrowserSelectedItems(g_browser, 1, &item,
-                                kDataBrowserItemsAssign);
+    if (!IsDataBrowserItemSelected(g_browser, item))
+        SetDataBrowserSelectedItems(g_browser, 1, &item, kDataBrowserItemsAssign);
     /* RevealDataBrowserItem scrolls the disclosure column out of view
        on CarbonLib. Only move vertically, by whole native rows. */
     {
         UInt32 top = 0, left = 0, y = selected * kItemPitch;
         GetDataBrowserScrollPosition(g_browser, &top, &left);
+        UInt32 previous = top;
         if (y < top) top = y;
         else if (y + kItemPitch > top + g_height - 2)
             top = y + kItemPitch - g_height + 2;
-        SetDataBrowserScrollPosition(g_browser, top, 0);
+        if (previous != top || left) SetDataBrowserScrollPosition(g_browser, top, 0);
     }
     g_rebuilding = false;
 }
@@ -279,12 +285,37 @@ void chat_sessions_view_replace(const ChatRosterRow *rows, int count,
     UInt32 top = 0, left = 0;
     int i;
 
-    if (count == g_count && count > 0 && !memcmp(rows, g_rows, count * sizeof *rows)) {
-        return;
-    }
+    Boolean rebuild;
+    Boolean changed[kChatMaxChats];
+
     if (count < 0) count = 0;
     if (count > kChatMaxChats) count = kChatMaxChats;
+    rebuild = count != g_count;
+    for (i = 0; i < count && !rebuild; ++i) {
+        ChatRowChange change = chat_row_change(&g_rows[i], &rows[i]);
+        rebuild = change == kChatRowStructure;
+        changed[i] = change == kChatRowLabel
+                  || g_drafts[i] != chat_editor_has_draft(rows[i].ref);
+    }
     g_rebuilding = true;
+    if (!rebuild) {
+        for (i = 0; i < count; ++i) {
+            DataBrowserItemID item = i + 1;
+            if (!changed[i]) continue;
+            g_rows[i] = rows[i];
+            g_drafts[i] = chat_editor_has_draft(rows[i].ref);
+            if (g_browser)
+                UpdateDataBrowserItems(g_browser, g_tree ? parent_of(i) : 0, 1,
+                                       &item, kDataBrowserItemNoProperty, kChatSessionColumn);
+        }
+        if (g_browser && selected >= 0 && selected < count) {
+            DataBrowserItemID item = selected + 1;
+            if (!IsDataBrowserItemSelected(g_browser, item))
+                SetDataBrowserSelectedItems(g_browser, 1, &item, kDataBrowserItemsAssign);
+        }
+        g_rebuilding = false;
+        return;
+    }
     if (g_browser != NULL) {
         GetDataBrowserScrollPosition(g_browser, &top, &left);
         RemoveDataBrowserItems(g_browser, kDataBrowserNoItem, 0, NULL,
@@ -293,14 +324,21 @@ void chat_sessions_view_replace(const ChatRosterRow *rows, int count,
     g_count = count;
     for (i = 0; i < count; ++i) {
         g_rows[i] = rows[i];
+        g_drafts[i] = chat_editor_has_draft(rows[i].ref);
         ids[i] = (DataBrowserItemID)(i + 1);
     }
     if (g_browser != NULL && count > 0) {
         if (g_tree) {
-            for (i = 0; i < count; ++i) {
-                AddDataBrowserItems(g_browser, parent_of(i), 1, &ids[i], kDataBrowserItemNoProperty);
-                if (container(&g_rows[i]) && g_rows[i].expanded)
-                    open_group(g_browser, ids[i]);
+            /* Add consecutive siblings together. Open each expanded parent
+               before inserting its children, as CarbonLib requires. */
+            for (i = 0; i < count; ) {
+                int first = i, parent = parent_of(i), j;
+                do { ++i; } while (i < count && parent_of(i) == parent);
+                AddDataBrowserItems(g_browser, parent, i - first, &ids[first],
+                                    kDataBrowserItemNoProperty);
+                for (j = first; j < i; ++j)
+                    if (container(&g_rows[j]) && g_rows[j].expanded)
+                        open_group(g_browser, ids[j]);
             }
         } else AddDataBrowserItems(g_browser, kDataBrowserNoItem, (UInt32)count,
                                    ids, kDataBrowserItemNoProperty);
@@ -340,20 +378,6 @@ int chat_sessions_hit(Point local, const Rect *bounds)
             kDataBrowserPropertyEnclosingPart, &box) != noErr ||
         local.v < box.top || local.v >= box.bottom) return -1;
     return (int)item - 1;
-}
-
-void chat_sessions_pulse(void)
-{
-    unsigned long pulse = TickCount() / 30;
-    int i;
-    if (!g_browser || g_rebuilding || pulse == g_pulse) return;
-    g_pulse = pulse;
-    for (i = 0; i < g_count; ++i) {
-        DataBrowserItemID item = i + 1;
-        if (!strcmp(g_rows[i].activity, "running"))
-            UpdateDataBrowserItems(g_browser, g_tree ? parent_of(i) : 0, 1, &item,
-                                   kDataBrowserItemNoProperty, kChatSessionColumn);
-    }
 }
 
 void chat_sessions_view_track(Point local)

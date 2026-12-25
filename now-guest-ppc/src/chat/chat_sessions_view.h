@@ -20,7 +20,6 @@ void chat_sessions_view_activate(Boolean active);
 Boolean chat_sessions_view_owns(ControlRef control);
 Boolean chat_sessions_view_available(void);
 int chat_sessions_hit(Point local, const Rect *bounds);
-void chat_sessions_pulse(void);
 void chat_sessions_view_track(Point local);
 
 #endif

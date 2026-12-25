@@ -236,7 +236,8 @@ static const WorkshopModuleOps k_ops = {
     NULL, web_activate, NULL, web_status, web_describe_scene,
     /* copy_text: two sentences and a port, all visible at once. */
     NULL,
-    NULL    /* header */
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *web_module_ops(void) { return &k_ops; }

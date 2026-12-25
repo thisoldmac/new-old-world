@@ -982,7 +982,8 @@ static const WorkshopModuleOps k_ops = {
     conn_status_text,
     conn_describe_scene,
     conn_copy_text,
-    NULL    /* header */
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *connection_module_ops(void)

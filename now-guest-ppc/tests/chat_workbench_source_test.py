@@ -26,6 +26,14 @@ if roster.count("chat_sessions_view_replace(") != 1:
 if roster.index("chat_sessions_view_replace(") < roster.index("} else {"):
     raise SystemExit("Saved chats mutate the Data Browser before paging settles")
 
+if "\n        inval(&g_r.sidebar)" in roster:
+    raise SystemExit("A roster page repaints the native browser before settlement")
+if "chat_sessions_pulse(" in module:
+    raise SystemExit("Idle activity timer repaints the native browser")
+opened = module.split("static void opened_chat(int row)\n{", 1)[1].split("\n}", 1)[0]
+if "inval(&g_body)" in opened:
+    raise SystemExit("Opening a thread erases the navigator")
+
 if "static ControlRef g_stop_btn;" not in module:
     raise SystemExit("Stop is not a separate stable native control")
 if "chat_show_stop(g_streaming" not in module or "g_visible && !stop" not in module:
