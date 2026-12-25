@@ -72,7 +72,7 @@ final class CodexHandoffTests: XCTestCase {
         var found = false
         repeat {
             let rows = try XCTUnwrap(library.listing)
-            let projects = rows.filter { !["home", "back", "next"].contains($0.ref) }
+            let projects = rows.filter { !["home", "back", "next", "new"].contains($0.ref) }
             count += projects.count
             if !found, let project = projects.first {
                 try await library.navigate(project.ref, reader: reader)

@@ -27,13 +27,14 @@ enum CodexWorkspace {
             try Task.checkCancellation()
             let ready = try await client.prepareWorkspace(target, selectedModel: input.model,
                                                           effort: input.effort, tools: input.tools)
+            review.resumedLocally()
             let stream = try await client.runWorkspaceTurn(ready, prompt: input.prompt,
                                                            effort: input.effort, tools: input.tools)
             return AgentTurnStream(events: stream, stop: { await client.stopServer() },
                                    createdThreadID: target.newProject == nil ? nil : ready.id)
         } catch is CodexWriterBusy {
             await client.stopServer()
-            guard await review.ask("Use Desktop model and permissions instead?") else {
+            guard await review.askDesktop() else {
                 throw CodexNotSubmitted()
             }
             try Task.checkCancellation()

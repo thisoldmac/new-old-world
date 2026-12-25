@@ -6,6 +6,7 @@ import Foundation
 final class CodexLibrary {
     let key: GuestKey
     private(set) var selection: CodexTarget?
+    private(set) var desktopChoice = CodexReview.DesktopChoice()
     private var directory: [ChatRosterRow]?
     private var archives: [String: CodexTarget] = [:]
     private var tokens: [String: String] = [:]
@@ -41,6 +42,27 @@ final class CodexLibrary {
         (directory ?? home).contains { $0.origin == "browse" && $0.ref == action }
     }
 
+    private func leaveDirectory() {
+        directory = nil
+        archives = [:]
+        projects = [:]
+        pages = []
+        following = nil
+    }
+
+    func resetToChats() {
+        _ = select(nil)
+        leaveDirectory()
+    }
+
+    private func draftRow(_ project: CodexProject, label: String) -> ChatRosterRow? {
+        guard let root = project.draftRoot else { return nil }
+        let token = mint()
+        archives[token] = CodexTarget(id: UUID().uuidString, cwd: root, newProject: project.id)
+        return ChatRosterRow(ref: token, label: ChatWireText.label(label), origin: "codex",
+                             detail: ChatWireText.label(project.name))
+    }
+
     func navigate(_ action: String, reader: CodexAppServerClient) async throws {
         guard !navigating, canNavigate(action) else { throw CodexTarget.unavailable }
         navigating = true
@@ -48,12 +70,12 @@ final class CodexLibrary {
         var path = pages
         switch action {
         case "home":
-            directory = nil
-            archives = [:]
-            projects = [:]
-            pages = []
-            following = nil
+            leaveDirectory()
             return
+        case "new":
+            var picker = CodexDirectory.projects(nil)
+            picker.choosingRoot = true
+            path.append(picker)
         case "browse": path = [.threads(nil)]
         case "projects": path = [.projects(nil)]
         case "back", "parent": path.removeLast()
@@ -65,12 +87,16 @@ final class CodexLibrary {
             path.append(.threads(project))
         }
         guard var page = path.last else { throw CodexTarget.unavailable }
+        let revision = generation
         let entries = try await page.read(reader)
+        guard generation == revision else { throw CodexTarget.unavailable }
         let parent = path.dropLast().last
         let nested = page.project != nil
         var rows = [ChatRosterRow(ref: "home", label: "Back to Chats", origin: "browse")]
         if let parent {
-            if nested && parent.isProjects {
+            if page.choosingRoot && !parent.choosingRoot {
+                rows.append(ChatRosterRow(ref: "back", label: parent.isProjects ? "Back to projects" : "Back to threads", origin: "browse"))
+            } else if nested && parent.isProjects {
                 rows.append(ChatRosterRow(ref: "parent", label: "Back to projects", origin: "browse"))
             } else {
                 rows.append(ChatRosterRow(ref: "back", label: page.isProjects ? "Previous projects" : "Newer threads", origin: "browse"))
@@ -78,14 +104,16 @@ final class CodexLibrary {
         }
         archives = [:]
         projects = [:]
-        if let project = page.project, let root = project.draftRoot {
-            let token = mint()
-            archives[token] = CodexTarget(id: UUID().uuidString, cwd: root, newProject: project.id)
-            rows.append(ChatRosterRow(ref: token, label: "New Codex thread", origin: "codex",
-                                      detail: ChatWireText.label(project.name)))
+        if let project = page.project {
+            if let draft = draftRow(project, label: "New Codex thread") { rows.append(draft) }
+        } else if !page.choosingRoot {
+            rows.append(ChatRosterRow(ref: "new", label: "New Codex thread...", origin: "browse"))
         }
+        let firstEntry = rows.count
         for entry in entries {
             switch entry {
+            case .project(let project) where page.choosingRoot:
+                if let draft = draftRow(project, label: "New in " + project.name) { rows.append(draft) }
             case .project(let project):
                 let token = mint()
                 projects[token] = project
@@ -101,8 +129,10 @@ final class CodexLibrary {
         following = page.hasMore ? page : nil
         if page.hasMore {
             rows.append(ChatRosterRow(ref: "next", label: page.isProjects ? "More projects" : "Older threads", origin: "browse"))
-        } else if entries.isEmpty && page.project?.draftRoot == nil {
-            rows[rows.count - 1].label = page.isProjects ? "No projects - Back" : "No threads - Back"
+        } else if rows.count == firstEntry && page.choosingRoot {
+            rows[rows.count - 1].label = "No eligible projects - Back"
+        } else if entries.isEmpty && page.project != nil && page.project?.draftRoot == nil {
+            rows[rows.count - 1].label = "No threads - Back"
         }
         pages = path
         directory = rows
@@ -117,6 +147,7 @@ final class CodexLibrary {
         let selected = token.flatMap { resolve($0) }
         guard token == nil || selected != nil else { return false }
         generation += 1
+        if selected != selection { desktopChoice = CodexReview.DesktopChoice() }
         selection = selected
         writableRef = token
         history = []
@@ -132,8 +163,11 @@ final class CodexLibrary {
         if selection == draft { selection = thread }
         guard archives[ref] == draft else { return }
         archives[ref] = thread
-        if let row = directory?.firstIndex(where: { $0.ref == ref }) {
+        if let row = directory?.firstIndex(where: { $0.ref == ref }), var fresh = directory?[row] {
             directory?[row].label = ChatWireText.label(prompt)
+            fresh.ref = mint()
+            archives[fresh.ref] = CodexTarget(id: UUID().uuidString, cwd: draft.cwd, newProject: draft.newProject)
+            directory?.insert(fresh, at: row)
         }
     }
 

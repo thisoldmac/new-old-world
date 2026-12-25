@@ -3894,8 +3894,10 @@ components:
           maxLength: 768
           description: >
             Full printable action for explicit review. Never truncate.
-            If the thread has an active writer, ask before submitting
-            through the Codex queue under that writer's settings. Only
+            For an active writer, ask before first using its settings.
+            Approval covers handoff only while this thread stays open
+            on this connection. Leaving the thread or resuming native
+            execution ends it. Tool approvals remain separate. Only
             a matching client message ID may supply the final reply.
             Stop can withdraw a pending submission. Once accepted, the
             original writer owns execution and cancellation.
@@ -4126,7 +4128,8 @@ components:
                   a directory page: repeat chat.chats from cursor zero,
                   leaving the active conversation unchanged. A browse row
                   may request access, check a pending decision or navigate
-                  projects and threads. The host can remember explicit
+                  projects and threads, including choosing a project for
+                  a new Codex thread. The host can remember explicit
                   library approval for a machine across connections.
                   Directory refs and selections expire on disconnect.
                   For ordinary saved chats this records
@@ -4393,7 +4396,8 @@ components:
         id:
           type: integer
           description: >
-            Asks for a blank conversation; answered chat.result ok
+            Asks for a blank NOW conversation and returns the roster
+            to saved chats from any directory. Answered chat.result ok
             when discarded, ok:false busy while a turn streams
             (cancel first). Reconnecting resets implicitly — this
             message exists so a person keeps the link.

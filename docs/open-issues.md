@@ -7,6 +7,20 @@ search:
 
 # Open issues
 
+## Codex directory and Desktop handoff (2026-12-24)
+
+New NOW Chat clears the Codex directory even when no thread was
+selected. New Codex thread in either directory offers projects with a
+single usable root. The first send retains its reference and leaves a
+fresh draft action. Wire tests cover returning home, continuing the
+created thread and a directory exceeding one roster frame.
+
+The Desktop handoff choice lasts for the open thread on its current
+connection. A denial is never remembered. Reopening after leaving or
+resuming locally requires another decision on the next handoff.
+Command approvals remain independent. Repeated handoff on the
+physical PowerBook still needs verification.
+
 ## Guest-initiated tool use (2026-12-24)
 
 A PowerPC emulator running Mac OS 9.1 exercised both paths with a live

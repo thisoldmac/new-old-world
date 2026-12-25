@@ -153,7 +153,7 @@ final class ChatWireService: ObservableObject {
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
         handle(.activity(target.newProject == nil ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
-        let review = CodexReview(request: request.id) { [weak self, weak asker] status in
+        let review = CodexReview(request: request.id, desktop: grant.desktopChoice) { [weak self, weak asker] status in
             guard self?.handoff === grant, grant.selection == target,
                   self?.active[key]?.requestID == request.id else { return }
             asker?.send(.chatStatus(status))
@@ -672,7 +672,7 @@ final class ChatWireService: ObservableObject {
                 message: "Cancel the streaming answer first")))
             return
         }
-        if opened == key { _ = handoff?.select(nil) }
+        if handoff?.key == key { handoff?.resetToChats() }
         conversations[key] = []
         /* A blank page is now a NEW CHAT rather than an erasure: the
            one it replaces is on disk and listed a moment later. It
@@ -966,7 +966,10 @@ final class ChatWireService: ObservableObject {
         let grant = handoff.flatMap { $0.key == key ? $0 : nil }
         let offset = max(0, request.cursor ?? 0)
         if let listing = grant?.listing {
-            asker.send(.chatRoster(ChatRoster(id: request.id, chats: listing, more: false)))
+            let start = min(offset, listing.count)
+            let end = min(start + Self.rosterRows, listing.count)
+            asker.send(.chatRoster(ChatRoster(id: request.id, chats: Array(listing[start..<end]),
+                                                more: end < listing.count)))
             return
         }
         var pinned = grant?.home ?? []

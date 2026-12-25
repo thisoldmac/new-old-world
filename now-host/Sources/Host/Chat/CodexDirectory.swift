@@ -51,6 +51,7 @@ struct CodexDirectory: Sendable {
         }
     }
     static let limit = 9
+    var choosingRoot = false
     let isProjects: Bool
     let project: CodexProject?
     private var primary = Feed()

@@ -14,15 +14,32 @@ enum CodexMode: String, Sendable {
 /// Decisions belong to one live turn, including while it is parked.
 @MainActor
 final class CodexReview {
+    // The library replaces this reference on selection changes. A parked
+    // turn can never grant handoff for the newly selected conversation.
+    final class DesktopChoice { var allowed = false }
+    private let desktop: DesktopChoice
     private let deliver: (ChatStatus) -> Void
     private let request: Int
     private var pending: ChatStatus?
     private var reply: CheckedContinuation<Bool, Never>?
     private var stopped = false
 
-    init(request: Int, deliver: @escaping (ChatStatus) -> Void) {
+    init(request: Int, desktop: DesktopChoice = DesktopChoice(),
+         deliver: @escaping (ChatStatus) -> Void) {
+        self.desktop = desktop
         self.request = request
         self.deliver = deliver
+    }
+
+    func askDesktop() async -> Bool {
+        guard !stopped else { return false }
+        if desktop.allowed { return true }
+        desktop.allowed = await ask("Desktop model & access for this open chat?")
+        return desktop.allowed
+    }
+
+    func resumedLocally() {
+        desktop.allowed = false
     }
 
     func ask(_ detail: String) async -> Bool {
