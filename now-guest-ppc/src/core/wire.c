@@ -3557,6 +3557,38 @@ static int chat_ask_begin(const char *json, int kind, char *err, long cap)
     return 0;
 }
 
+int now_wire_chat_sidebar(long cursor, const char *scope, const char *query,
+                          const char *toggle, short width, Boolean hidden,
+                          char *err, long cap)
+{
+    char extra[96] = "", escaped[64];
+    if (encode_chat_prompt(query, err, cap)) return -1;
+    now_json_escape(toggle, escaped, sizeof escaped);
+    if (strcmp(scope, "restore"))
+        snprintf(extra, sizeof extra, ",\"width\":%d,\"collapsed\":%s",
+                 (int)width, hidden ? "true" : "false");
+    ++g.offer_seq;
+    snprintf(g_chat_frame, sizeof g_chat_frame,
+             "{\"type\":\"chat.chats\",\"id\":%ld,\"cursor\":%ld,\"navigator\":\"%s\","
+             "\"query\":\"%s\",\"toggle\":\"%s\"%s}",
+             g.offer_seq, cursor, scope, g_chat_escaped_prompt, escaped, extra);
+    return chat_ask_begin(g_chat_frame, kChatAnswerRoster, err, cap);
+}
+
+int now_wire_chat_manage(const char *ref, const char *action, const char *name,
+                         char *err, long cap)
+{
+    char escaped[64];
+    if (encode_chat_prompt(name, err, cap)) return -1;
+    now_json_escape(ref, escaped, sizeof escaped);
+    ++g.offer_seq;
+    snprintf(g_chat_frame, sizeof g_chat_frame,
+             "{\"type\":\"chat.open\",\"id\":%ld,\"ref\":\"%s\",\"action\":\"%s\",\"name\":\"%s\"}",
+             g.offer_seq, escaped, action, g_chat_escaped_prompt);
+    g_open_directory = true;
+    return chat_ask_begin(g_chat_frame, kChatAnswerSwitch, err, cap);
+}
+
 int now_wire_chat_chats(long cursor, char *err, long cap)
 {
     char json[96];
@@ -3895,6 +3927,11 @@ static void chat_result_answer(const char *reply)
             }
         }
         chat_note(kChatAnswerSwitch, reply);
+        return;
+    }
+    if (g_chatask.pending && g_chatask.kind == kChatAnswerRoster && id == g_chatask.id) {
+        g_chatask.pending = false;
+        chat_note(kChatAnswerRoster, reply);
         return;
     }
     /* Queue mutation normally answers chat.queued, but a host refusal uses

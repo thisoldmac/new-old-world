@@ -281,6 +281,20 @@ static void test_transcript_streams_and_rolls(void)
    which is the one thing a parser test must not invent - these are the
    shapes ChatServingTests asserts on the other side. */
 
+static void test_structured_roster(void)
+{
+    ChatRosterRow rows[2];
+    const char *reply = "{\"chats\":[{\"ref\":\"folder\",\"origin\":\"browse\","
+        "\"label\":\"Project\",\"role\":\"project\",\"expanded\":true,\"draft\":\"d\"},"
+        "{\"ref\":\"task\",\"origin\":\"codex\",\"label\":\"Title\",\"role\":\"thread\","
+        "\"parent\":\"folder\",\"activity\":\"approval\",\"pinned\":false}]}";
+    assert(chat_parse_roster(reply, rows, 2, NULL) == 2);
+    assert(!strcmp(rows[0].role, "project") && rows[0].expanded);
+    assert(!strcmp(rows[0].draft, "d") && rows[0].pinned == -1);
+    assert(!strcmp(rows[1].role, "thread") && !strcmp(rows[1].parent, rows[0].ref));
+    assert(!strcmp(rows[1].activity, "approval") && rows[1].pinned == 0);
+}
+
 static void test_roster_rows_carry_origin_and_never_transcript_text(void)
 {
     const char *reply =
@@ -602,6 +616,7 @@ int main(void)
     test_feed_is_chunk_safe_across_word_boundaries();
     test_feed_wraps_at_spaces_and_hard_breaks_long_words();
     test_transcript_streams_and_rolls();
+    test_structured_roster();
     test_roster_rows_carry_origin_and_never_transcript_text();
     test_a_row_with_no_origin_is_not_claimed_as_local();
     test_projects_carry_their_home();

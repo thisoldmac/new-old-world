@@ -52,11 +52,13 @@ enum {
    it for the native test. The Workshop rail's spec, one page down. */
 typedef struct ChatLayoutSpec {
     Boolean codex;
+    short sidebar_width;
     Boolean sidebar_shown;            /* the saved-chats list is open */
     int prompt_lines;                 /* TE line count, clamped here */
 } ChatLayoutSpec;
 
 typedef struct ChatLayoutRects {
+    Rect harness;
     Rect new_button;
     Rect more_button;                /* flips the composer toolbar */
     Rect provider_popup;

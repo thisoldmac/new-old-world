@@ -20,6 +20,7 @@ final class CodexReview {
     private let desktop: DesktopChoice
     private let deliver: (ChatStatus) -> Void
     private let request: Int
+    var awaitingDecision: Bool { pending != nil }
     private var pending: ChatStatus?
     private var reply: CheckedContinuation<Bool, Never>?
     private var stopped = false

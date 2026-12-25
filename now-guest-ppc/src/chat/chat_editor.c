@@ -33,6 +33,14 @@ static void restore(TEHandle te, const Draft *d)
     TESetSelect(d->start, d->end, te);
 }
 
+Boolean chat_editor_has_draft(const char *ref)
+{
+    int i;
+    for (i = 0; i < 12; ++i)
+        if (*ref && !strcmp(saved[i].ref, ref) && saved[i].draft.length) return true;
+    return false;
+}
+
 void chat_editor_reset(void)
 {
     memset(saved, 0, sizeof saved);

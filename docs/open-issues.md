@@ -7,6 +7,29 @@ search:
 
 # Open issues
 
+## Project navigator (2026-12-24)
+
+The PowerPC Chat page has separate Codex and NOW Chat views. In Codex,
+expand a folder and choose New Chat to start there. Option-click a
+project for a direct draft. Control-click a thread for actions.
+Command-F searches the library by title and project name. Escape returns
+to the tree. Command-K finds text in the conversation. Tab focuses
+the list, where a typed prefix, arrow keys and Return navigate.
+
+The host reads local Codex projects and the Pinned section through the
+stock app-server. For older threads, an optional read-only lookup in
+Desktop settings translates existing local project assignments. This
+layout is private to Desktop and may change. If the lookup is unavailable,
+only an unambiguous root can supply missing membership. Recent and search
+still include threads without a known project. ChatGPT-only pins and
+projects are outside the local Codex library. New threads require one
+usable project root. The console retains its existing directory calls.
+
+The PowerPC emulator rendered native disclosure triangles, nested
+folders, selection and paging. The host directory check is opt-in
+through NOW_CODEX_DIRECTORY_QA. Hardware behavior and changes to real
+thread metadata still need verification.
+
 ## Active conversation controls (2026-12-24)
 
 A rejoined Codex turn returns a recent transcript with the next stream
@@ -24,8 +47,7 @@ remain unverified.
 
 ## Codex directory and Desktop handoff (2026-12-24)
 
-New NOW Chat clears the Codex directory even when no thread was
-selected. New Codex thread in either directory offers projects with a
+The legacy directory flow offers projects with a
 single usable root. The first send retains its reference and leaves a
 fresh draft action. Wire tests cover returning home, continuing the
 created thread and a directory exceeding one roster frame.

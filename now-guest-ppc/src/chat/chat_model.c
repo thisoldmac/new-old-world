@@ -119,7 +119,7 @@ int chat_parse_roster(const char *reply, ChatRosterRow *rows, int max,
                       int *more)
 {
     const char *p;
-    char object[512];
+    char object[1280];
     int count = 0;
 
     if (more != NULL) {
@@ -159,6 +159,13 @@ int chat_parse_roster(const char *reply, ChatRosterRow *rows, int max,
                              sizeof row->project);
         now_json_find_text(object, "detail", row->detail,
                            sizeof row->detail);
+        now_json_find_string(object, "role", row->role, sizeof row->role);
+        now_json_find_string(object, "parent", row->parent, sizeof row->parent);
+        now_json_find_string(object, "draft", row->draft, sizeof row->draft);
+        now_json_find_string(object, "activity", row->activity, sizeof row->activity);
+        now_json_find_text(object, "title", row->title, sizeof row->title);
+        row->expanded = now_json_find_bool(object, "expanded", 0);
+        row->pinned = now_json_find_bool(object, "pinned", -1);
         row->current = now_json_find_bool(object, "current", 0) == 1;
         ++count;
     }

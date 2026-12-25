@@ -821,6 +821,11 @@ enum ChatMode: String, Codable, Equatable, Sendable, CaseIterable {
 
 struct ChatChats: Codable, Equatable, Sendable {
     var id: Int
+    var navigator: String?
+    var query: String?
+    var toggle: String?
+    var width: Int?
+    var collapsed: Bool?
     var cursor: Int? = nil
 }
 
@@ -837,6 +842,13 @@ struct ChatRosterRow: Codable, Equatable, Sendable, Identifiable {
     var project: String? = nil
     var detail: String? = nil
     var current: Bool? = nil
+    var role: String?
+    var parent: String?
+    var expanded: Bool?
+    var draft: String?
+    var activity: String?
+    var pinned: Bool?
+    var title: String?
 
     var id: String { ref }
 }
@@ -845,10 +857,15 @@ struct ChatRoster: Codable, Equatable, Sendable {
     var id: Int
     var chats: [ChatRosterRow]
     var more: Bool
+    var navigator: String?
+    var width: Int?
+    var collapsed: Bool?
 }
 
 struct ChatOpen: Codable, Equatable, Sendable {
     var id: Int
+    var action: String?
+    var name: String?
     var ref: String
     var background: Bool? = nil
 }

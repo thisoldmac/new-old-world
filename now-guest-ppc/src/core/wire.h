@@ -531,6 +531,11 @@ int now_wire_chat_reset(char *err, long cap);
    the answer says there is no more. Nothing here transfers a
    transcript except now_wire_chat_history, and that one page at a
    time from the END. */
+int now_wire_chat_sidebar(long cursor, const char *scope, const char *query,
+                          const char *toggle, short width, Boolean hidden,
+                          char *err, long cap);
+int now_wire_chat_manage(const char *ref, const char *action, const char *name,
+                         char *err, long cap);
 int now_wire_chat_chats(long cursor, char *err, long cap);
 int now_wire_chat_switch(const char *ref, Boolean directory, char *err, long cap);
 int now_wire_chat_open(const char *ref, char *err, long cap);

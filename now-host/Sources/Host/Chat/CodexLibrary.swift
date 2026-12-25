@@ -5,6 +5,33 @@ import Foundation
 @MainActor
 final class CodexLibrary {
     let key: GuestKey
+    let sidebar = CodexSidebar()
+
+    func sidebarToken(_ identity: String) -> String {
+        if let token = tokens[identity] { return token }
+        let token = mint()
+        tokens[identity] = token
+        return token
+    }
+
+    func sidebarRow(_ project: CodexProject) -> ChatRosterRow {
+        let ref = sidebarToken("project:" + project.id)
+        var row = ChatRosterRow(ref: ref, label: ChatWireText.label(project.name), origin: "browse", role: "project")
+        if let root = project.draftRoot {
+            let draft = sidebarToken("draft:" + project.id)
+            if archives[draft]?.newProject != project.id {
+                archives[draft] = CodexTarget(id: UUID().uuidString, cwd: root, newProject: project.id)
+            }
+            row.draft = draft
+        }
+        return row
+    }
+
+    func register(_ target: CodexTarget) -> String {
+        let ref = sidebarToken(target.id)
+        archives[ref] = target
+        return ref
+    }
     private(set) var selection: CodexTarget?
     private(set) var desktopChoice = CodexReview.DesktopChoice()
     private var directory: [ChatRosterRow]?
@@ -170,6 +197,7 @@ final class CodexLibrary {
     func materialize(_ draft: CodexTarget, as thread: CodexTarget, ref: String, prompt: String) {
         guard draft.newProject != nil, draft.cwd == thread.cwd else { return }
         tokens[thread.id] = ref
+        if let project = draft.newProject { tokens["draft:" + project] = nil }
         if selection == draft { selection = thread }
         guard archives[ref] == draft else { return }
         archives[ref] = thread

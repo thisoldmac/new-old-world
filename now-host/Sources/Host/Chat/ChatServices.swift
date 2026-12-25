@@ -166,7 +166,10 @@ final class ChatWireService: ObservableObject {
             var created: CodexTarget?
             var ok = false
             defer {
-                if ok { grant.remember(replay.rows, for: target) }
+                if ok {
+                    grant.remember(replay.rows, for: target)
+                    grant.sidebar.failed.remove(target.id)
+                } else if !Task.isCancelled { grant.sidebar.failed.insert(target.id) }
                 if let created {
                     grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
                 }
@@ -1005,16 +1008,38 @@ final class ChatWireService: ObservableObject {
     private func serveChats(_ request: ChatChats, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
-        guard let all = try? store.list() else {
-            asker.send(.chatResult(ChatResult(
-                id: request.id, ok: false, code: "provider-error",
-                message: "The saved chats could not be read")))
-            return
-        }
         attachLibrary(key)
         let grant = handoff.flatMap { $0.key == key ? $0 : nil }
         let offset = max(0, request.cursor ?? 0)
-        if let listing = grant?.listing {
+        let setting = "Chat.navigator." + key.machine.slug
+        if let mode = request.navigator, offset == 0 {
+            if mode == "codex" || mode == "now" { permissions?.set(mode, forKey: setting) }
+            if let width = request.width { permissions?.set(min(320, max(150, width)), forKey: setting + ".width") }
+            if let hidden = request.collapsed { permissions?.set(hidden, forKey: setting + ".hidden") }
+        }
+        let scope = request.navigator == "restore" ? permissions?.string(forKey: setting) ?? "codex" : request.navigator
+        let width = permissions?.object(forKey: setting + ".width") as? Int
+        let collapsed = permissions?.object(forKey: setting + ".hidden") as? Bool
+        if scope == "codex", let grant {
+            Task {
+                do {
+                    var page = try await grant.sidebar.page(request, library: grant, reader: reader,
+                        defaults: permissions) { [self] id in
+                        guard let job = jobs[id] else { return nil }
+                        return job.review.awaitingDecision ? "approval" : "running"
+                    }
+                    guard handoff === grant else { throw CodexTarget.unavailable }
+                    page.width = width
+                    page.collapsed = collapsed
+                    asker.send(.chatRoster(page))
+                } catch {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error",
+                        message: "Could not load the Codex sidebar")))
+                }
+            }
+            return
+        }
+        if scope == nil, let listing = grant?.listing {
             let start = min(offset, listing.count)
             let end = min(start + Self.rosterRows, listing.count)
             asker.send(.chatRoster(ChatRoster(id: request.id, chats: Array(listing[start..<end]),
@@ -1027,6 +1052,24 @@ final class ChatWireService: ObservableObject {
             let label = deniedAccess.contains(key) ? "Codex denied - Retry" : "Request Codex access..."
             pinned = [ChatRosterRow(ref: waiting ? "check" : "access",
                 label: waiting ? "Check host approval..." : label, origin: "browse")]
+        }
+        if scope == "codex" {
+            if pinned.isEmpty {
+                pinned = [ChatRosterRow(ref: "empty", label: "Codex unavailable", origin: "browse", role: "empty")]
+            }
+            asker.send(.chatRoster(ChatRoster(id: request.id, chats: pinned, more: false, navigator: "codex")))
+            return
+        }
+        guard let savedChats = try? store.list() else {
+            asker.send(.chatResult(ChatResult(
+                id: request.id, ok: false, code: "provider-error",
+                message: "The saved chats could not be read")))
+            return
+        }
+        if scope != nil { pinned = [] }
+        let all = savedChats.filter { summary in
+            guard let query = request.query, !query.isEmpty else { return true }
+            return summary.title.localizedCaseInsensitiveContains(query)
         }
         var rows = offset == 0 ? pinned : []
         let start = min(max(0, offset - pinned.count), all.count)
@@ -1049,12 +1092,27 @@ final class ChatWireService: ObservableObject {
         }
         asker.send(.chatRoster(ChatRoster(
             id: request.id, chats: Array(rows),
-            more: start + page.count < all.count)))
+            more: start + page.count < all.count, navigator: scope == nil ? nil : "now",
+            width: width, collapsed: collapsed)))
     }
 
     private func serveOpen(_ request: ChatOpen, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if request.action != nil {
+            Task {
+                do {
+                    guard let grant = handoff, grant.key == key, let target = grant.resolve(request.ref),
+                          jobs[target.id] == nil, target.newProject == nil else { throw CodexTarget.unavailable }
+                    try await grant.sidebar.manage(request, target: target, reader: reader)
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                } catch {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error",
+                        message: "Unable to change this thread")))
+                }
+            }
+            return
+        }
         if requestAccess != nil, ["access", "check"].contains(request.ref) {
             if request.ref == "access" { requestLibrary(key, name: asker.guestName) }
             asker.send(.chatResult(ChatResult(id: request.id, ok: true)))

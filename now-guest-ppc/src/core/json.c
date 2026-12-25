@@ -13,17 +13,14 @@ const char *now_json_value(const char *json, const char *key)
         return NULL;
     }
     snprintf(pattern, sizeof pattern, "\"%s\"", key);
-    p = strstr(json, pattern);
-    if (p == NULL) {
-        return NULL;
-    }
-    p += strlen(pattern);
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
-        ++p;
-    }
-    if (*p != ':') {
-        return NULL;
-    }
+    /* A string value can precede a key with the same spelling. */
+    p = json;
+    do {
+        p = strstr(p, pattern);
+        if (p == NULL) return NULL;
+        p += strlen(pattern);
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    } while (*p != ':');
     ++p;
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
         ++p;

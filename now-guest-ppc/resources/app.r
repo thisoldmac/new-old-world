@@ -386,6 +386,18 @@ resource 'DITL' (302) {
 /* The Chat page's New Project editor: a name and where the project is
    authoritative. Same Dialog Manager idiom as 301/302 - the modal loop
    pumps the wire. */
+resource 'DLOG' (304) {
+    {140, 150, 226, 494}, movableDBoxProc, invisible, noGoAway,
+    0, 304, "Rename Thread", centerMainScreen
+};
+resource 'DITL' (304) {
+    {
+        {50, 250, 70, 328}, Button { enabled, "Rename" };
+        {50, 164, 70, 238}, Button { enabled, "Cancel" };
+        {16, 16, 34, 328}, EditText { enabled, "" }
+    }
+};
+
 resource 'DLOG' (303) {
     {140, 150, 316, 470}, movableDBoxProc, invisible, noGoAway,
     0, 303, "New Project", centerMainScreen
@@ -506,6 +518,14 @@ resource 'MENU' (137) {
     137, textMenuProc, allEnabled, enabled, "Models",
     {
         "(ask Other Mac)", noIcon, noKey, noMark, plain
+    }
+};
+
+resource 'MENU' (147) {
+    147, textMenuProc, allEnabled, enabled, "Harness",
+    {
+        "Codex", noIcon, noKey, noMark, plain;
+        "NOW Chat", noIcon, noKey, noMark, plain
     }
 };
 

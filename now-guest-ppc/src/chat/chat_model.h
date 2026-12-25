@@ -61,7 +61,7 @@ int chat_efforts(const ChatModelRow *model, char levels[][16], int cap);
 enum {
     kChatRosterRows = 12,             /* the roster answer's maxItems */
     kChatHistoryRows = 24,            /* one history page's maxItems */
-    kChatMaxChats = 60,               /* accumulated across pages */
+    kChatMaxChats = 224,               /* accumulated across pages */
     kChatMaxProjects = 24,
     kChatMaxSkills = 12               /* the skillroster's maxItems */
 };
@@ -72,6 +72,9 @@ typedef struct {
     char origin[8];                   /* "guest" | "host" - where typed */
     char project[kChatRefMax + 1];    /* empty when the chat is loose */
     char detail[48];                  /* "3 turns - 18 Aug", display only */
+    char role[10], parent[9], draft[9], activity[10], title[81];
+    Boolean expanded;
+    int pinned;
     Boolean current;                  /* the conversation this link is on */
 } ChatRosterRow;
 

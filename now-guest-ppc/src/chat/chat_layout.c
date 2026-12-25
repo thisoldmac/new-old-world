@@ -21,6 +21,7 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
     short input_h;
     short y;
     short pane_left;
+    short preferred_width = spec ? spec->sidebar_width : 0;
     int history = spec && spec->codex;
     int prompt_lines = spec != NULL ? spec->prompt_lines : 1;
     int sidebar_shown = (spec == NULL || spec->sidebar_shown)
@@ -42,6 +43,11 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
                     ? (right - left >= 740 ? 214 : right - left >= 620 ? 176
                        : kChatSidebarWidth) : kChatNewButtonWidth)
                     + kChatRowGap);
+    if (sidebar_shown && preferred_width >= 150) {
+        short max = right - left - 416;
+        if (max < 150) max = 150;
+        pane_left = left + (preferred_width > max ? max : preferred_width) + kChatRowGap;
+    }
     {
         short toggle = sidebar_shown ? pane_left - kChatRowGap - kChatToggleWidth
                                      : pane_left;
@@ -92,6 +98,7 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
        every one of its rects is EMPTY rather than off-screen: a draw or
        a hit test that reads a stale slot then lands nowhere, which is
        the failure that shows up as a click doing something invisible. */
+    set_rect(&out->harness, 0, 0, 0, 0);
     out->sidebar.left = 0;
     out->sidebar.top = 0;
     out->sidebar.right = 0;
@@ -107,6 +114,8 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
         short list_bottom = bottom;
         int fits;
 
+        set_rect(&out->harness, left, y, pane_left - kChatRowGap, y + kChatTopRowHeight);
+        y += kChatTopRowHeight + kChatRowGap;
         set_rect(&out->sidebar, left, y, pane_left - kChatRowGap, list_bottom);
         /* One row of inset at each end, so the frame is not a row's
            top pixel — the rail's own arithmetic. */
@@ -127,6 +136,7 @@ void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
         }
     }
 
+    y = top + kChatTopRowHeight + kChatRowGap;
     /* The transcript takes what remains, scrollbar flush right. The
        classic inset: the bar overlaps the pane frame by one pixel. */
     set_rect(&out->transcript, pane_left, y,

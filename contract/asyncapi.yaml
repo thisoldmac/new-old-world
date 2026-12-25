@@ -4093,6 +4093,13 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.chats }
+        navigator:
+          enum: [restore, now, codex]
+          description: Request a structured sidebar. Absence preserves the console directory.
+        query: { type: string, maxLength: 80, description: Search titles and project names. }
+        toggle: { type: string, maxLength: 8, description: Toggle a group or advance its child page once at cursor zero. }
+        width: { type: integer, minimum: 150, maximum: 320 }
+        collapsed: { type: boolean }
         id: { type: integer }
         cursor:
           type: integer
@@ -4111,6 +4118,9 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.roster }
+        navigator: { enum: [now, codex] }
+        width: { type: integer, minimum: 150, maximum: 320 }
+        collapsed: { type: boolean }
         id: { type: integer, description: Echoes the chat.chats id. }
         chats:
           type: array
@@ -4124,6 +4134,13 @@ components:
             required: [ref, label, origin]
             additionalProperties: false
             properties:
+              role: { enum: [section, project, thread, more, empty] }
+              parent: { type: string, maxLength: 8, description: Container ref in this snapshot. }
+              expanded: { type: boolean }
+              draft: { type: string, maxLength: 8, description: Open this ref to start in the project. }
+              activity: { enum: [running, approval, unread, failed] }
+              pinned: { type: boolean }
+              title: { type: string, maxLength: 80, description: Full display title before pixel truncation. }
               ref:
                 type: string
                 maxLength: 8
@@ -4164,8 +4181,9 @@ components:
                 type: string
                 maxLength: 8
                 description: >
-                  The chat.projects ref of the project this chat is
-                  filed under. Absent means a loose chat.
+                  The chat.projects ref for a saved NOW chat, or the
+                  sidebar folder ref for a Codex thread. Missing when
+                  the project is absent or cannot be resolved.
               detail:
                 type: string
                 description: >
@@ -4187,6 +4205,10 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.open }
+        action:
+          enum: [pin, unpin, archive, rename]
+          description: Manage a visible authorized Codex thread without changing selection. Omit for ordinary opens.
+        name: { type: string, maxLength: 80, description: New title for rename only. }
         id: { type: integer }
         background:
           type: boolean

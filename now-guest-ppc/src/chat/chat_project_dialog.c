@@ -132,3 +132,23 @@ Boolean now_chat_project_new(char *name, long name_cap,
     SetPort(saved_port);
     return created;
 }
+
+Boolean chat_rename_thread(char *title, long cap)
+{
+    DialogRef dialog;
+    GrafPtr port;
+    short hit = 0;
+    GetPort(&port);
+    dialog = GetNewDialog(304, NULL, (WindowRef)-1);
+    if (dialog == NULL) return false;
+    SetDialogDefaultItem(dialog, 1);
+    SetDialogCancelItem(dialog, 2);
+    set_field(dialog, 3, title);
+    SelectDialogItemText(dialog, 3, 0, 32767);
+    ShowWindow(GetDialogWindow(dialog));
+    while (hit != 1 && hit != 2) ModalDialog(now_pump_modal_filter(), &hit);
+    if (hit == 1) get_field(dialog, 3, title, cap);
+    now_control_dispose_dialog(dialog);
+    SetPort(port);
+    return hit == 1 && *title;
+}

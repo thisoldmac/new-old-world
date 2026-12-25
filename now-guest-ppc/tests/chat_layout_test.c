@@ -23,11 +23,14 @@ static void inside(const Rect *r, const Rect *body)
     assert(r->left < r->right && r->top < r->bottom);
 }
 
+static short preferred_width;
+
 static ChatLayoutSpec spec_of(int prompt_lines, int sidebar_shown)
 {
     ChatLayoutSpec spec;
 
     spec.codex = 0;
+    spec.sidebar_width = preferred_width;
     spec.sidebar_shown = (Boolean)sidebar_shown;
     spec.prompt_lines = prompt_lines;
     return spec;
@@ -50,6 +53,11 @@ static void check_lines(const Rect *body, int prompt_lines)
         assert(r.input.left == r.transcript.left);
         assert(r.input.left == r.more_button.left);
         assert(r.sidebar.bottom == r.send_button.bottom);
+        inside(&r.harness, body);
+        no_overlap(&r.harness, &r.new_button);
+        no_overlap(&r.harness, &r.sidebar);
+        no_overlap(&r.harness, &r.transcript);
+        assert(r.harness.top == r.transcript.top);
         no_overlap(&r.input, &r.sidebar);
     }
     inside(&r.provider_popup, body);
@@ -277,6 +285,14 @@ int main(void)
         body.right = body.left + width;
         check_lines(&body, 1);
         check_lines(&body, kChatPromptMaxLines);
+    }
+    for (int preferred = 150; preferred <= 320; preferred += 10) {
+        preferred_width = preferred;
+        for (int width = 580; width <= 1000; width += 10) {
+            body.right = body.left + width;
+            check_lines(&body, 1);
+            check_lines(&body, kChatPromptMaxLines);
+        }
     }
     puts("chat_layout_test: all passed");
     return 0;

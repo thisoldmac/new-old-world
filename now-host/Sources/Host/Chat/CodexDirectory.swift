@@ -24,6 +24,10 @@ struct CodexDirectory: Sendable {
         let projectId: String?
         let name: String?
         let preview: String?
+        struct Section: Decodable { let id: String }
+        struct Status: Decodable { let type: String }
+        var section: Section?
+        var status: Status?
     }
     struct Page<Row: Decodable & Sendable>: Decodable, Sendable {
         let data: [Row]
