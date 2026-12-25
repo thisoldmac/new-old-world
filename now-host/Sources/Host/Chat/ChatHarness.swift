@@ -17,8 +17,9 @@ enum ChatHarnessEvent: Sendable {
     /// carries no ok/failed half, because this harness did not run it
     /// and will not pretend to know how it went.
     case activity(String)
-    case toolStarted(name: String)
-    case toolFinished(name: String, ok: Bool)
+    case toolStarted(callID: String, name: String, argumentsJSON: String)
+    case toolFinished(callID: String, text: String, imagePNG: Data?,
+                      isError: Bool)
     /// The model loaded a skill itself (`chat_load_skill`). The caller
     /// records it so later turns of the same conversation carry the
     /// body in their system prompt; THIS turn already read it as the
@@ -179,19 +180,9 @@ actor ChatHarness {
            beeps" got a model with no project tools and an honest
            apology. The catalog is the surface; a keyword is not a
            capability check. */
-        var tools = reach.suppliesDescriptors
-            ? ChatToolRendering.descriptors(registry: projections, mode: mode)
-            : []
-        /* Skills are self-service on every turn that has hands at all:
-           the loaded ones already ride the system prompt, so the tool
-           offers only what is not yet loaded. */
-        if reach.suppliesDescriptors,
-           let loader = Self.loadSkillDescriptor(
-               names: skills.names.filter { !loadedSkills.contains($0) }) {
-            tools.append(loader)
-        }
-        let dispatch = HostProjectionDispatch(
-            face: .chat, registry: projections, audit: audit)
+        let session = reach.suppliesDescriptors ? toolSession(
+            selector: selector, mode: mode, loadedSkills: loadedSkills,
+            client: client, events: events) : nil
 
         var working = transcript
         var appended: [ChatTurn] = []
@@ -202,16 +193,16 @@ actor ChatHarness {
             do {
                 let stream = provider.stream(ChatCompletionRequest(
                     model: modelID, system: system, turns: working,
-                    tools: tools, maxTokens: maxTokens,
+                    tools: session?.descriptors ?? [], maxTokens: maxTokens,
                     workspaceSubdirectory: project.map {
                         Self.workspaceSubdirectory(for: $0.name)
-                    }))
+                    }, toolSession: session))
                 for try await event in stream {
                     switch event {
                     case .textDelta(let part):
                         text += part
                         events(.delta(part))
-                    case .activity(let line):
+                    case .activity(let line), .workSummary(let line, _):
                         events(.activity(line))
                     case .finished(let f):
                         finish = f
@@ -260,25 +251,12 @@ actor ChatHarness {
                             appended: appended)))
                         return
                     }
-                    events(.toolStarted(name: call.name))
-                    if call.name == Self.loadSkillToolName {
-                        let (result, loaded) = loadSkill(call)
-                        if let loaded {
-                            events(.skillLoaded(name: loaded))
-                        }
-                        events(.toolFinished(name: call.name,
-                                             ok: loaded != nil))
-                        results.append(result)
-                        continue
+                    guard let session else {
+                        events(.finished(ChatChatOutcome(ok: false, code: "provider-error",
+                            message: "Tools unavailable", appended: appended)))
+                        return
                     }
-                    let result = await invoke(
-                        call, dispatch: dispatch, selector: selector,
-                        through: client)
-                    if case .toolResult(_, _, _, let isError) = result {
-                        log(.info,
-                            "tool \(call.name): \(isError ? "declined" : "answered")")
-                        events(.toolFinished(name: call.name, ok: !isError))
-                    }
+                    let result = await session.respond(to: call)
                     results.append(result)
                 }
                 let toolTurn = ChatTurn(role: .tool, content: results)
@@ -385,6 +363,28 @@ actor ChatHarness {
                 \(skill.body)
                 """,
             imagePNG: nil, isError: false), skill.name)
+    }
+
+    func toolSession(
+        selector: String?, mode: ChatMode, loadedSkills: [String] = [],
+        client supplied: AgentIntegrationClient? = nil,
+        events: @escaping @Sendable (ChatHarnessEvent) -> Void
+    ) -> ChatToolSession {
+        let client = supplied ?? makeClient(selector)
+        var tools = ChatToolRendering.descriptors(registry: projections, mode: mode)
+        if let loader = Self.loadSkillDescriptor(
+            names: skills.names.filter { !loadedSkills.contains($0) }) {
+            tools.append(loader)
+        }
+        let dispatch = HostProjectionDispatch(face: .chat, registry: projections, audit: audit)
+        return ChatToolSession(descriptors: tools, events: events) { [self] call in
+            if call.name == Self.loadSkillToolName {
+                let (result, loaded) = await loadSkill(call)
+                if let loaded { events(.skillLoaded(name: loaded)) }
+                return result
+            }
+            return await invoke(call, dispatch: dispatch, selector: selector, through: client)
+        }
     }
 
     private func invoke(

@@ -82,9 +82,14 @@ ordered(install, "move_old_to_trash(&old", "FSpRename(&replacement",
         "restore_from_trash(&old")
 assert "FSpExchangeFiles" not in install
 
-# The update callback never quits or relaunches the running application. It
-# reports the required human action on the existing connection instead.
-assert "now_update_relaunch" not in main
+# Only the normal teardown path can launch the canonical replacement.
+ordered(main, "now_update_relaunch_pending()", "conn_shutdown();",
+        "workshop_close(true)", "now_update_relaunch();")
+ordered(install, 'replace_to_trash(staged, &current, "application"',
+        "if (relaunch)", "g_relaunch_spec = current;")
+assert 'now_json_find_bool(request_json, "relaunch", 0)' in commands
+assert 'relaunch && (component != kNowUpdateApplication || !allow_unsigned)' in wire
+assert "LaunchApplication(" not in wire
 assert '"relaunch-required"' in wire
 assert "g_update.relaunch_required = true;" in wire
 assert "now_wire_update_relaunch_required()" in connection

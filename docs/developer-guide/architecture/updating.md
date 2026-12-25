@@ -33,7 +33,12 @@ sequenceDiagram
   G->>D: Move old item to Trash; put replacement at canonical path
   G->>H: update.result
   alt application
-    G->>G: Stay connected and report quit/relaunch required
+    alt Install and Relaunch selected
+      G->>G: Close normally, launch the canonical replacement
+      G->>H: New hello with the installed build
+    else Manual
+      G->>G: Stay connected until quit
+    end
   else Extension
     G->>G: Report restart required
   end
@@ -42,9 +47,8 @@ sequenceDiagram
 Text equivalent: the host validates its catalog before sending an offer; the
 guest compares exact identity and requests one build; the host transfers that
 MacBinary through the existing file lane; the guest verifies the stream and
-Finder identity before replacing files. It then reports the outcome and tells
-the person either to quit and relaunch the application or to restart before
-the Extension becomes active.
+Finder identity before replacing files. It reports the result before any requested
+application relaunch. Extension activation requires a separate restart.
 
 ## Publication unit
 
@@ -143,8 +147,15 @@ identity: `APPL/NOWo` for the application and `INIT/NOWx` for the Extension.
 - The application receives a collision-free recovery name, moves into that
   volume's Trash, and leaves the canonical pathname free for the verified
   replacement. The old process stays connected from the trashed file long
-  enough to report `relaunch-required`; the person quits it and launches the
-  canonical application again.
+  enough to report the result. Manual installation returns
+  `relaunch-required`. The host offers **Install and Relaunch** only when
+  the guest advertises `hello.updateRelaunch`. It sends `relaunch: true`
+  with the approved application command. The guest can also select relaunch
+  locally. This choice applies to one transfer. On success the guest reports
+  `relaunch`, exits the event loop, closes the connection and disposes of the
+  Workshop before calling `LaunchApplication` on the original pathname.
+  The listening host checks the same machine, a different session and the
+  entire offered build string. A matching version or short prefix is insufficient.
 - The Extension follows the same Trash-first replacement. Activation is never
   claimed until the person restarts the classic Mac. If any filesystem step
   fails, the installer restores the prior canonical name when possible and
@@ -162,11 +173,16 @@ distinguishes exact development builds within that release.
 
 ## Trust boundary
 
-SHA-256 is integrity, not signing. Every generated manifest currently says
-`signed: false`; the guest labels the offer unsigned and requires an explicit
-human confirmation. That confirmation may be the guest Connections button or
-one of the host Connections page's separate application/Extension replacement
-buttons. The latter sends `hostApproved:true`; absent or false remains refused.
+SHA-256 checks integrity. Current manifests report `signed: false`.
+The guest Connections button confirms the install locally. The host may
+send `hostApproved:true` from its Connections buttons or through
+`now_install_and_relaunch` on a Full Access guest. The connector needs
+no additional button press. It can only install and relaunch the validated
+catalog application and leaves the previous copy in Trash. It verifies
+the machine, changed session and complete build ID before reporting success.
+An interrupted call can leave the install running. Check the roster before
+retrying. The connector cannot replace the Extension or supply a path.
+
 This is an application-level authorization on the trusted-LAN wire, not proof
 of who sent a frame: a hostile raw peer can forge it because the protocol is
 plaintext and unauthenticated. A future release-signing design needs a pinned

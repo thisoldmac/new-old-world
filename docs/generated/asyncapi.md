@@ -47,8 +47,8 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 | `guestAnswersDrive` | `send` | `control` | `processResult` |
 | `guestAsksCloud` | `send` | `control` | `cloudServices`, `cloudList`, `cloudDetail`, `cloudGet`, `cloudPreview` |
 | `hostServesCloud` | `receive` | `control` | `cloudReport`, `cloudListing`, `cloudCard`, `cloudRefuse`, `previewBegin`, `previewEnd` |
-| `guestAsksChat` | `send` | `control` | `chatModels`, `chatSend`, `chatCancel`, `chatReset`, `chatChats`, `chatOpen`, `chatHistory`, `chatProjects`, `chatProject`, `chatSkills` |
-| `hostServesChat` | `receive` | `control` | `chatCatalog`, `chatRoster`, `chatTranscript`, `chatProjectRoster`, `chatSkillRoster`, `chatDelta`, `chatStatus`, `chatResult` |
+| `guestAsksChat` | `send` | `control` | `chatModels`, `chatSend`, `chatCancel`, `chatReset`, `chatChats`, `chatOpen`, `chatHistory`, `chatProjects`, `chatProject`, `chatSkills`, `chatQueue` |
+| `hostServesChat` | `receive` | `control` | `chatCatalog`, `chatRoster`, `chatTranscript`, `chatProjectRoster`, `chatSkillRoster`, `chatDelta`, `chatStatus`, `chatQueued`, `chatResult` |
 | `guestAsksWeb` | `send` | `control` | `webRequest`, `webCancel` |
 | `hostServesWeb` | `receive` | `control` | `webResponseBegin`, `webResponseChunk`, `webResponseEnd` |
 | `guestAsksHostSurface` | `send` | `control` | `hostShow` |
@@ -145,6 +145,8 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 | `chatSend` | `chat.send` | `ChatSend` |
 | `chatDelta` | `chat.delta` | `ChatDelta` |
 | `chatStatus` | `chat.status` | `ChatStatus` |
+| `chatQueue` | `chat.queue` | `ChatQueue` |
+| `chatQueued` | `chat.queued` | `ChatQueued` |
 | `chatResult` | `chat.result` | `ChatResult` |
 | `chatCancel` | `chat.cancel` | `ChatCancel` |
 | `chatReset` | `chat.reset` | `—` |
@@ -183,7 +185,7 @@ Commands are a NOW extension under `components.x-commands`. The receiver owns th
 | `development-test` | `productRef` (required) | `development-test` | Executes the closed test plan declared by the Project.ckp that produced the unchanged opaque product. |
 | `development-open` | `projectID` (required) | `development-open` | Optionally locates and launches CodeKitten through the classic Desktop database, then sends the active Project.ckp for one opaque project ID using the standard open-documents Apple Event. |
 | `help` | `topic` | `help` | What commands THIS machine serves, asked of the machine that serves them. |
-| `update` | `component`, `hostApproved` | `update` | Reads the exact application and extension builds the connected host has published. |
+| `update` | `component`, `relaunch`, `hostApproved` | `update` | Reads the exact application and extension builds the connected host has published. |
 | `gestalt` | — | `snapshot`, `cpu`, `memory`, `os`, `network`, `hw`, `notice` | The guest's own account of itself, via the Gestalt Manager. |
 | `romdump` | — | `romdump` | Writes the responder's complete ROM to `New Old World ROM.bin` under its configured Files share. |
 | `ls` | `path` | `ls` | List a folder in the guest's share. |

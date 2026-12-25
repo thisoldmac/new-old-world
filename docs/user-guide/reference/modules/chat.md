@@ -7,9 +7,9 @@ audience: user
 lifecycle: experimental
 authority: [contract/asyncapi.yaml, docs/agent-integration.md]
 module_ids: [chat]
-source_dependencies: [contract/asyncapi.yaml, now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/Chat/ChatStore.swift, now-host/Sources/Host/Chat/ChatWorkspaceLane.swift, now-guest-ppc/src/chat, docs/agent-integration.md]
+source_dependencies: [contract/asyncapi.yaml, now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/Chat/ChatSessionEvent.swift, now-host/Sources/Host/Chat/ChatStore.swift, now-host/Sources/Host/Chat/ChatWorkspaceLane.swift, now-guest-ppc/src/chat, docs/agent-integration.md]
 media_ids: [chat-host, chat-ppc, chat-detail]
-last_verified: 2026-08-18
+last_verified: 2026-12-24
 ---
 
 <!-- now-doc-provenance: generated reviewed=false -->
@@ -69,13 +69,26 @@ Two things to know before turning it on:
 The host owns provider configuration, model catalog, authentication, request
 execution, and typed errors. Provider credentials never cross the classic wire.
 
-Chats are saved on the modern Mac and listed in a sidebar beside the
-conversation. A chat can be renamed, deleted, or filed under a project — a
-folder on disk that may also be associated with a Projects-module project for
-its code. Only the chat you select is read from disk; the sidebar itself holds
-names and dates alone. The files stay on the modern Mac and are never uploaded
-anywhere; they can be READ from the classic machine's own Chat page, which is
-the deliberate 2026-08-18 change described above.
+The macOS workbench keeps each chat's draft, one pending prompt, active turn,
+and transcript independent. Switching chats does not cancel work: the sidebar
+marks chats that are running, queued, failed, or have unseen output, and opening
+one restores its draft and position. Return sends while idle and queues while a
+turn is active; Shift-Return inserts a line break. Stop and Command-period
+cancel the active turn. A queued prompt keeps the model, mode, project, and
+loaded skills selected when it was queued.
+
+The transcript is projected from a durable, replayable event log. User and
+assistant messages remain stable rows while tool calls appear as compact typed
+activity with pending, running, completed, failed, denied, or interrupted
+state. Streaming text is a single live tail rather than a growing collection of
+temporary rows. The view follows only while it is already at the end; scrolling
+back leaves it alone and **Latest** reports the bounded unseen count.
+
+A chat can be renamed, deleted, or filed under a project — a folder on disk
+that may also be associated with a Projects-module project for its code. The
+files stay on the modern Mac and are never uploaded anywhere; they can be read
+from the classic machine's own Chat page, which is the deliberate 2026-08-18
+change described below.
 
 ## Saved chats, on both machines
 
@@ -156,20 +169,120 @@ handed a tool that can change the machine.
 ## On the classic Mac
 
 The Workshop page selects a host-provided model reference, sends a prompt, and
-renders deltas, status, result, cancellation, and reset.
+renders deltas, typed activity, result, cancellation, and reset. It remains one
+page in the one Workshop window.
 
-Down its left side is the saved-chats list, which collapses with the
-button beside the mode popup to give the conversation the full width.
-Each row marks where that chat was typed — `*` for this machine, `-` for
-the modern Mac — and selecting one opens it, filling the page from the
-newest end as far back as you scroll.
+Choose **NOW Chat** or **Codex** above the list. Claude is disabled.
+**New Chat** starts a conversation in the selected harness. The arrow
+beside it folds the list away. Narrow windows fold it automatically.
+
+Use the project menu below your draft to start in a project or choose
+**No project**. Changing the destination starts a new draft and keeps
+the saved conversation in its original project. In NOW Chat, use
+**More** to file the current conversation, change provider or pick skills.
+Choose **Done** to return to the model and mode.
+
+The page groups consecutive lines by speaker. A blue inset marks your
+prompts. Replies use Geneva at 12 points, with bold Markdown headings and
+Monaco for fenced code. Long lines wrap to the available width. Drag across
+a reply and choose **Edit > Copy** to copy the original selected lines,
+including their markup. The extra breaks used to fit the window stay on
+screen.
+
+The prompt grows from two to six lines. **Return** sends and **Shift-Return** adds
+a line. **Stop** appears during a turn. In a Codex thread, history
+controls appear beside its title.
+
+Classic-origin rows start with **Mac**. With an empty prompt, Up and Down
+select conversations. Control-0 refreshes the list. Control-1 through
+Control-9 open the corresponding rows.
+
+### Continue a Codex thread
+
+1. Choose **Request Codex access** in Chat. Check the requesting Mac's
+   machine ID on the host and choose **Allow and Remember**. Then select
+   **Check host approval** in Chat. Connections also offers **Allow Codex
+   Access** and **Revoke Codex Access**. Use only on a trusted LAN. Traffic
+   is plaintext and machine IDs are not credentials.
+2. Choose **Codex**. Expand **Projects** to browse by folder, or
+   choose a thread under **Pinned** or **Recent**. Option-click a
+   project to start a draft. A new project thread needs one usable
+   workspace root. Codex and NOW Chat keep separate project lists.
+3. For a thread you control, choose a model, reasoning level and permission
+   mode below the prompt. Reasoning choices come from the selected model.
+   **Ask** sends approval requests to the PowerPC. Read each page before
+   choosing **Allow**. Return on the final page or Escape denies the action.
+   **Auto** uses the Codex reviewer. **Bypass** grants unrestricted host
+   and network access after a second selection. Each connection starts in
+   **Ask**. The machine's library permission survives reconnection.
+4. Scroll toward either end to load more history automatically.
+   The initial window covers up to 96 rows and expands through the latest
+   prompt and answer, keeping up to 600 rows in memory. **Earlier** remains
+   available. **Latest** returns to the tail if you are browsing older pages.
+5. During a turn, leave the prompt empty for **Stop**. Type a follow-up
+   to **Steer** a running local turn or **Queue** it for Desktop when
+   available. Reopening a running turn on the same connection restores
+   recent activity. Older pages become available after completion.
+
+**Desktop** marks a thread controlled by another Codex window. The
+dimmed controls show the last reported model and reasoning level. NOW
+refreshes these when you open the thread and after a successful reply.
+Changes made in Desktop can stay private to that window until a turn
+is saved. Make changes there while it owns the thread.
+
+If another Codex window already owns the thread, the PowerPC asks
+whether to use that window's model and permissions. Choose **Allow** to
+queue the prompt on the same thread. To remember this choice for all Desktop-owned
+threads on this Mac, enable **Always use Desktop model and permissions
+for Desktop-owned threads** in Connections. Revoking Codex access clears
+that preference. The owning window handles tool approvals. Activity
+and tool summaries can lag behind Desktop. **Deny** leaves the prompt
+unsent and restores it if the editor is still empty. **Stop** requests
+withdrawal while queued. Once the owner takes the turn, **Stop** only
+ends monitoring. Check Desktop before resending after a disconnect.
+
+Use **Edit → Search Chats** (Command-F) for titles and projects, or
+**Find in Conversation** (Command-K) for text in the loaded conversation. Type in
+the prompt area and press Return. Escape restores your draft. Command-B
+toggles the conversation list when the window is wide enough. Command-L
+returns to the prompt. The editor keeps up to twelve inactive drafts on
+this connection. A prompt can contain up to 2,048 UTF-8 bytes and must
+also fit the wire frame after escaping.
+
+You can open another conversation while a Codex turn runs. Return to its
+thread to resume live output. Once the turn finishes, the guest reloads
+history to fill in what you missed. Choose **Show activity** to inspect
+completed steps. Click an expanded step to fold them again. Errors stay
+visible. The live activity list is temporary. Codex owns saved history,
+which shows user text and final responses. Disconnecting or revoking access
+requests cancellation of turns NOW runs directly. Check the desktop
+thread before retrying. **New Chat** starts an ordinary NOW conversation.
+The provider, project, queue
+and skill controls apply to ordinary NOW chats.
+Previously displayed text may remain visible on the guest.
+
+In an ordinary NOW chat, **Send** becomes **Queue** during a turn.
+**Stop** appears beside the conversation title. The host owns the one-item queue,
+so it survives a guest disconnect. Replacing, cancelling, and running that item
+are explicit operations shared with the Console. The prompt enters the live
+transcript only after the host accepts it, and remains available after a busy
+or silent response.
+
+Typed activity is deliberately bounded on Platinum. Stable call identity lets
+the page update one placard through pending, running, failed, denied, or
+interrupted state; successful completion clears it instead of leaving a second
+transcript. Scrolling away from the end enters browsing mode, where new output
+increments **Latest** rather than moving the text underneath you.
 
 ![The PowerPC Chat page](../../../assets/screenshots/modules/chat/ppc.svg){ .now-placeholder }
 
 ## Common tasks
 
 - Select a provider and model only after their catalogs arrive.
-- Cancel a reply from the visible conversation bracket.
+- Press Stop, or Command-period on the modern Mac, to cancel the active turn.
+- Type the next prompt while work is active to keep one pending item; sending
+  again replaces it after confirmation on the classic Mac.
+- Press Latest to return to streaming after reading older output.
 
 ![A streaming reply with cancel visible](../../../assets/screenshots/modules/chat/detail.svg){ .now-placeholder }
 
@@ -193,12 +306,25 @@ guarantee and has no 68K UI.
 The classic machine's Chat page draws the saved-chats list, the mode
 popup and the project popup, and the same capabilities are reachable
 from the Console (`chat --chats`, `--open`, `--history`, `--projects`,
-`--project`, `--mode`) — the parity `CommandParityTests` enforces. None
-of it is metal-verified.
+`--project`, `--mode`, and the queue operations) — the parity
+`CommandParityTests` enforces.
 
-The workspace lane is experimental and **not metal-verified**: it has been
-exercised by the host suites only, and nobody has yet driven a build of the
-guest from the guest's own Chat page.
+The Platinum transcript remains a bounded, prewrapped QuickDraw ring rather
+than MLTE. The available Retro68 MLTE library introduces a strong fragment
+dependency that does not cross the supported Mac OS 8.6 loader boundary. The
+shipping PEF guard refuses both observed unsafe import shapes so the fallback
+cannot accidentally become unreachable. This means the guest transcript does
+not yet provide arbitrary-length selection and Copy; it prioritizes bounded
+memory, streaming, and a load-safe minimum-system application.
+
+Provider and model remain separate popups on Platinum. Catalog paging makes a
+single combined picker misleading until the host can supply one stable joined
+catalog.
+
+The redesigned workbench has been used on a PowerBook G3. An emulator
+session exercised guest tools and cross-compiled a classic application.
+The full edit, deploy, launch and retest cycle from Chat still needs a
+hardware run. Resuming an existing Codex thread does not add new tools.
 
 ## For developers
 

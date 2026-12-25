@@ -49,15 +49,31 @@ enum CodexJSON {
             planType: account["planType"] as? String)
     }
 
+    static func efforts(_ row: [String: Any]) -> [String] {
+        let options = row["supportedReasoningEfforts"] as? [[String: Any]] ?? []
+        var levels: [String] = []
+        for option in options {
+            guard let token = option["reasoningEffort"] as? String,
+                  token.range(of: "^[a-z]{1,15}$", options: .regularExpression) != nil,
+                  !levels.contains(token), levels.count < 12,
+                  (levels + [token]).joined(separator: ",").utf8.count <= 95 else { continue }
+            levels.append(token)
+        }
+        return levels
+    }
+
     static func models(_ data: Data) throws -> [ChatModel] {
         let rows = try object(data)["data"] as? [[String: Any]] ?? []
         return rows.compactMap { row in
             guard row["hidden"] as? Bool != true,
                 let model = (row["model"] as? String)
                     ?? (row["id"] as? String) else { return nil }
+            let levels = efforts(row)
+            let preferred = row["defaultReasoningEffort"] as? String
             return ChatModel(
                 providerID: "codex", modelID: model,
-                displayName: row["displayName"] as? String ?? model)
+                displayName: row["displayName"] as? String ?? model,
+                efforts: levels, defaultEffort: preferred.flatMap { levels.contains($0) ? $0 : nil })
         }
     }
 

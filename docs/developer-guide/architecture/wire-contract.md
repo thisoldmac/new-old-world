@@ -94,8 +94,8 @@ state, and publishes only when the generation set is coherent and current.
 
 <!-- derived-doc v1
 sources: contract/asyncapi.yaml now-host/Sources/Host/FrameCodec.swift now-host/Sources/Host/ContractMessages.swift now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c scripts/docs-source-group tools/docs-gate
-sources-sha1: 06439bb5ec3555d8c4c4d64e2e5f2c04d8a513c6
-derive contract-summary sha256=4ef44787b46aa8673d0025c3ef792db28b97296f3b4e27511e1825b31997666b lines=6
+sources-sha1: aaf76e061eecf50c8a838a180a2413d9fcbe6daf
+derive contract-summary sha256=c72f83fbff53b4547f1f0dde9182356c967d12716363d554fb59da1d46742cb4 lines=6
     scripts/docs-source-group contract
 rederived: pending
 rederived: 2026-08-09T16:22:14-0400 9034e3eb sources, contract-summary 6->6
@@ -316,4 +316,41 @@ rederived: 2026-08-20T15:33:40-0400 bff285cd unchanged
 rederived: 2026-08-20T15:45:15-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 sources
 rederived: 2026-08-20T16:56:13-0400 a86a7a18 unchanged
+rederived: 2026-08-26T20:43:01-0400 3b8ec9c2 sources, contract-summary 6->6
+rederived: 2026-08-26T21:14:19-0400 16ee3c9f sources
+rederived: 2026-08-26T21:24:29-0400 a7cb4b94 unchanged
+rederived: 2026-08-26T21:28:21-0400 fbe35083 unchanged
+rederived: 2026-08-26T21:41:47-0400 2202e09b unchanged
+rederived: 2026-08-26T21:52:09-0400 5830e8fb unchanged
+rederived: 2026-08-26T22:36:55-0400 246c28c5 sources
+rederived: 2026-08-26T22:55:27-0400 8b5799b1 unchanged
+rederived: 2026-08-26T23:01:33-0400 66f63c20 unchanged
+rederived: 2026-12-24T15:34:28-0500 007f797f sources
+rederived: 2026-12-24T16:07:16-0500 1d468d4b sources
+rederived: 2026-12-24T16:29:24-0500 65493f08 sources
+rederived: 2026-12-24T16:30:36-0500 65493f08 unchanged
+rederived: 2026-12-24T16:38:57-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T16:41:23-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T17:20:58-0500 f9e9663e unchanged
+rederived: 2026-12-24T17:25:18-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:27:37-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:28:33-0500 6e941c1d unchanged
+
+rederived: 2026-12-24T17:29:58-0500 502bcfec sources
+rederived: 2026-12-24T17:45:30-0500 45008b9b unchanged
+rederived: 2026-12-24T17:53:39-0500 efcf8e27 sources
+rederived: 2026-12-24T18:07:16-0500 9839155e sources
+rederived: 2026-12-24T18:45:39-0500 a0091a3a unchanged
+rederived: 2026-12-24T19:03:36-0500 494a843f sources
+rederived: 2026-12-24T19:03:49-0500 494a843f unchanged
+rederived: 2026-12-24T19:24:48-0500 d3cd2fbf sources
+rederived: 2026-12-24T19:39:52-0500 b4fa3574 sources
+rederived: 2026-12-24T20:35:12-0500 42321189 sources
+rederived: 2026-12-24T21:08:51-0500 1f5e158d sources
+rederived: 2026-12-24T21:20:56-0500 833884a3 sources
+rederived: 2026-12-24T21:56:13-0500 68b3ba11 sources
+rederived: 2026-12-24T21:57:26-0500 68b3ba11 unchanged
+rederived: 2026-12-24T22:17:57-0500 fe29362e sources
+rederived: 2026-12-24T22:48:23-0500 36646dae sources
+rederived: 2026-12-24T23:04:11-0500 20a39362 sources
 -->

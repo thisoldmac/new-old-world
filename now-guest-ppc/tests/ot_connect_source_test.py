@@ -74,7 +74,7 @@ state = WIRE[WIRE.index("typedef struct {") : WIRE.index("} ConnState;")]
 
 assert_in_order(
     connect,
-    "installNotifier",
+    "now_provider_listen",
     "bind",
     "setAsynchronous",
     "setNonBlocking",

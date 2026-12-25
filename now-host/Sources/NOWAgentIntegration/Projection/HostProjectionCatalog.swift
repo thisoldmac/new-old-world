@@ -149,6 +149,7 @@ public enum HostProjectionCatalog {
         TextGetProjection.self,
         TextSetProjection.self,
         TransferApprovedArtifactProjection.self,
+        InstallAndRelaunchProjection.self,
         /* Beside the transfer it can end, and before the Files family:
            it ends a transfer in EITHER direction, so it belongs to
            neither half of the lane. */

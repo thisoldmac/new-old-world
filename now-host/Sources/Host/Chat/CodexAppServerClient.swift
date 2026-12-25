@@ -2,6 +2,7 @@ import Foundation
 
 actor CodexAppServerClient {
     private struct PendingRequest {
+        let method: String
         let continuation: CheckedContinuation<Data, Error>
         let timeout: Task<Void, Never>
     }
@@ -11,7 +12,11 @@ actor CodexAppServerClient {
         let threadID: String
         let continuation:
             AsyncThrowingStream<ChatStreamEvent, Error>.Continuation
-        let workingDirectory: URL
+        let temporaryDirectory: URL?
+        var hasMessage = false
+        var session: ChatToolSession?
+        var calls = Set<String>()
+        var worker: Task<Void, Never>?
     }
 
     private let transport: CodexAppServerTransport
@@ -25,7 +30,15 @@ actor CodexAppServerClient {
     private var turnByToken: [UUID: String] = [:]
     private var earlyTurnEvents: [String: [(String, [String: Any])]] = [:]
 
-    init(transport: CodexAppServerTransport = SystemCodexAppServerTransport()) {
+    private let projectsEnabled: Bool
+    let mode: CodexMode
+    private let review: CodexReview?
+
+    init(transport: CodexAppServerTransport = SystemCodexAppServerTransport(),
+         projectsEnabled: Bool = false, mode: CodexMode = .ask, review: CodexReview? = nil) {
+        self.mode = mode
+        self.review = review
+        self.projectsEnabled = projectsEnabled
         self.transport = transport
     }
 
@@ -118,7 +131,7 @@ actor CodexAppServerClient {
                         "title": "New Old World",
                         "version": "1",
                     ],
-                    "capabilities": [String: Any](),
+                    "capabilities": self.projectsEnabled ? ["experimentalApi": true] : [:],
                 ], timeout: 15)
             try await self.sendNotification(method: "initialized", params: [:])
             await self.markInitialized()
@@ -138,14 +151,25 @@ actor CodexAppServerClient {
         incomingTask = task
     }
 
-    private func request(method: String, params: [String: Any]) async throws
+    func request(method: String, params: [String: Any]) async throws
         -> Data {
         try await ensureStarted()
         return try await rawRequest(method: method, params: params, timeout: 20)
     }
 
+    // A full turn can exceed the transport line limit. Abandon only this
+    // optional read so the summary and other clients can still use the server.
+    func latestOwnerHistory(_ id: String) async throws -> Data {
+        try await ensureStarted()
+        return try await rawRequest(method: "thread/turns/list", params: [
+            "threadId": id, "limit": 1, "sortDirection": "desc",
+            "itemsView": "full", "deferImages": true
+        ], timeout: 3, optionalRead: true)
+    }
+
     private func rawRequest(
-        method: String, params: [String: Any], timeout: TimeInterval
+        method: String, params: [String: Any], timeout: TimeInterval,
+        optionalRead: Bool = false
     ) async throws -> Data {
         let id = nextID
         nextID += 1
@@ -158,9 +182,10 @@ actor CodexAppServerClient {
                     try? await Task.sleep(nanoseconds:
                         UInt64(timeout * 1_000_000_000))
                     guard !Task.isCancelled else { return }
-                    await self?.requestTimedOut(id)
+                    if optionalRead { await self?.cancelRequest(id) }
+                    else { await self?.requestTimedOut(id) }
                 }
-                pending[id] = PendingRequest(
+                pending[id] = PendingRequest(method: method,
                     continuation: continuation, timeout: timeoutTask)
                 do { try transport.send(message) }
                 catch {
@@ -190,6 +215,12 @@ actor CodexAppServerClient {
             waiter.timeout.cancel()
             if let error = object["error"] as? [String: Any] {
                 let code = error["code"] as? Int ?? -1
+                if waiter.method == "thread/resume", code == -32600,
+                   let message = error["message"] as? String,
+                   message.hasSuffix("already has an active writer") {
+                    waiter.continuation.resume(throwing: CodexWriterBusy())
+                    return
+                }
                 waiter.continuation.resume(throwing: ChatFault.refuse(
                     code: "provider-error",
                     reason: "Codex request failed (\(code))"))
@@ -204,6 +235,43 @@ actor CodexAppServerClient {
         guard let method = object["method"] as? String else { return }
         let params = object["params"] as? [String: Any] ?? [:]
         if let id = object["id"] as? Int {
+            if method == "item/tool/call", let turnID = params["turnId"] as? String,
+               let thread = params["threadId"] as? String, let active = turns[turnID],
+               active.threadID == thread, let session = active.session,
+               let call = CodexDynamicTools.call(params) {
+                guard turns[turnID]?.calls.insert(call.id).inserted == true else {
+                    refuseServerRequest(id: id, method: method, params: params)
+                    return
+                }
+                // A classic guest has a single foreground action slot. Keep
+                // parallel model calls ordered without blocking the RPC reader.
+                let previous = active.worker
+                turns[turnID]?.worker = Task {
+                    await previous?.value
+                    guard turns[turnID]?.token == active.token, !Task.isCancelled else { return }
+                    let result = await session.respond(to: call)
+                    guard turns[turnID]?.token == active.token, !Task.isCancelled else { return }
+                    do {
+                        try transport.send(CodexJSON.data([
+                            "id": id, "result": CodexDynamicTools.response(result)]))
+                    } catch { failTurn(turnID, reason: "Could not send tool result") }
+                }
+                return
+            }
+            if mode == .ask, let review,
+               let turnID = params["turnId"] as? String,
+               let threadID = params["threadId"] as? String,
+               turns[turnID]?.threadID == threadID,
+               let decision = CodexDecision(method: method, params: params) {
+                Task {
+                    let allowed = await review.ask(decision.detail)
+                    guard turns[turnID]?.threadID == threadID else { return }
+                    do {
+                        try transport.send(CodexJSON.data(["id": id, "result": decision.result(allowed)]))
+                    } catch { failTurn(turnID, reason: "Could not send approval") }
+                }
+                return
+            }
             refuseServerRequest(id: id, method: method, params: params)
         } else {
             handleNotification(method: method, params: params)
@@ -270,7 +338,36 @@ actor CodexAppServerClient {
         case "item/started", "item/completed":
             let item = params["item"] as? [String: Any]
             let type = item?["type"] as? String ?? ""
-            let allowed = ["agentMessage", "reasoning", "userMessage"]
+            if method == "item/started", type == "reasoning" {
+                active.continuation.yield(.activity("Thinking..."))
+            }
+            var allowed = ["agentMessage", "reasoning", "userMessage"]
+            if active.session != nil { allowed.append("dynamicToolCall") }
+            if active.temporaryDirectory == nil {
+                allowed += ["commandExecution", "fileChange", "contextCompaction",
+                            "plan", "compacted", "imageView"]
+                if method == "item/completed", let item,
+                   let summary = Self.workSummary(item) {
+                    active.continuation.yield(.workSummary(summary.text, failed: summary.failed))
+                }
+                if method == "item/started" {
+                    switch type {
+                    case "agentMessage":
+                        // Commentary and the final response arrive as separate
+                        // messages, with no separator in the streamed deltas.
+                        if active.hasMessage { active.continuation.yield(.textDelta("\n")) }
+                        turns[turnID]?.hasMessage = true
+                        active.continuation.yield(.activity("Writing a response"))
+                    case "commandExecution":
+                        active.continuation.yield(.activity("Running a local command"))
+                    case "fileChange":
+                        active.continuation.yield(.activity("Editing the workspace"))
+                    case "contextCompaction":
+                        active.continuation.yield(.activity("Summarizing the conversation"))
+                    default: break
+                    }
+                }
+            }
             if !type.isEmpty && !allowed.contains(type) {
                 failTurn(turnID, reason: "Codex attempted a disabled tool")
                 Task { try? await interrupt(
@@ -279,6 +376,64 @@ actor CodexAppServerClient {
         default:
             break
         }
+    }
+
+    // Keep shell arguments, command output and absolute paths off the placard.
+    static func workSummary(_ item: [String: Any]) -> (text: String, failed: Bool)? {
+        let status = item["status"] as? String
+        let exit = item["exitCode"] as? Int
+        let failed = status == "failed" || status == "declined" || (exit ?? 0) != 0
+        let done = status == "completed" || exit == 0
+        switch item["type"] as? String {
+        case "commandExecution":
+            let actions = item["commandActions"] as? [[String: Any]] ?? []
+            let names = actions.compactMap { ($0["path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent } }
+            let name = names.first.map { "Read " + $0 } ?? "Local command"
+            let outcome = exit.map { "exit \($0)" } ?? status ?? "ended"
+            return (String("\(name) - \(outcome)".prefix(90)), failed)
+        case "fileChange":
+            let names = (item["changes"] as? [[String: Any]] ?? []).compactMap {
+                ($0["path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }
+            }
+            let action = failed ? "Edit failed" : done ? "Edited" : "File changes"
+            return (String((action + " " + names.joined(separator: ", ")).prefix(90)), failed)
+        case "plan": return ("Updated plan", failed)
+        default: return nil
+        }
+    }
+
+    func stopServer() { transport.stop() }
+
+    func continueThread(_ target: CodexTarget, prompt: String, model: String? = nil, effort: String? = nil) async throws
+        -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        let ready = try await prepareWorkspace(target, selectedModel: model, effort: effort)
+        return try await runWorkspaceTurn(ready, prompt: prompt, effort: effort, tools: nil)
+    }
+
+    func runWorkspaceTurn(_ target: CodexTarget, prompt: String, effort: String?,
+                          tools: ChatToolSession?) async throws -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        try Task.checkCancellation()
+        var params: [String: Any] = [
+            "threadId": target.id, "cwd": target.cwd,
+            "input": [["type": "text", "text": prompt]],
+            "approvalPolicy": mode.policy, "approvalsReviewer": mode.reviewer,
+            "sandboxPolicy": mode.turnSandbox,
+        ]
+        params["effort"] = effort
+        let data = try await request(method: "turn/start", params: params)
+        guard let turn = try CodexJSON.object(data)["turn"] as? [String: Any],
+              let id = turn["id"] as? String else { throw CodexTarget.unavailable }
+        let token = UUID()
+        let (stream, sink) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
+        turns[id] = ActiveTurn(token: token, threadID: target.id,
+                               continuation: sink, temporaryDirectory: nil, session: tools)
+        turnByToken[token] = id
+        sink.onTermination = { _ in Task { await self.cancelTurn(token: token) } }
+        for (method, params) in earlyTurnEvents.removeValue(forKey: id) ?? [] {
+            deliver(method: method, params: params, turnID: id)
+        }
+        if Task.isCancelled { cancelTurn(token: token) }
+        return stream
     }
 
     private func beginTurn(
@@ -295,7 +450,7 @@ actor CodexAppServerClient {
                     code: "no-credentials",
                     reason: "Sign in with ChatGPT in Providers")
             }
-            let threadData = try await request(method: "thread/start", params: [
+            var start: [String: Any] = [
                 "model": completion.model,
                 "cwd": directory.path,
                 "ephemeral": true,
@@ -312,7 +467,14 @@ actor CodexAppServerClient {
                         "multi_agent": false,
                     ],
                 ],
-            ])
+            ]
+            if let session = completion.toolSession {
+                start["baseInstructions"] = "Use the supplied New Old World tools for the connected Macintosh."
+                start["dynamicTools"] = try CodexDynamicTools.definitions(session)
+                start["isolatedDynamicTools"] = true
+                start["environments"] = [String]()
+            }
+            let threadData = try await request(method: "thread/start", params: start)
             let thread = try CodexJSON.object(threadData)["thread"]
                 as? [String: Any]
             guard let threadID = thread?["id"] as? String else {
@@ -335,7 +497,7 @@ actor CodexAppServerClient {
             }
             turns[turnID] = ActiveTurn(
                 token: token, threadID: threadID,
-                continuation: continuation, workingDirectory: directory)
+                continuation: continuation, temporaryDirectory: directory, session: completion.toolSession)
             turnByToken[token] = turnID
             let early = earlyTurnEvents.removeValue(forKey: turnID) ?? []
             early.forEach { deliver(method: $0.0, params: $0.1,
@@ -368,6 +530,18 @@ actor CodexAppServerClient {
             threadID: active.threadID, turnID: turnID) }
     }
 
+    // Each workspace client owns one turn. Never fall back to turn/start
+    // when a concurrent completion races the sender.
+    func steer(threadID: String, text: String) async throws {
+        guard turns.count == 1, let (id, active) = turns.first,
+              active.threadID == threadID else { throw CodexTarget.unavailable }
+        let data = try await request(method: "turn/steer", params: [
+            "threadId": threadID, "expectedTurnId": id,
+            "input": [["type": "text", "text": text]]
+        ])
+        guard try CodexJSON.object(data)["turnId"] as? String == id else { throw CodexTarget.unavailable }
+    }
+
     private func interrupt(threadID: String, turnID: String) async throws {
         _ = try await request(method: "turn/interrupt", params: [
             "threadId": threadID, "turnId": turnID,
@@ -383,8 +557,11 @@ actor CodexAppServerClient {
 
     private func removeTurn(_ turnID: String) {
         guard let active = turns.removeValue(forKey: turnID) else { return }
+        active.worker?.cancel()
         turnByToken.removeValue(forKey: active.token)
-        try? FileManager.default.removeItem(at: active.workingDirectory)
+        if let directory = active.temporaryDirectory {
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     private func cancelLogin(_ loginID: String) {

@@ -38,7 +38,9 @@ or lab material, not user prerequisites.
 
 <!-- derived-doc v1
 sources: docs/naming.md now-guest-ppc/CMakeLists.txt now-guest-68k/CMakeLists.txt scripts/docs-source-group tools/docs-gate
-sources-sha1: 682f0fb8a263fed8cdbae20ccbae9ca60db2605f
+sources-sha1: 1e04678e2f3eafb58e385d0b5c842040ef73f0bf
+
+sources-sha1: 1e04678e2f3eafb58e385d0b5c842040ef73f0bf
 derive setup-targets sha256=7abfcb8135501ce74d37a77c83677d830f97650a2919791c6fa7c71706c54c99 lines=5
     scripts/docs-source-group setup
 rederived: pending
@@ -261,4 +263,38 @@ rederived: 2026-08-20T15:33:40-0400 bff285cd unchanged
 rederived: 2026-08-20T15:45:16-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 unchanged
 rederived: 2026-08-20T16:56:14-0400 a86a7a18 unchanged
+rederived: 2026-08-26T20:43:02-0400 3b8ec9c2 unchanged
+rederived: 2026-08-26T21:14:20-0400 16ee3c9f sources
+rederived: 2026-08-26T21:24:30-0400 a7cb4b94 unchanged
+rederived: 2026-08-26T21:28:23-0400 fbe35083 unchanged
+rederived: 2026-08-26T21:41:48-0400 2202e09b unchanged
+rederived: 2026-08-26T21:52:09-0400 5830e8fb unchanged
+rederived: 2026-08-26T22:36:56-0400 246c28c5 unchanged
+rederived: 2026-08-26T22:55:28-0400 8b5799b1 unchanged
+rederived: 2026-08-26T23:01:34-0400 66f63c20 unchanged
+rederived: 2026-12-24T15:34:29-0500 007f797f unchanged
+rederived: 2026-12-24T16:07:16-0500 1d468d4b unchanged
+rederived: 2026-12-24T16:29:25-0500 65493f08 unchanged
+rederived: 2026-12-24T16:30:37-0500 65493f08 unchanged
+rederived: 2026-12-24T16:38:58-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T16:41:24-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T17:20:58-0500 f9e9663e sources
+rederived: 2026-12-24T17:25:19-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:27:38-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:28:33-0500 6e941c1d unchanged
+
+rederived: 2026-12-24T17:29:59-0500 502bcfec sources
+rederived: 2026-12-24T17:45:31-0500 45008b9b sources, sources
+rederived: 2026-12-24T17:53:40-0500 efcf8e27 sources, sources
+rederived: 2026-12-24T18:07:16-0500 9839155e unchanged
+rederived: 2026-12-24T18:45:39-0500 a0091a3a unchanged
+rederived: 2026-12-24T19:03:37-0500 494a843f unchanged
+rederived: 2026-12-24T19:03:49-0500 494a843f unchanged
+rederived: 2026-12-24T19:24:49-0500 d3cd2fbf unchanged
+rederived: 2026-12-24T19:39:53-0500 b4fa3574 unchanged
+rederived: 2026-12-24T20:35:13-0500 42321189 unchanged
+rederived: 2026-12-24T21:08:52-0500 1f5e158d unchanged
+rederived: 2026-12-24T21:20:57-0500 833884a3 unchanged
+rederived: 2026-12-24T21:56:14-0500 68b3ba11 unchanged
+rederived: 2026-12-24T21:57:27-0500 68b3ba11 unchanged
 -->

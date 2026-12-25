@@ -24,6 +24,7 @@ extension GuestListener {
         case projects(ChatProjects)
         case project(ChatProject)
         case skillList(ChatSkills)
+        case queue(ChatQueue)
     }
 
     /// Like the cloud serves: answered for any connected guest, down
@@ -73,7 +74,210 @@ enum ChatDeltaChunking {
 /// streaming at a time per connection, all of it through the same
 /// harness the host page drives.
 @MainActor
-final class ChatWireService {
+final class ChatWireService: ObservableObject {
+    @Published private(set) var handoff: CodexLibrary?
+    let reader: CodexAppServerClient
+    private let permissions: UserDefaults?
+    private static let permissionKey = "Chat.CodexApprovedMachine"
+    private static let desktopKey = "Chat.CodexDesktopMachine"
+    @Published private(set) var automaticDesktop = false
+
+    func setAutomaticDesktop(_ enabled: Bool, for key: GuestKey) {
+        guard approvedMachine == key.machine.slug else { return }
+        automaticDesktop = enabled
+        permissions?.set(enabled ? key.machine.slug : nil, forKey: Self.desktopKey)
+    }
+
+    @Published private(set) var approvedMachine: String?
+    @Published private(set) var pendingAccess: GuestKey?
+    private var deniedAccess: Set<GuestKey> = []
+    var requestAccess: (@MainActor (GuestKey, String, @escaping (Bool) -> Void) -> Void)?
+    private let openWorkspace: CodexWorkspace.Open
+    private var opened: GuestKey? { handoff?.selection == nil ? nil : handoff?.key }
+    // Only the front thread owns a wire stream. Suspended delivery never
+    // suspends inference or redirects its output into another transcript.
+    private struct WorkspaceJob {
+        var followUp: AgentFollowUp?
+        var submitting = false
+        let replay: ChatTurnReplay
+        let review: CodexReview
+        let request: Int
+        let task: Task<Void, Never>
+    }
+    private var jobs: [String: WorkspaceJob] = [:]
+    private var parked: [String: ActiveTurn] = [:]
+
+    func allowLibrary(_ key: GuestKey) {
+        guard approvedMachine == nil || approvedMachine == key.machine.slug,
+              handoff == nil || handoff?.key == key else { return }
+        pendingAccess = nil
+        approvedMachine = key.machine.slug
+        permissions?.set(key.machine.slug, forKey: Self.permissionKey)
+        attachLibrary(key)
+    }
+
+    private func attachLibrary(_ key: GuestKey) {
+        if handoff == nil, approvedMachine == key.machine.slug {
+            handoff = CodexLibrary(key: key)
+        }
+    }
+
+    private func requestLibrary(_ key: GuestKey, name: String) {
+        guard pendingAccess == nil, approvedMachine == nil, let requestAccess else { return }
+        pendingAccess = key
+        requestAccess(key, name) { [weak self] allowed in
+            guard let self, self.pendingAccess == key else { return }
+            self.pendingAccess = nil
+            if allowed { self.allowLibrary(key) }
+            else { self.deniedAccess.insert(key) }
+        }
+    }
+
+    func revoke() {
+        pendingAccess = nil
+        automaticDesktop = false
+        permissions?.removeObject(forKey: Self.desktopKey)
+        approvedMachine = nil
+        permissions?.removeObject(forKey: Self.permissionKey)
+        detachLibrary()
+    }
+
+    private func detachLibrary() {
+        _ = handoff?.select(nil)
+        handoff = nil
+        for job in jobs.values { job.review.stop(); job.task.cancel() }
+        parked.removeAll()
+    }
+
+    private func continueCodex(_ request: ChatSend, key: GuestKey, on asker: Session) {
+        guard let grant = handoff, grant.key == key, request.ref == grant.writableRef,
+              let target = grant.selection, request.mode == "build", jobs[target.id] == nil else {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                code: "unknown-model", message: "Reopen the Codex thread in Chat")))
+            return
+        }
+        let wireModel = request.modelRef.flatMap { refs[key]?[$0] }
+        guard let mode = CodexMode(rawValue: request.codexMode ?? "Ask"),
+              request.modelRef == nil || wireModel?.hasPrefix("codex/") == true else {
+            asker.send(.chatResult(ChatResult(notSubmitted: true, id: request.id, ok: false,
+                code: "unknown-model", message: "Choose a current Codex model and review mode.")))
+            return
+        }
+        let model = wireModel.map { String($0.dropFirst("codex/".count)) }
+        active[key] = ActiveTurn(requestID: request.id)
+        beat(key: key, on: asker, requestID: request.id)
+        handle(.activity(!target.isDraft ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
+        let replay = ChatTurnReplay(history: grant.recentRows, prompt: request.prompt)
+        let review = CodexReview(request: request.id, desktop: grant.desktopChoice,
+                                 automaticDesktop: { [weak self] in
+            self?.handoff === grant && self?.automaticDesktop == true
+        }) { [weak self, weak asker] status in
+            guard self?.handoff === grant, grant.selection == target,
+                  self?.active[key]?.requestID == request.id else { return }
+            asker?.send(.chatStatus(status))
+        }
+        let task = Task { @MainActor [self, asker] in
+            var created: CodexTarget?
+            var ok = false
+            defer {
+                if ok {
+                    grant.remember(replay.rows, for: target)
+                    grant.sidebar.failed.remove(target.id)
+                } else if !Task.isCancelled { grant.sidebar.failed.insert(target.id) }
+                if let created {
+                    grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
+                }
+                review.stop()
+                jobs[target.id] = nil
+                parked[target.id] = nil
+            }
+            var notSubmitted = false
+            var failure = "Turn stopped. Check Codex before retrying."
+            do {
+                let effort = request.effort.flatMap { $0.isEmpty ? nil : $0 }
+                let tools = await harness.toolSession(selector: key.text, mode: .build) { [weak self, weak asker] event in
+                    Task { @MainActor [weak self, weak asker] in
+                        guard let self, let asker, self.handoff === grant,
+                              grant.selection == target, self.active[key]?.requestID == request.id else { return }
+                        self.handle(event, key: key, on: asker)
+                    }
+                }
+                let input = AgentTurnInput(prompt: request.prompt, model: model, effort: effort, tools: tools)
+                let workspace = try await openWorkspace(reader, target, input, mode, review)
+                if let id = workspace.createdThreadID {
+                    created = CodexTarget(id: id, cwd: target.cwd)
+                }
+                defer { Task { await workspace.stop() } }
+                guard handoff === grant, jobs[target.id]?.request == request.id else { return }
+                jobs[target.id]?.followUp = workspace.followUp
+                if let action = workspace.followUp?.action, active[key]?.requestID == request.id {
+                    asker.send(.chatStatus(ChatStatus(followUp: action, id: request.id, text: "Working...")))
+                }
+                let stream = workspace.events
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    replay.record(event)
+                    if case .finished = event { ok = true }
+                    guard handoff === grant, grant.selection == target,
+                          active[key]?.requestID == request.id else { continue }
+                    switch event {
+                    case .textDelta(let text): handle(.delta(text), key: key, on: asker)
+                    case .activity(let line): handle(.activity(line), key: key, on: asker)
+                    case .workSummary(let line, let failed):
+                        flush(key: key, on: asker)
+                        status(line, phase: failed ? .failed : .completed, verb: "Workspace",
+                               outcome: line, key: key, on: asker)
+                    case .finished: ok = true
+                    }
+                }
+            } catch let refusal as CodexNotSubmitted {
+                notSubmitted = true
+                failure = refusal.reason
+            } catch let ChatFault.refuse(_, reason) {
+                ok = false
+                failure = String(CloudText.displayable(reason).prefix(90))
+            } catch { ok = false }
+            if parked[target.id] != nil {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: ok && !Task.isCancelled,
+                    code: ok && !Task.isCancelled ? nil : "provider-error",
+                    message: "Background turn ended")))
+                return
+            }
+            guard active[key]?.requestID == request.id else { return }
+            if !Task.isCancelled { flush(key: key, on: asker) }
+            ok = ok && !Task.isCancelled
+            result(ChatResult(notSubmitted: notSubmitted ? true : nil, id: request.id, ok: ok,
+                code: ok ? nil : notSubmitted ? "busy" : "provider-error",
+                message: ok ? nil : failure),
+                key: key, on: asker, clearActive: true)
+        }
+        jobs[target.id] = WorkspaceJob(replay: replay, review: review, request: request.id, task: task)
+    }
+
+    private func switchStream(from old: CodexTarget?, to target: CodexTarget?,
+                              key: GuestKey, request: ChatOpen, on asker: Session) {
+        if let old, let turn = active[key], jobs[old.id]?.request == turn.requestID {
+            flush(key: key, on: asker)
+            parked[old.id] = active.removeValue(forKey: key)
+        }
+        var answer = ChatResult(id: request.id, ok: true)
+        if let target, let resumed = parked.removeValue(forKey: target.id) {
+            active[key] = resumed
+            active[key]?.heartbeatGeneration += 1
+            answer.runningID = resumed.requestID
+            answer.nextSeq = resumed.seq
+            if let job = jobs[target.id] {
+                answer.followUp = job.followUp?.action
+                job.replay.attach(to: &answer)
+            }
+        }
+        asker.send(.chatResult(answer))
+        if let id = answer.runningID {
+            beat(key: key, on: asker, requestID: id)
+            if let target { jobs[target.id]?.review.present() }
+        }
+    }
+
     private let harness: ChatHarness
     /// Cached at construction from the harness, because reading it is
     /// an actor hop and a slash command is answered on the main actor.
@@ -90,6 +294,7 @@ final class ChatWireService {
     /// one conversation per connection, held in memory, gone on
     /// disconnect — and every session ask answers honestly unavailable.
     private let store: ChatStore?
+    private let runtimeRegistry: ChatSessionRuntimeRegistry?
     /// Which saved chat each connection is currently on.
     private var currentChat: [GuestKey: ChatID] = [:]
     /// The in-memory fallback, and the working copy while a turn runs.
@@ -103,7 +308,12 @@ final class ChatWireService {
     /// chat they reopen a week later would be a surprise.
     private var loadedSkills: [GuestKey: [String]] = [:]
     private var chatRefs: [GuestKey: [String: ChatID]] = [:]
-    private var projectRefs: [GuestKey: [String: ChatProjectID]] = [:]
+    private enum ProjectDestination: Equatable {
+        case folder(ChatProjectID)
+        case code(ProjectID)
+    }
+    private let projectCatalog: () -> [ProjectStatus]
+    private var projectRefs: [GuestKey: [String: ProjectDestination]] = [:]
     /// Mints the ProjectStore half of a created chat project — the
     /// once-dead `linkedProjectID`/`associate` seam, wired. Injected
     /// because the store project is the adapter's authority, not this
@@ -121,7 +331,11 @@ final class ChatWireService {
         var lastActivity: String = ""
         /// When a frame for this turn last left. The heartbeat measures
         /// silence from here, so a talkative turn costs no extra frames.
+        var heartbeatGeneration = 0
         var lastFrameAt: Date = .init()
+        var nextCall = 0
+        var callRefs: [String: String] = [:]
+        var callLabels: [String: String] = [:]
     }
     private var active: [GuestKey: ActiveTurn] = [:]
 
@@ -134,12 +348,11 @@ final class ChatWireService {
        2026-08-02 - a 48-byte name lost its last byte and every send
        of it answered not-found). */
     private var refs: [GuestKey: [String: String]] = [:]
+    private var refLabels: [GuestKey: [String: String]] = [:]
     private var minted: [GuestKey: Int] = [:]
 
-    /// The guest's own arithmetic: 512 raw bytes escape to at most
-    /// 3072 on the wire plus envelope, inside the 4 KB cap. Stated in
-    /// the contract on ChatSend.prompt; this mirrors it.
-    static let promptCap = 512
+    /// ChatSend.prompt, bounded independently of the encoded control frame.
+    static let promptCap = 2048
     /// Rows per chat.catalog models page — the contract's frame bound;
     /// `more` carries the rest.
     static let pageRows = 16
@@ -159,7 +372,7 @@ final class ChatWireService {
     ///
     /// Well under the deadline rather than near it, because the frame
     /// still has a slow wire to cross.
-    static let heartbeat: TimeInterval = 20
+    nonisolated static let heartbeat: TimeInterval = 20
 
     private let heartbeatInterval: TimeInterval
 
@@ -173,16 +386,34 @@ final class ChatWireService {
         providers: @escaping () async -> [ChatCatalogProvider],
         models: @escaping (String) async -> [ChatModel]?,
         store: ChatStore? = nil,
+        runtimeRegistry suppliedRuntimeRegistry:
+            ChatSessionRuntimeRegistry? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
+        openWorkspace: CodexWorkspace.Open? = nil,
+        permissions: UserDefaults? = nil,
+        reader: CodexAppServerClient,
+        projectCatalog: @escaping () -> [ProjectStatus] = { [] },
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
     ) {
+        self.reader = reader
+        self.permissions = permissions
+        let remembered = permissions?.string(forKey: Self.permissionKey)
+        approvedMachine = remembered
+        if let machine = remembered {
+            automaticDesktop = permissions?.string(forKey: Self.desktopKey) == machine
+        }
         self.harness = harness
         self.skills = harness.skills
         self.providers = providers
         self.models = models
         self.store = store
+        self.runtimeRegistry = suppliedRuntimeRegistry ?? store.map {
+            ChatSessionRuntimeRegistry(store: $0, defaults: .standard)
+        }
         self.heartbeatInterval = heartbeatInterval
+        self.openWorkspace = openWorkspace ?? CodexWorkspace.open
+        self.projectCatalog = projectCatalog
         self.mintLinkedProject = mintLinkedProject
     }
 
@@ -208,6 +439,8 @@ final class ChatWireService {
             serveProject(request, on: asker)
         case .skillList(let request):
             serveSkills(request, on: asker)
+        case .queue(let request):
+            serveQueue(request, on: asker)
         }
     }
 
@@ -242,31 +475,46 @@ final class ChatWireService {
         }
         Task { [weak self, weak asker] in
             guard let self else { return }
-            let list = await self.models(providerID) ?? []
+            var list = await self.models(providerID) ?? []
+            var settings: CodexThreadSettings?
+            if providerID == "codex", self.opened == key, let target = self.handoff?.selection {
+                if !target.isDraft { settings = try? await self.reader.settings(target) }
+                guard self.opened == key, self.handoff?.selection == target else { return }
+                if let settings, settings.desktop, !list.contains(where: { $0.modelID == settings.model }) {
+                    list.append(ChatModel(providerID: providerID, modelID: settings.model, displayName: settings.model))
+                }
+            }
             await MainActor.run {
                 guard let asker else { return }
                 self.sendModelsPage(
-                    request, providerID: providerID, list: list,
+                    request, providerID: providerID, list: list, settings: settings,
                     key: key, on: asker)
             }
         }
     }
 
     private func sendModelsPage(
-        _ request: ChatModels, providerID: String, list: [ChatModel],
+        _ request: ChatModels, providerID: String, list: [ChatModel], settings: CodexThreadSettings?,
         key: GuestKey, on asker: Session
     ) {
         let start = min(max(0, request.cursor ?? 0), list.count)
-        let page = list[start..<min(start + Self.pageRows, list.count)]
+        // Leave room for per-model reasoning options in a control frame.
+        let limit = providerID == "codex" ? Self.pageRows / 2 : Self.pageRows
+        let page = list[start..<min(start + limit, list.count)]
         let rows = page.map { model -> ChatCatalogModel in
             let count = (minted[key] ?? 0) + 1
             minted[key] = count
             let ref = "m\(count)"
             refs[key, default: [:]][ref] = model.wireID
+            refLabels[key, default: [:]][ref] = model.displayName
+            let selected = settings?.model == model.modelID
+            let desktop = selected && settings?.desktop == true
+            let current = selected ? settings?.effort : nil
             return ChatCatalogModel(
-                ref: ref,
-                label: ChatWireText.label(model.displayName),
-                detail: nil)
+                ref: ref, label: ChatWireText.label(model.displayName), detail: nil,
+                efforts: model.efforts.isEmpty ? nil : model.efforts.joined(separator: ","),
+                effort: current ?? (desktop ? nil : model.defaultEffort),
+                selected: selected ? true : nil, desktop: desktop ? true : nil)
         }
         asker.send(.chatCatalog(ChatCatalog(
             id: request.id, provider: providerID, models: rows,
@@ -279,12 +527,16 @@ final class ChatWireService {
            disk. What goes is this connection's view of it: the working
            copy and every ref minted for it, because a ref is a promise
            about one connection's listing and nothing else. */
+        if pendingAccess == key { pendingAccess = nil }
+        deniedAccess.remove(key)
+        if handoff?.key == key { detachLibrary() }
         conversations[key] = nil
         currentChat[key] = nil
         loadedSkills[key] = nil
         chatRefs[key] = nil
         projectRefs[key] = nil
         refs[key] = nil
+        refLabels[key] = nil
         minted[key] = nil
         if active[key] != nil {
             active[key] = nil
@@ -294,8 +546,42 @@ final class ChatWireService {
         }
     }
 
+    private func serveFollowUp(_ request: ChatSend, key: GuestKey, on asker: Session) {
+        guard let original = request.followUpTo, original != request.id,
+              active[key]?.requestID == original, let grant = handoff, grant.key == key,
+              grant.writableRef == request.ref, let target = grant.selection,
+              let job = jobs[target.id], job.request == original, !job.submitting,
+              let input = job.followUp, input.action == request.followUp,
+              request.mode == "build", !request.prompt.isEmpty,
+              request.prompt.utf8.count <= Self.promptCap else {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "not-running",
+                                               message: "Input unavailable. Draft kept.")))
+            return
+        }
+        jobs[target.id]?.submitting = true
+        Task {
+            defer {
+                if jobs[target.id]?.request == original { jobs[target.id]?.submitting = false }
+            }
+            do {
+                guard handoff === grant, grant.selection == target, active[key]?.requestID == original,
+                      !job.task.isCancelled else { throw CodexTarget.unavailable }
+                try await input.submit(request.prompt)
+                job.replay.add(request.prompt, kind: "person")
+                asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+            } catch {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error",
+                                                  message: "Check Codex before retrying. Draft kept.")))
+            }
+        }
+    }
+
     private func serveSend(_ request: ChatSend, on asker: Session) {
         guard let key = asker.guestKey else { return }
+        if request.followUpTo != nil || request.followUp != nil {
+            serveFollowUp(request, key: key, on: asker)
+            return
+        }
         guard active[key] == nil else {
             result(
                 ChatResult(id: request.id, ok: false, code: "busy",
@@ -310,6 +596,7 @@ final class ChatWireService {
                 key: key, on: asker, clearActive: false)
             return
         }
+        if opened == key { return continueCodex(request, key: key, on: asker) }
         guard let wireModelID = refs[key]?[request.ref] else {
             result(
                 ChatResult(id: request.id, ok: false, code: "unknown-model",
@@ -325,8 +612,8 @@ final class ChatWireService {
         if let store {
             chatID = ensureCurrent(key, store: store)
             if let chatID, conversations[key] == nil {
-                conversations[key] =
-                    (try? store.loadTranscript(chatID))?.turns ?? []
+                conversations[key] = (try? runtimeRegistry?.runtime(
+                    for: chatID).projection.providerTurns) ?? []
             }
         }
         /* A slash is a command, answered HERE with no model turn and no
@@ -341,14 +628,6 @@ final class ChatWireService {
         }
         var conversation = conversations[key] ?? []
         conversation.append(.user(request.prompt))
-        conversations[key] = conversation
-        persist(key: key, appending: [
-            StoredChatRow(kind: .person, text: request.prompt,
-                          toolName: nil, toolOK: nil),
-        ], turns: conversation, titledBy: request.prompt)
-        active[key] = ActiveTurn(requestID: request.id)
-        beat(key: key, on: asker, requestID: request.id)
-
         let mode = ChatMode(wire: request.mode)
         let loaded = skillsFor(key)
         let turns = conversation
@@ -364,8 +643,44 @@ final class ChatWireService {
                 home: record.intendedHome?.rawValue,
                 toolchainPin: nil)
         }
-        let projectContext = project
-        Task { [weak self, weak asker, harness] in
+        startTurn(
+            id: request.id, wireModelID: wireModelID, mode: mode,
+            loadedSkills: loaded,
+            project: project, turns: turns, key: key, on: asker
+        ) { [weak self] in
+            guard let self else { return }
+            guard let chatID else {
+                self.conversations[key] = turns
+                return
+            }
+            guard let runtime = try self.runtimeRegistry?.runtime(for: chatID)
+            else { throw ChatQueueRunError.runtimeUnavailable }
+            _ = try runtime.beginTurn(prompt: request.prompt)
+            self.conversations[key] = runtime.projection.providerTurns
+            if let store = self.store,
+               let summary = try? store.summary(chatID),
+               summary.title == ChatStore.untitled {
+                _ = try? store.rename(
+                    chatID, to: String(request.prompt.prefix(60)))
+            }
+        }
+    }
+
+    /// The one road from a resolved guest request into the harness. Ordinary
+    /// chat.send resolves connection refs above; queued work resolves its
+    /// durable stamped identities in serveQueue. Everything after that point
+    /// must be identical: active ownership, heartbeat, event projection and
+    /// terminal correlation all live here.
+    private func startTurn(
+        id: Int, wireModelID: String, mode: ChatMode,
+        loadedSkills: [String], project: ChatProjectContext?,
+        turns: [ChatTurn], key: GuestKey, on asker: Session,
+        accepted: (@MainActor () throws -> Void)? = nil
+    ) {
+        active[key] = ActiveTurn(requestID: id)
+        beat(key: key, on: asker, requestID: id)
+        Task { @MainActor [weak self, weak asker, harness] in
+            guard let self, let asker else { return }
             let started = await harness.run(
                 conversation: key.text,
                 wireModelID: wireModelID,
@@ -373,24 +688,33 @@ final class ChatWireService {
                 addressing: key.text,
                 origin: .guestWire,
                 mode: mode,
-                loadedSkills: loaded,
-                project: projectContext
+                loadedSkills: loadedSkills,
+                project: project
             ) { [weak self, weak asker] event in
                 Task { @MainActor [weak self, weak asker] in
-                    guard let self, let asker else { return }
+                    guard let self, let asker, self.active[key]?.requestID == id else { return }
                     self.handle(event, key: key, on: asker)
                 }
             }
-            if !started {
-                // The busy gate above makes this unreachable in
-                // practice; answer honestly anyway rather than hang.
-                await MainActor.run { [weak self, weak asker] in
-                    guard let self, let asker else { return }
-                    self.result(
-                        ChatResult(id: request.id, ok: false, code: "busy",
-                                   message: "An answer is still arriving"),
-                        key: key, on: asker, clearActive: true)
-                }
+            guard started else {
+                /* The service gate normally makes this unreachable, but the
+                   harness is the final atomic owner. In particular, a queued
+                   prompt is consumed only by `accepted`, so this refusal
+                   cannot lose it. */
+                self.result(
+                    ChatResult(id: id, ok: false, code: "busy",
+                               message: "An answer is still arriving"),
+                    key: key, on: asker, clearActive: true)
+                return
+            }
+            do {
+                try accepted?()
+            } catch {
+                self.active[key] = nil
+                _ = await harness.cancel(conversation: key.text)
+                asker.send(.chatResult(ChatResult(
+                    id: id, ok: false, code: "provider-error",
+                    message: "The pending prompt could not be started")))
             }
         }
     }
@@ -403,6 +727,11 @@ final class ChatWireService {
             asker.send(.chatResult(ChatResult(
                 id: request.id, ok: false, code: "not-running",
                 message: nil)))
+            return
+        }
+        if opened == key, let target = handoff?.selection {
+            jobs[target.id]?.review.stop()
+            jobs[target.id]?.task.cancel()
             return
         }
         Task { [harness] in
@@ -420,17 +749,25 @@ final class ChatWireService {
                 message: "Cancel the streaming answer first")))
             return
         }
-        conversations[key] = []
-        /* A blank page is now a NEW CHAT rather than an erasure: the
-           one it replaces is on disk and listed a moment later. It
-           inherits the project the person was working in, because
-           "new chat" while inside a project means another chat in that
-           project, not a trip back to the top. */
         if let store {
-            let project = (try? currentSummary(key, store: store))?.projectID
-            currentChat[key] = try? store.createChat(
-                in: project, origin: .guest).id
+            var project = (try? currentSummary(key, store: store))?.projectID
+            if let ref = request.project {
+                project = resolveProject(ref, key: key, store: store)
+                guard ref == "none" || project != nil else {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                        code: "unknown-model", message: "Refresh the project list")))
+                    return
+                }
+            }
+            guard let chat = try? store.createChat(in: project, origin: .guest) else {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                    code: "provider-error", message: "Could not create chat")))
+                return
+            }
+            currentChat[key] = chat.id
         }
+        if handoff?.key == key { handoff?.resetToChats() }
+        conversations[key] = []
         asker.send(.chatResult(ChatResult(
             id: request.id, ok: true, code: nil, message: nil)))
     }
@@ -515,6 +852,160 @@ final class ChatWireService {
 
     // MARK: - Sessions, history and projects
 
+    private func serveQueue(_ request: ChatQueue, on asker: Session) {
+        guard let key = asker.guestKey,
+              let store = requireStore(id: request.id, on: asker) else { return }
+        if opened == key {
+            asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                code: "provider-error", message: "Queue unavailable in Codex")))
+            return
+        }
+        if request.op == .list, currentChat[key] == nil {
+            asker.send(.chatQueued(ChatQueued(id: request.id)))
+            return
+        }
+        guard let chatID = ensureCurrent(key, store: store) else {
+            asker.send(.chatResult(ChatResult(
+                id: request.id, ok: false, code: "provider-error",
+                message: "A saved chat could not be created")))
+            return
+        }
+        do {
+            guard let runtime = try runtimeRegistry?.runtime(for: chatID)
+            else { throw ChatQueueRunError.runtimeUnavailable }
+            switch request.op {
+            case .list:
+                break
+            case .cancel:
+                for prompt in runtime.projection.queuedPrompts {
+                    try runtime.cancelQueuedPrompt(prompt.id)
+                }
+            case .run:
+                guard active[key] == nil else {
+                    asker.send(.chatResult(ChatResult(
+                        id: request.id, ok: false, code: "busy",
+                        message: "An answer is still arriving")))
+                    return
+                }
+                guard let pending = runtime.projection.queuedPrompts.first else {
+                    asker.send(.chatResult(ChatResult(
+                        id: request.id, ok: false, code: "not-running",
+                        message: "There is no pending prompt")))
+                    return
+                }
+                guard let settings = pending.settings else {
+                    asker.send(.chatResult(ChatResult(
+                        id: request.id, ok: false, code: "provider-error",
+                        message: "The pending prompt has no saved settings")))
+                    return
+                }
+                let projectRecord = settings.projectID.flatMap {
+                    try? store.project($0)
+                }
+                let project = projectRecord.map {
+                    ChatProjectContext(
+                        name: $0.name, home: $0.intendedHome?.rawValue,
+                        toolchainPin: nil)
+                }
+                let turns = runtime.projection.providerTurns
+                    + [.user(pending.text)]
+                /* A queued prompt is model work by definition. Unlike an
+                   ordinary chat.send, it is never reparsed as an operational
+                   slash after reconnect; the skills it requested were already
+                   validated and stamped when it entered the queue. */
+                startTurn(
+                    id: request.id, wireModelID: settings.modelWireID,
+                    mode: settings.mode,
+                    loadedSkills: settings.skills, project: project,
+                    turns: turns, key: key, on: asker
+                ) { [weak self] in
+                    guard let self else { return }
+                    let taken = try runtime.takeNextQueuedPrompt()
+                    guard taken?.id == pending.id else {
+                        throw ChatQueueRunError.pendingChanged
+                    }
+                    self.conversations[key] = runtime.projection.providerTurns
+                    if let summary = try? store.summary(chatID),
+                       summary.title == ChatStore.untitled {
+                        _ = try? store.rename(
+                            chatID, to: String(pending.text.prefix(60)))
+                    }
+                }
+                return
+            case .replace:
+                guard let prompt = request.prompt,
+                      !prompt.isEmpty,
+                      prompt.utf8.count <= Self.promptCap else {
+                    asker.send(.chatResult(ChatResult(
+                        id: request.id, ok: false, code: "too-long",
+                        message: "A queued prompt must be 1-\(Self.promptCap) bytes")))
+                    return
+                }
+                guard let ref = request.ref,
+                      let model = refs[key]?[ref] else {
+                    asker.send(.chatResult(ChatResult(
+                        id: request.id, ok: false, code: "unknown-model",
+                        message: "No model with that ref on this connection")))
+                    return
+                }
+                let projectID: ChatProjectID?
+                if let project = request.project {
+                    guard let resolved = resolveProject(project, key: key, store: store) else {
+                        asker.send(.chatResult(ChatResult(
+                            id: request.id, ok: false, code: "unknown-model",
+                            message: "No project with that ref on this connection")))
+                        return
+                    }
+                    projectID = resolved
+                } else {
+                    projectID = try store.summary(chatID).projectID
+                }
+                let requestedSkills = request.skills ?? skillsFor(key).map {
+                    "/\($0)"
+                }
+                let skillNames = requestedSkills.map {
+                    String($0.drop(while: { $0 == "/" }))
+                }
+                guard skillNames.allSatisfy(harnessSkills.names.contains)
+                else {
+                    asker.send(.chatResult(ChatResult(
+                        id: request.id, ok: false, code: "provider-error",
+                        message: "The queue named a skill this host does not have")))
+                    return
+                }
+                let project = projectID.flatMap { try? store.project($0) }
+                _ = try runtime.replaceQueuedPrompt(
+                    prompt,
+                    settings: ChatQueuedSettings(
+                        modelWireID: model,
+                        modelLabel: refLabels[key]?[ref],
+                        mode: ChatMode(wire: request.mode),
+                        projectID: projectID,
+                        projectLabel: project?.name,
+                        skills: skillNames))
+            }
+            let pending = runtime.projection.queuedPrompts.first
+            asker.send(.chatQueued(ChatQueued(
+                id: request.id,
+                pending: pending.map {
+                    ChatQueuedItem(
+                        prompt: CloudText.displayable($0.text),
+                        mode: ($0.settings?.mode ?? .chat).rawValue,
+                        model: $0.settings?.modelLabel.map(ChatWireText.label),
+                        project: $0.settings?.projectLabel.map(ChatWireText.label))
+                })))
+        } catch {
+            asker.send(.chatResult(ChatResult(
+                id: request.id, ok: false, code: "provider-error",
+                message: "The pending prompt could not be saved")))
+        }
+    }
+
+    private enum ChatQueueRunError: Error {
+        case pendingChanged
+        case runtimeUnavailable
+    }
+
     /// The store, or a served refusal. One place, so every session ask
     /// answers the same way when saving is unavailable rather than
     /// four subtly different ways.
@@ -549,16 +1040,74 @@ final class ChatWireService {
     private func serveChats(_ request: ChatChats, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
-        guard let all = try? store.list() else {
+        attachLibrary(key)
+        let grant = handoff.flatMap { $0.key == key ? $0 : nil }
+        let offset = max(0, request.cursor ?? 0)
+        let setting = "Chat.navigator." + key.machine.slug
+        if let mode = request.navigator, offset == 0 {
+            if mode == "codex" || mode == "now" { permissions?.set(mode, forKey: setting) }
+            if let width = request.width { permissions?.set(min(320, max(150, width)), forKey: setting + ".width") }
+            if let hidden = request.collapsed { permissions?.set(hidden, forKey: setting + ".hidden") }
+        }
+        let scope = request.navigator == "restore" ? permissions?.string(forKey: setting) ?? "codex" : request.navigator
+        let width = permissions?.object(forKey: setting + ".width") as? Int
+        let collapsed = permissions?.object(forKey: setting + ".hidden") as? Bool
+        if scope == "codex", let grant {
+            Task {
+                do {
+                    var page = try await grant.sidebar.page(request, library: grant, reader: reader,
+                        defaults: permissions) { [self] id in
+                        guard let job = jobs[id] else { return nil }
+                        return job.review.awaitingDecision ? "approval" : "running"
+                    }
+                    guard handoff === grant else { throw CodexTarget.unavailable }
+                    page.width = width
+                    page.collapsed = collapsed
+                    asker.send(.chatRoster(page))
+                } catch {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error",
+                        message: "Could not load the Codex sidebar")))
+                }
+            }
+            return
+        }
+        if scope == nil, let listing = grant?.listing {
+            let start = min(offset, listing.count)
+            let end = min(start + Self.rosterRows, listing.count)
+            asker.send(.chatRoster(ChatRoster(id: request.id, chats: Array(listing[start..<end]),
+                                                more: end < listing.count)))
+            return
+        }
+        var pinned = grant?.home ?? []
+        if approvedMachine == nil, requestAccess != nil {
+            let waiting = pendingAccess == key
+            let label = deniedAccess.contains(key) ? "Codex denied - Retry" : "Request Codex access..."
+            pinned = [ChatRosterRow(ref: waiting ? "check" : "access",
+                label: waiting ? "Check host approval..." : label, origin: "browse")]
+        }
+        if scope == "codex" {
+            if pinned.isEmpty {
+                pinned = [ChatRosterRow(ref: "empty", label: "Codex unavailable", origin: "browse", role: "empty")]
+            }
+            asker.send(.chatRoster(ChatRoster(id: request.id, chats: pinned, more: false, navigator: "codex")))
+            return
+        }
+        guard let savedChats = try? store.list() else {
             asker.send(.chatResult(ChatResult(
                 id: request.id, ok: false, code: "provider-error",
                 message: "The saved chats could not be read")))
             return
         }
-        let start = min(max(0, request.cursor ?? 0), all.count)
-        let page = all[start..<min(start + Self.rosterRows, all.count)]
+        if scope != nil { pinned = [] }
+        let all = savedChats.filter { summary in
+            guard let query = request.query, !query.isEmpty else { return true }
+            return summary.title.localizedCaseInsensitiveContains(query)
+        }
+        var rows = offset == 0 ? pinned : []
+        let start = min(max(0, offset - pinned.count), all.count)
+        let page = all[start..<min(start + Self.rosterRows - rows.count, all.count)]
         let current = currentChat[key]
-        let rows = page.map { summary -> ChatRosterRow in
+        rows += page.map { summary -> ChatRosterRow in
             let ref = mintChatRef(summary.id, key: key)
             var detail = summary.turnCount == 0
                 ? "empty" : "\(summary.turnCount) turns"
@@ -575,17 +1124,71 @@ final class ChatWireService {
         }
         asker.send(.chatRoster(ChatRoster(
             id: request.id, chats: Array(rows),
-            more: start + page.count < all.count)))
+            more: start + page.count < all.count, navigator: scope == nil ? nil : "now",
+            width: width, collapsed: collapsed)))
     }
 
     private func serveOpen(_ request: ChatOpen, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
-        guard active[key] == nil else {
+        if request.action != nil {
+            Task {
+                do {
+                    guard let grant = handoff, grant.key == key, let target = grant.resolve(request.ref),
+                          jobs[target.id] == nil, !target.isDraft else { throw CodexTarget.unavailable }
+                    try await grant.sidebar.manage(request, target: target, reader: reader)
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                } catch {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "provider-error",
+                        message: "Unable to change this thread")))
+                }
+            }
+            return
+        }
+        if requestAccess != nil, ["access", "check"].contains(request.ref) {
+            if request.ref == "access" { requestLibrary(key, name: asker.guestName) }
+            asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+            return
+        }
+        let previous = opened == key ? handoff?.selection : nil
+        guard active[key] == nil || (previous != nil && request.background == true) else {
             asker.send(.chatResult(ChatResult(
                 id: request.id, ok: false, code: "busy",
                 message: "Cancel the streaming answer first")))
             return
+        }
+        if let grant = handoff, grant.key == key {
+            if let target = grant.selection, let job = jobs[target.id],
+               active[key]?.requestID == job.request, job.review.answer(request.ref) {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                return
+            }
+            if request.background != true, let target = grant.resolve(request.ref),
+               jobs[target.id] != nil {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                    code: "busy", message: "This thread is running")))
+                return
+            }
+            if grant.canNavigate(request.ref) {
+                Task {
+                    do {
+                        try await grant.navigate(request.ref, reader: reader)
+                        guard handoff === grant else { throw CodexTarget.unavailable }
+                        asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                    } catch {
+                        asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                            code: "provider-error", message: "Could not load Codex threads")))
+                    }
+                }
+                return
+            }
+            if grant.select(request.ref) {
+                currentChat[key] = nil
+                conversations[key] = nil
+                switchStream(from: previous, to: grant.selection, key: key,
+                             request: request, on: asker)
+                return
+            }
         }
         guard let id = chatRefs[key]?[request.ref],
               let summary = try? store.summary(id) else {
@@ -598,15 +1201,28 @@ final class ChatWireService {
            the conversation to answer, the guest asks for the rows it can
            draw. Opening a long chat therefore costs one read on this
            side and nothing on the wire. */
+        if opened == key { _ = handoff?.select(nil) }
         currentChat[key] = summary.id
         conversations[key] = (try? store.loadTranscript(summary.id))?.turns ?? []
-        asker.send(.chatResult(ChatResult(
-            id: request.id, ok: true, code: nil, message: nil)))
+        switchStream(from: previous, to: nil, key: key, request: request, on: asker)
     }
 
     private func serveHistory(_ request: ChatHistory, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if opened == key, let grant = handoff, grant.key == key {
+            Task {
+                do {
+                    let page = try await grant.page(request, reader: reader)
+                    guard opened == key, handoff === grant else { throw CodexTarget.unavailable }
+                    asker.send(.chatTranscript(page))
+                } catch {
+                    asker.send(.chatResult(ChatResult(id: request.id, ok: false,
+                        code: "provider-error", message: "Reopen the thread in Chat")))
+                }
+            }
+            return
+        }
         guard let id = currentChat[key],
               let transcript = try? store.loadTranscript(id) else {
             // A conversation nobody has saved yet has no history, and
@@ -634,20 +1250,51 @@ final class ChatWireService {
     private func serveProjects(_ request: ChatProjects, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
-        let all = (try? store.listProjects()) ?? []
-        let start = min(max(0, request.cursor ?? 0), all.count)
-        let page = all[start..<min(start + Self.rosterRows, all.count)]
-        let current = (try? currentSummary(key, store: store))??.projectID
-        let rows = page.map { record -> ChatProjectRow in
-            ChatProjectRow(
-                ref: mintProjectRef(record.id, key: key),
-                label: ChatWireText.label(record.name),
-                home: record.intendedHome?.rawValue,
-                current: record.id == current ? true : nil)
+        if request.navigator == "codex" {
+            guard let grant = handoff, grant.key == key else {
+                asker.send(.chatProjectRoster(ChatProjectRoster(id: request.id, projects: [], more: false)))
+                return
+            }
+            Task {
+                let page = try? await grant.sidebar.projectPage(request, library: grant, reader: reader)
+                let empty = ChatProjectRoster(id: request.id, projects: [], more: false)
+                asker.send(.chatProjectRoster(handoff === grant ? page ?? empty : empty))
+            }
+            return
         }
+        let folders = (try? store.listProjects()) ?? []
+        let current = (try? currentSummary(key, store: store))??.projectID
+        let linked = Set(folders.compactMap(\.linkedProjectID))
+        var rows = folders.map { record in
+            ChatProjectRow(ref: mintProjectRef(.folder(record.id), key: key),
+                           label: ChatWireText.label(record.name), home: record.intendedHome?.rawValue,
+                           current: record.id == current ? true : nil)
+        }
+        for project in projectCatalog() where !linked.contains(project.projectID) {
+            rows.append(ChatProjectRow(ref: mintProjectRef(.code(project.projectID), key: key),
+                                       label: ChatWireText.label(project.name), home: project.home.rawValue))
+        }
+        let start = max(0, request.cursor ?? 0)
+        let page = rows.dropFirst(start).prefix(Self.rosterRows)
         asker.send(.chatProjectRoster(ChatProjectRoster(
-            id: request.id, projects: Array(rows),
-            more: start + page.count < all.count)))
+            id: request.id, projects: Array(page), more: start + page.count < rows.count)))
+    }
+
+    /// Browsing never creates folders. On selection, reuse a link made
+    /// since discovery or create one pointing to the existing code project.
+    private func resolveProject(_ ref: String, key: GuestKey, store: ChatStore) -> ChatProjectID? {
+        switch projectRefs[key]?[ref] {
+        case .folder(let id): return id
+        case .code(let id):
+            guard let project = projectCatalog().first(where: { $0.projectID == id }),
+                  let folders = try? store.listProjects() else { return nil }
+            let folder = folders.first { $0.linkedProjectID == id }
+                ?? (try? store.createProject(name: project.name, linkedProjectID: id, intendedHome: project.home))
+            guard let folder else { return nil }
+            projectRefs[key]?[ref] = .folder(folder.id)
+            return folder.id
+        case nil: return nil
+        }
     }
 
     private func serveProject(_ request: ChatProject, on asker: Session) {
@@ -658,6 +1305,7 @@ final class ChatWireService {
                 id: request.id, ok: ok, code: code,
                 message: message.map(CloudText.displayable))))
         }
+        if opened == key { return answer(false, "provider-error", "Codex owns this workspace") }
         guard let chat = ensureCurrent(key, store: store) else {
             return answer(false, "provider-error", "This chat could not be saved")
         }
@@ -667,7 +1315,7 @@ final class ChatWireService {
             answer(true)
         case "select":
             guard let ref = request.ref,
-                  let project = projectRefs[key]?[ref] else {
+                  let project = resolveProject(ref, key: key, store: store) else {
                 return answer(false, "unknown-model",
                               "No project with that ref on this connection")
             }
@@ -731,50 +1379,6 @@ final class ChatWireService {
         }
     }
 
-    /// Appends to the current chat's saved transcript, refreshing the
-    /// turns wholesale and the rows by addition.
-    ///
-    /// Best-effort by design: a store that cannot be written must not
-    /// take a live conversation down, so a failure here loses the
-    /// SAVING of a turn and never the turn.
-    private func persist(
-        key: GuestKey, appending rows: [StoredChatRow],
-        turns: [ChatTurn], titledBy prompt: String?
-    ) {
-        guard let store, let id = ensureCurrent(key, store: store) else {
-            return
-        }
-        var transcript = (try? store.loadTranscript(id)) ?? StoredChatTranscript()
-        transcript.rows.append(contentsOf: rows)
-        transcript.turns = turns
-        _ = try? store.saveTranscript(transcript, for: id)
-        /* A chat names itself after the first thing said in it, the way
-           the host's own sidebar does — an untouched title only. */
-        if let prompt, let summary = try? store.summary(id),
-            summary.title == ChatStore.untitled {
-            _ = try? store.rename(id, to: String(prompt.prefix(60)))
-        }
-    }
-
-    /// What a finished turn leaves on the page. Tool calls become tool
-    /// rows so a reopened chat still shows the model's hands.
-    private static func rows(from turns: [ChatTurn]) -> [StoredChatRow] {
-        turns.flatMap { turn -> [StoredChatRow] in
-            turn.content.compactMap { content in
-                switch content {
-                case .text(let text):
-                    return StoredChatRow(kind: .model, text: text,
-                                         toolName: nil, toolOK: nil)
-                case .toolCall(let call):
-                    return StoredChatRow(kind: .tool, text: call.name,
-                                         toolName: call.name, toolOK: nil)
-                case .toolResult:
-                    return nil
-                }
-            }
-        }
-    }
-
     private func mintChatRef(_ id: ChatID, key: GuestKey) -> String {
         if let existing = chatRefs[key]?.first(where: { $0.value == id })?.key {
             return existing
@@ -786,7 +1390,7 @@ final class ChatWireService {
         return ref
     }
 
-    private func mintProjectRef(_ id: ChatProjectID, key: GuestKey) -> String {
+    private func mintProjectRef(_ id: ProjectDestination, key: GuestKey) -> String {
         if let existing = projectRefs[key]?
             .first(where: { $0.value == id })?.key {
             return existing
@@ -799,8 +1403,7 @@ final class ChatWireService {
     }
 
     private func projectRef(for id: ChatProjectID, key: GuestKey) -> String? {
-        projectRefs[key]?.first(where: { $0.value == id })?.key
-            ?? mintProjectRef(id, key: key)
+        mintProjectRef(.folder(id), key: key)
     }
 
     private static let when: DateFormatter = {
@@ -815,8 +1418,12 @@ final class ChatWireService {
         _ event: ChatHarnessEvent, key: GuestKey, on asker: Session
     ) {
         guard var turn = active[key] else { return }
+        let runtime = currentChat[key].flatMap {
+            try? runtimeRegistry?.runtime(for: $0)
+        }
         switch event {
         case .delta(let part):
+            runtime?.receiveDelta(part)
             turn.pendingText += part
             active[key] = turn
             // Coalesce: token-sized frames would flood a 68030. Flush
@@ -833,18 +1440,44 @@ final class ChatWireService {
                 }
             }
         case .activity(let line):
+            try? runtime?.reportProviderActivity(line)
             flush(key: key, on: asker)
             remember(line, key: key)
-            status(line, key: key, on: asker)
-        case .toolStarted(let name):
+            // Workspace providers report prose but no stable call identity.
+            // Keep the typed lifecycle while leaving `call` absent rather
+            // than pretending unrelated reports belong to one activity.
+            status(line, phase: .running, verb: line, key: key, on: asker)
+        case .toolStarted(let callID, let name, let argumentsJSON):
+            try? runtime?.beginTool(
+                callID: ChatCallID(callID), name: name,
+                argumentsJSON: argumentsJSON)
             flush(key: key, on: asker)
             remember("Using \(name)", key: key)
-            status("Using \(name)", key: key, on: asker)
-        case .toolFinished:
-            // The next delta or status says what happened; a per-tool
-            // "done" line would be noise on a one-line display.
-            break
+            guard var current = active[key] else { return }
+            current.nextCall += 1
+            let ref = "c\(current.nextCall)"
+            current.callRefs[callID] = ref
+            current.callLabels[callID] = name
+            active[key] = current
+            status("Using \(name)", call: ref, phase: .running,
+                   verb: "Using \(name)", key: key, on: asker)
+        case .toolFinished(let callID, let text, let imagePNG, let isError):
+            try? runtime?.finishTool(
+                callID: ChatCallID(callID), text: text,
+                imagePNG: imagePNG, isError: isError)
+            guard let current = active[key] else { return }
+            let ref = current.callRefs[callID]
+            let name = current.callLabels[callID] ?? "Tool"
+            status(isError ? "\(name) failed" : "", call: ref,
+                   phase: isError ? .failed : .completed,
+                   verb: "Using \(name)",
+                   outcome: isError ? text : ChatToolSession.toolLabel(name), key: key, on: asker)
         case .skillLoaded(let name):
+            if opened == key {
+                status("Loaded skill \(name)", key: key, on: asker)
+                return
+            }
+            try? runtime?.loadSkill(name)
             /* Recorded so the NEXT turn's system prompt carries the
                body; this turn already read it as the tool result. */
             var loaded = loadedSkills[key] ?? []
@@ -855,16 +1488,25 @@ final class ChatWireService {
             status("Loaded skill \(name)", key: key, on: asker)
         case .finished(let outcome):
             flush(key: key, on: asker)
-            status("", key: key, on: asker)
+            if outcome.ok {
+                status("", key: key, on: asker)
+            } else {
+                let phase: ChatActivityPhase = outcome.code == "cancelled"
+                    ? .interrupted : .failed
+                status(outcome.message ?? outcome.code ?? "Turn failed",
+                       call: "turn", phase: phase, verb: "Answering",
+                       outcome: outcome.message ?? outcome.code,
+                       key: key, on: asker)
+            }
             var conversation = conversations[key] ?? []
             conversation.append(contentsOf: outcome.appended)
             conversations[key] = conversation
-            /* Saved at the END of the turn, and only the answer text:
-               the rows are what a page draws, the turns are what the
-               model is re-sent, and both halves are needed because
-               either alone loses something (ChatStore's own rule). */
-            persist(key: key, appending: Self.rows(from: outcome.appended),
-                    turns: conversation, titledBy: nil)
+            try? runtime?.finish(
+                ok: outcome.ok, code: outcome.code,
+                message: outcome.message)
+            if let runtime {
+                conversations[key] = runtime.projection.providerTurns
+            }
             result(
                 ChatResult(
                     id: turn.requestID, ok: outcome.ok,
@@ -896,12 +1538,21 @@ final class ChatWireService {
         }
     }
 
-    private func status(_ text: String, key: GuestKey, on asker: Session) {
+    private func status(
+        _ text: String, call: String? = nil,
+        phase: ChatActivityPhase? = nil, verb: String? = nil,
+        outcome: String? = nil, key: GuestKey, on asker: Session
+    ) {
         guard var turn = active[key] else { return }
         turn.lastFrameAt = Date()
         active[key] = turn
         asker.send(.chatStatus(ChatStatus(
-            id: turn.requestID, text: CloudText.displayable(text))))
+            id: turn.requestID, text: CloudText.displayable(text),
+            call: call.map { String($0.prefix(16)) }, phase: phase,
+            verb: verb.map { ChatWireText.label($0) },
+            outcome: outcome.map {
+                String(CloudText.displayable($0).prefix(96))
+            })))
     }
 
     private func remember(_ line: String, key: GuestKey) {
@@ -919,13 +1570,14 @@ final class ChatWireService {
     /// is carried so a beat left over from a finished turn cannot speak
     /// for the next one.
     private func beat(key: GuestKey, on asker: Session, requestID: Int) {
+        let generation = active[key]?.heartbeatGeneration
         Task { @MainActor [weak self, weak asker] in
             let interval = self?.heartbeatInterval
                 ?? ChatWireService.heartbeat
             try? await Task.sleep(
                 nanoseconds: UInt64(interval * 1_000_000_000))
             guard let self, let asker,
-                  let turn = self.active[key],
+                  let turn = self.active[key], turn.heartbeatGeneration == generation,
                   turn.requestID == requestID else { return }
             if Date().timeIntervalSince(turn.lastFrameAt) >= interval {
                 let line = turn.lastActivity.isEmpty

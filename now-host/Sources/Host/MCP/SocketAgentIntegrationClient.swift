@@ -322,6 +322,18 @@ struct SocketAgentIntegrationClient: AgentIntegrationClient {
         }
     }
 
+    func installAndRelaunch() async -> AgentIntegrationInstallAndRelaunchResult {
+        guard let client else { return .hostUnavailable }
+        do {
+            if let refusal = await compatibilityRefusal(client) {
+                return .unavailable(refusal)
+            }
+            return try await client.installAndRelaunch()
+        } catch {
+            return .unavailable(unavailable(for: error))
+        }
+    }
+
     func cancelTransfer() async
         -> AgentIntegrationTransferCancelResult {
         guard let client else {

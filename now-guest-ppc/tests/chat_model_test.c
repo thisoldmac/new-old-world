@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "chat_model.h"
+#include "chat_typeset.h"
 
 static void test_providers_fill_rows_whatever_their_state(void)
 {
@@ -63,6 +64,20 @@ static void test_model_pages_carry_refs_and_more(void)
     assert(strcmp(rows[0].ref, "m1") == 0);
     assert(strcmp(rows[0].label, "Qwen3.5-122B-A10B-Heretic") == 0);
     assert(strcmp(rows[1].detail, "local") == 0);
+
+    {
+        n = chat_parse_models("{\"models\":[{\"ref\":\"m4\",\"selected\":true,"
+            "\"desktop\":true,\"effort\":\"high\",\"efforts\":\"low,high\"}]}",
+            rows, kChatPageRows, &more, from, sizeof from);
+        assert(n == 1 && rows[0].desktop && rows[0].selected);
+        assert(!strcmp(rows[0].effort, "high"));
+        {
+            char levels[2][16];
+            assert(chat_efforts(rows, levels, 2) == 2);
+            assert(!strcmp(levels[1], "high"));
+            assert(chat_efforts(rows, levels, 1) == 1);
+        }
+    }
 
     /* The last page: more false (or absent) ends the loop. */
     n = chat_parse_models(
@@ -266,6 +281,20 @@ static void test_transcript_streams_and_rolls(void)
    which is the one thing a parser test must not invent - these are the
    shapes ChatServingTests asserts on the other side. */
 
+static void test_structured_roster(void)
+{
+    ChatRosterRow rows[2];
+    const char *reply = "{\"chats\":[{\"ref\":\"folder\",\"origin\":\"browse\","
+        "\"label\":\"Project\",\"role\":\"project\",\"expanded\":true,\"draft\":\"d\"},"
+        "{\"ref\":\"task\",\"origin\":\"codex\",\"label\":\"Title\",\"role\":\"thread\","
+        "\"parent\":\"folder\",\"activity\":\"approval\",\"pinned\":false}]}";
+    assert(chat_parse_roster(reply, rows, 2, NULL) == 2);
+    assert(!strcmp(rows[0].role, "project") && rows[0].expanded);
+    assert(!strcmp(rows[0].draft, "d") && rows[0].pinned == -1);
+    assert(!strcmp(rows[1].role, "thread") && !strcmp(rows[1].parent, rows[0].ref));
+    assert(!strcmp(rows[1].activity, "approval") && rows[1].pinned == 0);
+}
+
 static void test_roster_rows_carry_origin_and_never_transcript_text(void)
 {
     const char *reply =
@@ -322,6 +351,12 @@ static void test_projects_carry_their_home(void)
     assert(strcmp(rows[0].home, "guest") == 0);
     assert(rows[0].current);
     assert(strcmp(rows[1].home, "host") == 0);
+    assert(!rows[0].draft[0]);
+    n = chat_parse_projects("{\"projects\":[{\"ref\":\"none\",\"draft\":\"x1234567\"},"
+                            "{\"ref\":\"x2\",\"draft\":\"x3\"}],\"more\":true}",
+                            rows, kChatMaxProjects, &more);
+    assert(n == 2 && more && !strcmp(rows[0].draft, "x1234567"));
+    assert(!strcmp(rows[1].draft, "x3"));
 }
 
 static void test_skills_carry_command_and_detail(void)
@@ -470,8 +505,195 @@ static void test_a_selection_moves_with_the_rows_it_named(void)
     assert(chat_transcript_sel_anchor(&t) == -1);
 }
 
+static void test_history_seams(void)
+{
+    ChatTranscript source;
+    ChatHistoryRow history[2];
+    ChatPage page = {0};
+    ChatWidths widths;
+    char text[kChatCols];
+    int more;
+    memset(&widths, 5, sizeof widths);
+    assert(chat_parse_history("{\"rows\":[{\"kind\":\"model\",\"text\":\"Hello \"},"
+        "{\"kind\":\"model\",\"text\":\"world\",\"continuation\":true}]}",
+        history, 2, &more) == 2);
+    chat_transcript_reset(&source);
+    chat_prepend_history(&source, history + 1, 1);
+    chat_prepend_history(&source, history, 1);
+    chat_page_fit(&page, &source, &widths, 150, 0);
+    assert(page.start[2] == 2);
+    chat_page_text(&page, &source, &widths, 1, text);
+    assert(strcmp(text, "Hello world") == 0);
+    assert(chat_paragraph_end(&source, 0) == 2);
+}
+
+static void test_activity_group(void)
+{
+    ChatTranscript t;
+    ChatPage page = {0};
+    ChatWidths widths;
+    char text[kChatCols];
+    memset(&widths, 5, sizeof widths);
+    chat_transcript_reset(&t);
+    chat_transcript_add(&t, kChatLineWork, "* ", "Read file");
+    chat_transcript_add(&t, kChatLineWork, "* ", "Edited file");
+    chat_page_fit(&page, &t, &widths, 240, 0);
+    chat_transcript_add(&t, kChatLineMarker, "* ", "Failure");
+    chat_page_fit(&page, &t, &widths, 240, 1);
+    assert(chat_page_text(&page, &t, &widths, 0, text) == kChatSteps);
+    assert(!strcmp(text, "Show activity (2 steps)"));
+    assert(chat_page_damage_start(&page, &t, 1) == 0);
+    assert(chat_page_source(&page, 1) == 2);
+    page.show_steps = 1;
+    chat_page_fit(&page, &t, &widths, 240, 0);
+    assert(chat_page_text(&page, &t, &widths, 1, text) == kChatDetail);
+    assert(!strcmp(text, "Edited file"));
+    assert(chat_page_damage_start(&page, &t, 1) == 1);
+    assert(chat_page_source(&page, 2) == 2);
+}
+
+static void test_typeset(void)
+{
+    ChatTranscript source;
+    ChatPage page = {0};
+    ChatWidths widths;
+    char text[kChatCols];
+    int i;
+
+    memset(&widths, 5, sizeof widths);
+    widths.body['W'] = 12;
+    chat_transcript_reset(&source);
+    chat_transcript_add(&source, kChatLinePerson, "> ", "WW abc");
+    chat_transcript_add(&source, kChatLinePerson, "> ", "more");
+    chat_transcript_add(&source, kChatLineModel, NULL, "## Title");
+    chat_transcript_add(&source, kChatLineModel, NULL, "```c");
+    chat_transcript_add(&source, kChatLineModel, NULL, "  ## x");
+    chat_transcript_add(&source, kChatLineModel, NULL, "```");
+    chat_page_fit(&page, &source, &widths, 26, 0);
+    assert(page.start[1] == 3 && page.start[2] == 4);
+    assert(chat_page_source(&page, 2) == 0);
+    assert(chat_page_source(&page, 3) == 1);
+    assert(chat_page_text(&page, &source, &widths, 2, text) == kChatBody);
+    assert(strcmp(text, "abc") == 0);
+    assert(chat_page_text(&page, &source, &widths, 5, text) == kChatHeading);
+    assert(strcmp(text, "Title") == 0);
+    assert(chat_page_text(&page, &source, &widths, page.start[4], text) == kChatCode);
+    assert(strcmp(text, "  ## ") == 0);
+    chat_page_fit(&page, &source, &widths, 240, 0);
+    assert(page.start[1] == 2);
+    chat_transcript_begin_answer(&source);
+    chat_transcript_feed(&source, "one");
+    chat_page_fit(&page, &source, &widths, 240, 6);
+    assert(chat_page_text(&page, &source, &widths, page.start[6], text) == kChatBody);
+    for (i = 0; i < 50; ++i) chat_transcript_feed(&source, "W");
+    chat_page_fit(&page, &source, &widths, 240, 6);
+    assert(page.start[7] == page.start[6] + 3);
+
+    /* At capacity a new answer may change neither the visible count
+       nor the tail length. A discarded source row still forces reflow. */
+    chat_transcript_reset(&source);
+    chat_transcript_add(&source, kChatLinePerson, "> ", "old");
+    for (i = 1; i < kChatMaxLines; ++i)
+        chat_transcript_add(&source, kChatLineModel, NULL, "body");
+    chat_page_fit(&page, &source, &widths, 240, 0);
+    assert(page.speaker[1]);
+    assert(source.dropped == 0);
+    chat_transcript_add(&source, kChatLineModel, NULL, "more");
+    assert(source.dropped == 1);
+    chat_transcript_begin_answer(&source);
+    chat_transcript_feed(&source, "tail");
+    chat_page_fit(&page, &source, &widths, 240, 0);
+    assert(page.count == kChatMaxLines + 1);
+    assert(!page.speaker[1]);
+    assert(chat_page_source(&page, page.start[page.count] - 1) == kChatMaxLines);
+    chat_transcript_reset(&source);
+    assert(source.dropped == 0);
+}
+
+static void test_history_window(void)
+{
+    static ChatTranscript t;
+    ChatHistoryWindow w = {0};
+    ChatHistoryRow rows[kChatHistoryRows] = {0};
+    int i;
+    chat_transcript_reset(&t);
+    /* A long reply, followed backwards by a prompt split at a page seam. */
+    for (i = 0; i < 5; ++i) {
+        chat_history_merge(&w, &t, rows, kChatHistoryRows, 1);
+        assert(chat_history_prefetch(&t));
+    }
+    rows[0].kind = kChatLinePerson;
+    chat_history_merge(&w, &t, rows, 1, 1);
+    assert(chat_history_prefetch(&t));
+    rows[0].kind = kChatLineModel;
+    rows[1].kind = kChatLinePerson;
+    chat_history_merge(&w, &t, rows, 2, 1);
+    assert(!chat_history_prefetch(&t));
+
+    /* Walk off both ends. Row values are distances from the newest
+       edge, so duplicates, skips and reversed pages all fail. */
+    memset(&w, 0, sizeof w);
+    chat_transcript_reset(&t);
+    while (w.taken < kChatMaxLines + 40) {
+        for (i = 0; i < kChatHistoryRows; ++i)
+            snprintf(rows[i].text, kChatCols, "%d", w.taken + kChatHistoryRows - i);
+        chat_history_merge(&w, &t, rows, kChatHistoryRows, 1);
+    }
+    assert(t.count == kChatMaxLines && w.newer == w.taken - t.count);
+    assert(!chat_history_prefetch(&t));
+    while (w.newer) {
+        int cursor;
+        w.forward = w.newer < kChatHistoryRows ? w.newer : kChatHistoryRows;
+        if (w.forward > 13) {
+            int old = w.newer;
+            assert(chat_history_merge(&w, &t, rows, 13, 1) == 0);
+            assert(w.newer == old && w.forward == 13);
+        }
+        cursor = chat_history_cursor(&w);
+        for (i = 0; i < kChatHistoryRows; ++i)
+            snprintf(rows[i].text, kChatCols, "%d", cursor + kChatHistoryRows - i);
+        chat_history_merge(&w, &t, rows, kChatHistoryRows, 1);
+        assert(w.newer == cursor && w.taken == cursor + t.count);
+    }
+    for (i = 0; i < t.count; ++i) {
+        char want[32];
+        snprintf(want, sizeof want, "%d", t.count - i);
+        assert(!strcmp(t.lines[i] + (t.kind[i] == kChatLinePerson ? 2 : 0), want));
+    }
+}
+
+static void test_sidebar_damage(void)
+{
+    ChatRosterRow row = {0}, next;
+    strcpy(row.ref, "a");
+    strcpy(row.title, "Thread");
+    next = row;
+    next.current = 1;
+    strcpy(next.detail, "changed time");
+    strcpy(next.label, "hidden");
+    assert(chat_row_change(&row, &next) == kChatRowSame);
+    strcpy(next.activity, "running");
+    assert(chat_row_change(&row, &next) == kChatRowLabel);
+    next = row;
+    strcpy(next.title, "Renamed");
+    assert(chat_row_change(&row, &next) == kChatRowLabel);
+    next = row;
+    strcpy(next.parent, "results");
+    assert(chat_row_change(&row, &next) == kChatRowStructure);
+    row = next;
+    strcpy(next.detail, "Other folder");
+    assert(chat_row_change(&row, &next) == kChatRowLabel);
+    next.expanded = 1;
+    assert(chat_row_change(&row, &next) == kChatRowStructure);
+}
+
 int main(void)
 {
+    test_sidebar_damage();
+    test_history_window();
+    test_activity_group();
+    test_typeset();
+    test_history_seams();
     test_providers_fill_rows_whatever_their_state();
     test_model_pages_carry_refs_and_more();
     test_delta_and_status_decode_their_text();
@@ -479,6 +701,7 @@ int main(void)
     test_feed_is_chunk_safe_across_word_boundaries();
     test_feed_wraps_at_spaces_and_hard_breaks_long_words();
     test_transcript_streams_and_rolls();
+    test_structured_roster();
     test_roster_rows_carry_origin_and_never_transcript_text();
     test_a_row_with_no_origin_is_not_claimed_as_local();
     test_projects_carry_their_home();

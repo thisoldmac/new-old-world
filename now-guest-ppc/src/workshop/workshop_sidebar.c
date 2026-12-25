@@ -92,6 +92,22 @@ static Boolean g_active = true;
    permutation of 1..kWorkshopNavRows no matter what was on disk. */
 static short g_order[kWorkshopNavRows];
 static Boolean g_collapsed;
+static Boolean g_chat_focus;
+static Boolean g_saved_rail;
+static Boolean g_chat_rail = true;
+
+void workshop_sidebar_focus_chat(Boolean focus)
+{
+    if (g_chat_focus == focus) return;
+    if (focus) {
+        g_saved_rail = g_collapsed;
+        g_collapsed = g_chat_rail;
+    } else {
+        g_chat_rail = g_collapsed;
+        g_collapsed = g_saved_rail;
+    }
+    g_chat_focus = focus;
+}
 static short g_scroll_top;
 
 /* The hand-drawn help tag for a rail row.
@@ -159,7 +175,7 @@ static void order_persist(void)
     for (i = 0; i < kWorkshopNavRows; ++i) {
         prefs.sidebar_order[i] = g_order[i];
     }
-    prefs.sidebar_collapsed = g_collapsed;
+    prefs.sidebar_collapsed = g_chat_focus ? g_saved_rail : g_collapsed;
     now_prefs_save(&prefs);
 }
 

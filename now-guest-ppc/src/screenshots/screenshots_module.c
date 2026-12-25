@@ -642,7 +642,9 @@ static const WorkshopModuleOps k_ops = {
     shots_describe_scene,
     /* copy_text: a picture, not words. The caption alone is not worth a
        Copy, and a PICT flavor is a different feature. */
-    NULL
+    NULL,
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *screenshots_module_ops(void)

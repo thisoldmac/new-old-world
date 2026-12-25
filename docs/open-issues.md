@@ -7,6 +7,413 @@ search:
 
 # Open issues
 
+## Focus during an automatic application relaunch (2026-12-24)
+
+The host panel installed build `fab79141908d` on a Wallstreet running
+Mac OS 9.2.2. The host log recorded the relaunch result and a fresh
+connection reporting the exact offered build. During the gap, a second
+PowerBook became the command target and stayed selected.
+
+Host loopback tests now exercise a brief period with no command target
+after the application confirms relaunch. The original machine regains
+focus on reconnect unless another machine was explicitly selected or
+the 30-second grace period expired. Matching the full offered build on a
+new session remains necessary for a successful update receipt. Ordinary
+disconnects continue to promote the oldest remaining guest immediately.
+Repeat with two physical Macs before claiming hardware verification.
+
+## Connector guest updates
+
+Full Access agents can request Install and Relaunch for the catalog
+application. A successful receipt identifies the new session and build.
+The host panel installed the composer build on a PowerBook G3 and the
+project picker appeared after reconnect. A connector-initiated install
+on physical hardware remains unverified.
+
+## Chat repaint and scrollback (2026-12-24)
+
+The PowerPC sidebar uses a steady running marker. The Mac OS 9.1
+emulator showed one selection after switching threads and no change
+in the sidebar pixels across 176 sampled frames of a running turn.
+A 671-row fixture with a 120-line reply paged from the latest answer
+to the first row and back without using Earlier. The guest asks for
+96 rows on open and continues through the latest prompt, up to 600
+resident rows. Longer exchanges use the same moving window. Physical
+redraw timing and paging while Desktop changes history remain unverified.
+
+## New Chat destinations (2026-12-24)
+
+Choose Codex or NOW Chat above the thread list. Claude is disabled.
+The project menu sits under the prompt beside the model. The pair
+wraps together on narrow screens. Choosing another project starts a
+draft there and leaves a saved thread in its original project.
+More in NOW Chat still controls filing of the current conversation.
+
+A Codex draft without a project gets a separate directory under
+`~/Lab/NOW/Chats` on first send. It starts without a project ID.
+Folders without one usable root remain visible but disabled. The
+picker uses the same Codex inventory as the navigator even during a
+search or with Projects closed. NOW Chat lists existing chat folders and code projects. Selecting
+an unlinked code project creates its associated chat folder on demand.
+The PowerPC menu holds up to 512 entries from the wire. On Mac OS 9.1
+in the emulator, switching projects preserved the typed Codex draft.
+The test used a fixture catalog for each harness. Real Desktop
+thread creation and physical PowerBook selection remain unverified.
+
+## Project navigator (2026-12-24)
+
+The PowerPC Chat page has separate Codex and NOW Chat views. In Codex,
+expand a folder and choose New Chat to start there. Option-click a
+project for a direct draft. Control-click a thread for actions.
+Command-F searches the library by title and project name. Escape returns
+to the tree. Command-K finds text in the conversation. Tab focuses
+the list, where a typed prefix, arrow keys and Return navigate.
+
+The host reads local Codex projects and the Pinned section through the
+stock app-server. For older threads, an optional read-only lookup in
+Desktop settings translates existing local project assignments. This
+layout is private to Desktop and may change. If the lookup is unavailable,
+only an unambiguous root can supply missing membership. Recent and search
+still include threads without a known project. ChatGPT-only pins and
+projects are outside the local Codex library. Starting inside a project requires one
+usable root. The console retains its existing directory calls.
+
+The PowerPC emulator rendered native disclosure triangles, nested
+folders, selection and paging. The host directory check is opt-in
+through NOW_CODEX_DIRECTORY_QA. Hardware behavior and changes to real
+thread metadata still need verification.
+
+## Active conversation controls (2026-12-24)
+
+A rejoined Codex turn returns a recent transcript with the next stream
+sequence. The host keeps a bounded tail per running job. Older history
+is still paged after completion. This does not recover a turn across
+a lost guest connection. Desktop accepts queued prompts and owns
+their subsequent execution. Reopen the thread to load those replies.
+
+A live ephemeral app-server turn accepted a steer during command
+execution and changed its final answer. The PowerPC emulator exercised
+switching, rejoining and steering with a controlled stream. A held key
+repeated in the composer. Physical keyboard timing, Desktop queue
+delivery during a live turn and the updated controls on hardware
+remain unverified.
+
+## Codex directory and Desktop handoff (2026-12-24)
+
+The legacy directory flow offers projects with a
+single usable root. The first send retains its reference and leaves a
+fresh draft action. Wire tests cover returning home, continuing the
+created thread and a directory exceeding one roster frame.
+
+By default a Desktop handoff approval lasts for the open thread on
+its current connection. A denial is never remembered. Connections
+offers automatic use of Desktop model and permissions for all threads
+owned by Desktop on the approved Mac. This opt-in survives reconnects
+and host restarts. Revoking Codex access clears it. Command approvals
+remain independent. Repeated handoff on the physical PowerBook still
+needs verification.
+
+## Guest-initiated tool use (2026-12-24)
+
+A PowerPC emulator running Mac OS 9.1 exercised both paths with a live
+Codex runtime. An ordinary NOW chat inspected processes and the front
+window. A new Codex project thread used the guest process count in a
+workspace file, checked it with a shell command and repeated the check
+in a second turn. The audit, files and Codex history agreed. The second
+turn initially refused the same directory under its /private/var alias.
+
+In a follow-up run on guest build `701bf6b76ec8`, the agent compiled
+and ran a host C program using the live count. It queried the guest
+again, loaded two NOW skills and cross-compiled a Classic application.
+The MacBinary contained an APPL file with a PowerPC PEF data fork and
+a resource fork. Launch and redeployment remain untested.
+
+New project threads require one workspace root. Existing threads do
+not gain a new tool catalog on resume. Desktop-owned turns retain the
+queue limitations below. Cross-harness approval UI, structured agent
+questions, disconnect recovery and physical hardware remain unverified
+or incomplete. None of these tests certify deployment to a PowerBook.
+
+## Desktop Remote Control (2026-12-24)
+
+The opt-in host test `CodexRemoteControlTests` received a controller
+enrollment challenge from the relay. This only verifies the first request.
+The installed app-server exposes host pairing and client management.
+Its schema has no controller enrollment approval method. Browser approval
+under an authorized client identity, device enrollment and pairing to the
+running Desktop remain unverified. No guest behavior has changed.
+
+## Desktop model and reasoning (2026-12-24)
+
+A second app-server can read saved settings and queue a prompt. It
+cannot apply thread/settings/update to the active writer. The owner
+accepted an effort change that remained invisible to the reader.
+The PowerPC displays the last reported settings while the writer holds
+the local lock. Lock inspection is advisory and depends on the runtime's
+file layout. The resume response remains the authority at send time.
+
+## Continuing a thread with an active writer (2026-12-24)
+
+A separate app-server refused thread/resume with an active writer.
+The host now asks before queueing on that writer and matches a persisted
+reply by client message ID. A live disposable thread exercised denial
+and delivery through the Desktop app-server binary. The PowerPC emulator
+sent a model ref and Ask, then restored the draft after denial. Desktop
+owns approvals and cancellation after pickup. Monitoring is bounded to
+ten minutes and the latest six turns. The latest turn now supplies
+persisted commentary, a thinking indicator and tool summaries. Snapshot
+polling can lag behind Desktop. If the detailed read fails or the turn
+moves off the top, only the summary reply is available. The PowerBook
+display of these updates still needs verification. Live cross-device streaming of
+individual Desktop deltas and interruption of its active turn remain
+unsupported. A no-traffic disconnect accompanied by packet loss remains
+unattributed. No Open Transport changes were made here.
+
+## Codex library and approval modes (2026-12-24)
+
+The host lists projects and non-archived threads without a pinned thread.
+The live directory test reached the local project list and a project feed.
+A disposable thread resumed and ran a file test. The PowerPC emulator
+returned the denial ref after Escape on a synthetic approval request.
+The host accepts one remembered machine ID on a trusted plaintext LAN.
+Project fallback uses exact root matches. Nested directories without
+project IDs only appear in the global list. Requests beyond 768 printable
+bytes are refused. Live Auto and Bypass execution remain unverified.
+
+## Platinum composer (2026-12-24)
+
+Build `ff19366b1cb1` reconnected after Install and Relaunch on the
+Wallstreet with the Open Transport changes included. More and Done
+swapped the native controls without moving the prompt. The remote
+control command returned an unknown outcome, so each action was checked
+by a new control observation and a screen capture. Avoid retrying a
+toggle solely because its acknowledgment was inconclusive.
+
+The provider name clipped at 1024 × 768 on the secondary row despite
+space next to it. The layout now shares available width between provider
+and project, with a cap on provider width. Narrow windows still truncate
+long labels. The provider is also shown in the Workshop header. Live
+inference and a long editing session remain outside the composer checks.
+
+## PowerPC agent workspace (2026-12-24)
+
+**Unverified on hardware.** The emulator exposed a stale activity count
+when several steps arrived without increasing the displayed row count.
+The repaint now starts at the beginning of the group. A scripted guest
+peer exercised directory selection, leaving a running Codex thread and
+returning to it, history refresh, and draft restoration through Find and
+Find Chat. A separate host loopback test covers resume IDs and sequence
+numbers. These checks use synthetic data and do not establish live
+inference or PowerBook performance.
+
+Find searches loaded text and can miss a phrase spanning storage rows.
+The activity list reflects the live stream. Reopening history retrieves
+user and final messages. Switching during a run resumes new output, then
+reloads history after success. The connection owns the share and drafts.
+An interrupted connection still requires checking the thread on the host
+and sharing again. New Chat creates an ordinary NOW chat.
+
+## Platinum Chat workbench (2026-12-24)
+
+**Unverified on hardware.** The redesigned PowerPC page needs a physical
+check for text metrics, selection and Copy, and repaint speed during long
+replies. The earlier Wallstreet handoff check below predates this layout.
+A history page can begin inside a code block, so Monaco styling depends on
+seeing the opening fence. The guest retains line breaks from the host.
+
+The first emulator sweep exposed stale page bounds after a direct Window
+Manager resize. Workshop now checks for that change before idling its pages.
+An emulated Mac OS 9 guest on build bf548b870a62 reflowed the transcript,
+folded the list at 620 × 444 and restored it when widened. A scripted peer
+exercised Codex history, sending, and ordinary Chat with an active queue
+button. This checks the guest UI independently of live inference.
+
+## PowerPC Open Transport recovery (2026-12-24)
+
+On Mac OS 9.2.2, a Wallstreet running build `5fe64b02fb6c` reconnected
+after three host listener interruptions. The guest logged five wire opens
+and four successful closes with one connection still live. Some unbinds
+returned -3155 before successful closes. The enabled browser proxy held
+one listener and one worker. Mirror input UDP was idle.
+
+On Mac OS 9.1 in QEMU, disabling **Enable browser proxy** in Web released
+both proxy providers. They stayed closed across relaunch. Re-enabling
+the proxy restored the saved port. The same build passed five reconnect
+cycles and the full census sweep.
+
+**Unverified.** The intermittent system-wide Aironet outage remains
+unexplained. Host listener interruptions do not reproduce radio or driver
+loss. Compare longer runs on wireless and Ethernet, with and without
+the proxy, and check browser transfers and active Mirror input across
+an outage. Compare the last local network snapshots with connectivity
+in another application before restarting the machine.
+
+## Codex handoff on PowerPC (2026-12-24)
+
+A Wallstreet running Mac OS 9.2.2 reconnected on guest build
+`5ca50ca25aa7`. In Workshop, a disposable Codex thread opened with its
+earlier messages. A prompt entered through guest input recalled a value
+from an older turn. A second prompt created a file and compared it with
+the original in the test workspace. The guest displayed the result and
+the host independently compared the two files. Earlier and Latest changed
+the visible page and disabled and restored Send. A separate desktop thread
+opened on the guest. The directory showed multiple workspaces and returned
+to the pinned conversation. No turn was sent into an active desktop thread.
+
+The previous guest build `dac9cfb4da40` passed an emulated Chat round trip
+with a scripted peer. The automatic open on a blank page was added after
+that run. Two physical connections went silent and expired during testing.
+The second stall prevented a physical recheck of the final host-side
+line wrapping change. The connection had previously carried history,
+a completion, file work and page navigation. No cause has been isolated.
+Reconnecting requires sharing again. Concurrent
+desktop writers, interrupted tool recovery, and an exhaustive sweep of
+other projects remain unverified. The LAN link remains plaintext.
+
+## Optional application relaunch tested on PowerPC (2026-12-24)
+
+The PowerPC guest advertises `updateRelaunch`. Connections preserves manual
+replacement for earlier guests. A Wallstreet running Mac OS 9.2.2 on
+`1555f7e3c372` saw only manual replacement, remained connected after
+installation and reported `455fb4181dd1` after a manual relaunch.
+
+Using the host's **Install and Relaunch** action then moved the Wallstreet
+from `455fb4181dd1` to `2ea2e3128856` without another manual launch.
+Connections confirmed a different session on the same machine with the
+full target fingerprint. Software inventory showed the canonical application
+running and an additional recovery copy in the Trash. The project catalog
+answered and the six-row test chat remained readable. The Swift listener
+and Connections model also verified this transition on a private Mac OS 9.1
+emulator. A host regression test checks a wrong build sharing the target's
+first twelve characters before accepting the real one.
+
+Recovery-copy retention was observed. Restoring it, a failed launch on
+hardware and initiating relaunch from the classic Connections page remain
+unverified. The pending target lives in the running host. Keep that host open
+through reconnection. The Extension still requires a separate restart.
+
+## Partial PowerBook verification of development discovery and Chat (2026-12-24)
+
+The old host dropped hyphenated names from guest help. The new host uses
+the same first-column parser for capability evidence, command discovery
+and Console completion. A truncated table proves only the names it includes.
+The PowerPC emulator returned 51 rows including the final truncation marker.
+On a Wallstreet running Mac OS 9.2.2, changing only the host restored both
+development tools. They were still available after updating the guest to
+`51657b0f2a6b`. A read-only project catalog completed. This did not exercise
+a compiler, launch a product or authorize a build.
+
+Workshop Chat displayed saved chats and six Codex models on that PowerBook.
+A new chat returned a skills list and a real Codex reply. A prompt queued
+during an active turn and the host recorded its subsequent submission and
+completion. The final screen capture failed. Both the application and resident
+connections timed out, and the machine stopped responding to ping. The cause
+is unknown. After a PowerBook reboot and a separate host restart, the guest
+connected again. The saved conversation returned all six rows, including
+the queued turn's reply. This does not establish in-flight turn recovery.
+
+The empty transcript could still say it was waiting after models arrived.
+The status area overlapped Latest and Cancel Queue, and restoring a one-line
+prompt changed TextEdit without redrawing it. The latter two symptoms were
+visible with a fixture peer on Mac OS 9.1. The emulator also exercised the
+Console queue replace, list and cancel requests with that peer. The redraw
+change reserves the controls' bounds, truncates status text and invalidates
+the editor and empty transcript when their contents change. On a fresh
+Mac OS 9.1 boot, guest `1555f7e3c372` showed the ready message, restored
+prompt and complete Cancel Queue title at 800 by 600 with a fixture peer.
+
+The same build on the Wallstreet showed the ready message and six models.
+Both development tools were available and the catalog answered. A Console
+prompt queued in Chat mode appeared in the Workshop editor and status line
+with the full Cancel Queue button. Activating it cleared both and hid the
+button. The host recorded only a queue and cancellation for that test.
+The remote control action itself returned an unknown outcome, so the
+screen and persisted events were necessary to establish its effect.
+
+Still open are switching and reconnect under load, selection and Copy,
+Latest, narrow layouts, extra blank chats in the roster and the old-host
+compatibility pass. The host suites exercise lazy migration, interruption,
+queue refusal, replacement and reconnect. Older hosts expect rows and turns
+and cannot decode an event-only transcript. Keep a pre-upgrade backup.
+
+## BUILT AND SUITE-TESTED, NOT EMULATOR- OR METAL-VERIFIED: Chat is now a durable two-machine workbench (2026-08-26, `docs/chat-workbench-design`)
+
+The host now persists provider-neutral session events and projects them into
+stable message rows, one live streaming tail, and typed tool activity. Drafts,
+one pending prompt, active turns, failure state, and unseen output belong to a
+saved chat rather than to whichever page happens to be visible. Switching chats
+therefore leaves work running and restores the selected chat's composer state.
+
+The PowerPC Workshop keeps the same semantics within Platinum's limits: a real
+flat Data Browser owns the saved-chat list; native Send, Stop, Latest, and
+Cancel Queue controls remain stable; scrolling has explicit following and
+browsing states; and typed status updates one bounded activity placard. The
+host owns the one pending prompt, including its captured model, mode, project,
+and skills, so replace, cancel, reconnect, and run do not turn guest RAM into
+the durable authority. Workshop and Console reach the same queue operations.
+
+The suite covers restart interruption, lazy migration of legacy transcripts,
+per-chat switching and background work, queue acceptance and reconnect, typed
+status compatibility, Data Browser UPP and narrow-layout guards, and a
+deterministic 5,000-event/120-tool projection with a large final answer. The
+integrated run passed documentation and release-discipline gates, 235 native
+tests, MirrorKit, both guest cross-builds and all rig instruments. The host
+passed 3,041 tests with assets; the no-assets pass reached the same 3,041 tests
+with one unrelated listener-port collision, whose exact test passed on an
+immediate retry. The isolated concurrent-socket test and unsigned Debug and
+Release app builds also passed, with no project-owned Swift warnings. The first
+integrated attempt correctly caught an undeclared `chat.queued` MCP gap; its
+deliberate host-owned disposition is now recorded and the exact coverage guard
+passes.
+
+The final full-corpus code review found eight integration defects rather than
+leaving the new model at a visual-design claim: a refusal could wedge the guest
+queue, MCP append could downgrade the event schema, separate adapters could
+split one chat's runtime, ordinary reads invented restart interruptions, queue
+creation could fail silently, retry lost loaded skills, a legal escaped guest
+prompt could truncate, and Latest could count one update twice. All eight are
+fixed. Each new guard was watched fail against the exact mutation it names,
+including the guest refusal and prompt-boundary cases.
+
+What remains open is observational rather than hidden: the redesigned Platinum
+page has not been driven through its narrow/wide, streaming, browsing, queue,
+reconnect, and chat-switch matrix in the emulator, and none of it has run on a
+PowerBook. The macOS keyboard, focus restoration, selection/Copy, scrolling,
+and multi-chat background behavior also need a human pass. No Emulator QA or
+Metal QA status is claimed.
+
+## UNVERIFIED, FALLBACK RETAINED: Chat MLTE cannot yet cross the Mac OS 8.6 loader boundary (2026-08-26, `docs/chat-workbench-design`)
+
+The Chat redesign keeps its bounded QuickDraw transcript ring. This is an
+adjudicated fallback, not a claim that MLTE is absent: Retro68's selected
+Universal Interfaces 3.4 declares `TXNNewObject`, `TXNDraw`, `TXNSetData`,
+`TXNGetSleepTicks`, `TXNIdle`, selection, clipboard, and resize operations for
+CarbonLib. Declaration, however, is only the first evidence layer.
+
+The local `libTextension.a` creates a strong standalone `Textension` fragment
+dependency. That exact import shape already failed before `main` in the
+supported SheepShaver Mac OS 8.6 plus CarbonLib 1.6 oracle. CodeKitten's later
+import library bound the same 32 MLTE calls to CarbonLib's embedded
+`Textension_CL` fragment and still failed before launch; the embedded fragment's
+own CFM dependency/load closure is unresolved. Adding either shape to New Old
+World would therefore make the fallback unreachable on the minimum supported
+system. `tools/verify-ppc-pef-imports` now refuses `Textension`,
+`Textension_CL`, or `libTextension.a` in the shipping guest's final PEF.
+
+What would reopen adoption is exact runtime evidence, not another link change:
+
+- a load-safe optional boundary whose absence reaches the existing ring;
+- inside the real Workshop `WaitNextEvent` shell, a transcript beyond 32 KB,
+  selection and Copy, coalesced streaming append, resize, and reconnect;
+- current-script input-method behavior with `TXNIdle` and sleep ticks integrated
+  without a competing event loop or unbounded idle work;
+- memory measurements and forced initialization/allocation failure on Mac OS
+  8.6 plus CarbonLib 1.6, then the corresponding PowerBook row.
+
+The configured SheepShaver 8.6 oracle was stopped and healthy when inspected,
+but its current coordinate-driven control surface cannot produce that semantic
+Workshop-shell matrix unattended. No emulator or metal QA status is claimed.
+
 ## BUILT AND TESTED, NOT DRIVEN BY HAND: public API v1 and `now` CLI (2026-08-20, `docs/now-api-cli-plan-refresh`)
 
 NOW now has a client-neutral OpenAPI 3.1 contract, one typed operation service,

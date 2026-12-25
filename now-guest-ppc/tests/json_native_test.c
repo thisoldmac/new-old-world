@@ -29,6 +29,7 @@ static void test_booleans_are_not_integers(void)
     const char done[] = "{\"type\":\"file.done\",\"id\":5,\"ok\":true}";
 
     assert(now_json_find_int(done, "ok", -1) == 0);   /* the trap */
+    assert(now_json_find_bool("{\"rows\":[{\"role\":\"more\"}],\"more\":true}", "more", 0) == 1);
     assert(now_json_find_bool(done, "ok", 0) == 1);   /* the answer */
     assert(now_json_find_bool("{\"ok\":false}", "ok", 1) == 0);
     /* Absent reads as the fallback, so "no answer" and "said no" stay

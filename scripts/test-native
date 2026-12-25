@@ -312,6 +312,7 @@ run_py_path tools/mirror-gate-tests/test_shutdown_always_available.py
 run_py_path tools/mirror-gate-tests/test_public_ci_portability.py
 run_py_path tools/mirror-gate-tests/test_continuity_probe.py
 run_py_path tools/mirror-gate-tests/test_build_guests_env.py
+run_py_path tools/mirror-gate-tests/test_ppc_pef_import_guard.py
 # Which machine a deploy chose, and who won when two places named one.
 # Driven through `scripts/deploy-68k --which`, which resolves and stops -
 # so every refusal here is exercised without a network, a version bump or
@@ -753,13 +754,16 @@ run_c now-guest-ppc share_path_test.c        ""
 run_c now-guest-ppc files_pull_test.c        ""  src/files/files_pull.c
 run_c now-guest-ppc files_capacity_test.c    ""  src/files/files_capacity.c
 run_c now-guest-ppc cloud_model_test.c      ""  src/cloud/cloud_model.c src/core/json.c
-run_c now-guest-ppc chat_model_test.c       ""  src/chat/chat_model.c src/core/json.c
+run_c now-guest-ppc chat_model_test.c       ""  src/chat/chat_model.c src/chat/chat_typeset.c src/core/json.c
+run_c now-guest-ppc chat_workbench_test.c   ""  src/chat/chat_workbench.c \
+      src/chat/chat_model.c src/core/json.c
 run_c now-guest-ppc chat_layout_test.c      ""  src/chat/chat_layout.c
 # The Chat page's Carbon half: the selection drag pumps the wire, a want
 # is never spent on a dropped link, the skills roster does not outlive
 # its connection, the project roster is replaced rather than pre-emptied,
 # and a modal that pumps the wire owns the port while it does.
 run_py now-guest-ppc chat_page_wire_source_test.py
+run_py now-guest-ppc chat_workbench_source_test.py
 run_c now-guest-ppc cloud_layout_test.c     ""  src/cloud/cloud_layout.c
 # The live search's pure half: case-insensitive substring, folded once
 # per keystroke not once per row, generalized to the two row shapes
@@ -903,6 +907,9 @@ run_py now-guest-ppc continuity_intake_lifecycle_source_test.py
 # repeat.
 run_py now-guest-ppc key_refusal_source_test.py
 run_py now-guest-ppc ot_connect_source_test.py
+run_py now-guest-ppc ot_trace_test.py
+run_c now-guest-ppc wire_session_test.c "" src/core/wire_session.c
+run_c now-guest-ppc ot_provider_test.c ""
 # The other half of the Stop button, and the link teardown it shares a file
 # with. wire.c does not compile on the host (g_get is private to it, and
 # every path through it is Toolbox-bound), so what a host can check is what

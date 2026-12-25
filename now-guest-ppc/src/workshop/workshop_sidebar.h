@@ -42,6 +42,7 @@ void workshop_sidebar_load_prefs(void);
    persists and relays out to the window, which must recompute the
    layout: the rail's whole width changes. */
 Boolean workshop_sidebar_collapsed(void);
+void workshop_sidebar_focus_chat(Boolean focus);
 void workshop_sidebar_set_collapsed(Boolean collapsed);
 
 /* The collapse button, drawn into the Workshop's header placard because

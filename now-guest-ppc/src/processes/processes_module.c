@@ -1500,7 +1500,9 @@ static const WorkshopModuleOps k_ops = {
     procs_idle,
     procs_status_text,
     procs_describe_scene,
-    procs_copy_text
+    procs_copy_text,
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *processes_module_ops(void)

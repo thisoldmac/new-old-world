@@ -21,6 +21,7 @@
 #include "now_continuity_keyboard_logic.h"
 #include "now_continuity_wire.h"
 #include "ot_carbon.h"
+#include "ot_provider.h"
 #include "peek.h"
 
 /* Five seconds of an armed epoch with not one datagram, on an endpoint that
@@ -172,7 +173,7 @@ static void try_send_ack(NowPeekContinuityCell *shared)
     NowCU32 publish_seq;
 
     if (!gAckPending || shared == NULL || gEpoch == 0
-        || gEndpoint == kOTInvalidEndpointRef) {
+        || gEndpoint == kOTInvalidEndpointRef || now_provider_lost(kTraceUDP)) {
         gAckPending = false;
         return;
     }
@@ -386,8 +387,7 @@ static int drain_endpoint(int notifier_context)
 static pascal void continuity_notifier(void *context, OTEventCode code,
                                        OTResult result, void *cookie)
 {
-    (void)context;
-    (void)result;
+    if (!now_provider_event(kTraceUDP, context, code, result)) return;
     (void)cookie;
     if (code == T_DATA) {
         /* Task time owns the shared receive buffers while it is draining.
@@ -423,7 +423,7 @@ static pascal void continuity_notifier(void *context, OTEventCode code,
    would erase exactly the datagram that arrived in the window. */
 static void task_time_drain(void)
 {
-    if (gEndpoint == kOTInvalidEndpointRef || gDraining)
+    if (gEndpoint == kOTInvalidEndpointRef || gDraining || now_provider_lost(kTraceUDP))
         return;
     gDraining = true;
     gDrainOwed = false;
@@ -434,21 +434,15 @@ static void task_time_drain(void)
 
 static void close_udp(const char *reason)
 {
-    OSStatus unbind_err = noErr;
     OSStatus close_err = noErr;
 
     if (gEndpoint != kOTInvalidEndpointRef) {
         now_log(kLogWarn, "mirror", "UDP close begin: %s",
                 reason != NULL ? reason : "unspecified");
         now_log_flush();
-        gNowOT.removeNotifier(gEndpoint);
-        unbind_err = gNowOT.unbind(gEndpoint);
-        close_err = gNowOT.closeProvider(gEndpoint);
-        gEndpoint = kOTInvalidEndpointRef;
-        now_log(unbind_err == noErr && close_err == noErr
-                    ? kLogInfo : kLogWarn,
-                "mirror", "UDP close end: unbind=%ld close=%ld",
-                (long)unbind_err, (long)close_err);
+        close_err = now_provider_close(kTraceUDP, &gEndpoint, false);
+        now_log(close_err ? kLogError : kLogInfo, "mirror",
+                "UDP close end: close=%ld", (long)close_err);
     }
     gAckPending = false;
     gAckRetrying = false;
@@ -469,7 +463,6 @@ static void close_udp(const char *reason)
 
 static int open_udp(unsigned short port)
 {
-    OTConfigurationRef config;
     TEndpointInfo info;
     TBind request;
     TBind result;
@@ -477,6 +470,7 @@ static int open_udp(unsigned short port)
     InetAddress bound_address;
     OSStatus err;
 
+    if (now_provider_lost(kTraceUDP)) close_udp("provider lost");
     if (gEndpoint != kOTInvalidEndpointRef && gRequestedPort == port
         && gBoundPort != 0)
         return 1;
@@ -485,26 +479,14 @@ static int open_udp(unsigned short port)
         now_log(kLogError, "mirror", "UDP open: OT unavailable");
         return 0;
     }
-    config = OTCreateConfiguration("udp");
-    if (config == NULL
-        || config == (OTConfigurationRef)kOTInvalidConfigurationPtr) {
-        now_log(kLogError, "mirror", "UDP open: no configuration");
-        return 0;
-    }
-    gEndpoint = gNowOT.openEndpoint(config, 0, &info, &err, gNowOTContext);
+    gEndpoint = now_provider_open(kTraceUDP, &info, &err);
     if (err != noErr || gEndpoint == kOTInvalidEndpointRef) {
         gEndpoint = kOTInvalidEndpointRef;
         now_log(kLogError, "mirror", "UDP open endpoint failed: %ld",
                 (long)err);
         return 0;
     }
-    gNotifier = NewOTNotifyUPP(continuity_notifier);
-    if (gNotifier == NULL
-        || gNowOT.installNotifier(gEndpoint, gNotifier, NULL) != noErr
-        || gNowOT.setAsynchronous(gEndpoint) != noErr) {
-        close_udp("notifier setup failed");
-        return 0;
-    }
+    /* OTBind must have completed before its stack-backed address is read. */
     OTInitInetAddress(&bind_address, port, kOTAnyInetAddress);
     request.addr.buf = (UInt8 *)&bind_address;
     request.addr.len = sizeof bind_address;
@@ -515,7 +497,9 @@ static int open_udp(unsigned short port)
     result.addr.maxlen = sizeof bound_address;
     result.qlen = 0;
     memset(&bound_address, 0, sizeof bound_address);
-    if (gNowOT.bind(gEndpoint, &request, &result) != noErr) {
+    err = gNowOT.bind(gEndpoint, &request, &result);
+    if (err != noErr) {
+        ot_trace_error(kTraceUDP, "bind", err);
         close_udp("bind failed");
         return 0;
     }
@@ -532,6 +516,12 @@ static int open_udp(unsigned short port)
                 (unsigned)bound_address.fAddressType,
                 (unsigned)bound_address.fPort);
         close_udp("invalid bound address");
+        return 0;
+    }
+    gNotifier = NewOTNotifyUPP(continuity_notifier);
+    if (!gNotifier || now_provider_listen(kTraceUDP, gNotifier) != noErr
+        || gNowOT.setAsynchronous(gEndpoint) != noErr) {
+        close_udp("notifier setup failed");
         return 0;
     }
     gRequestedPort = port;
@@ -671,8 +661,23 @@ static void report_intake_starvation(const NowPeekContinuityCell *shared,
 /* Everything the transport owes task time, in the order it owes it: read
    whatever the notifier could not, then decide whether reading found an
    endpoint that has stopped answering at all. */
+void now_continuity_check_provider(void)
+{
+    unsigned short port;
+    if (!now_provider_lost(kTraceUDP) || gDraining) return;
+    port = gBoundPort;
+    close_udp("provider lost");
+    /* An inactive endpoint stays lazy. Never advertise an old binding
+       after loss, or retry every pump while the interface is absent. */
+    if (gEpoch && port && (!open_udp(port) || gBoundPort != port)) {
+        now_log(kLogWarn, "mirror", "UDP unavailable until next arm");
+        now_continuity_disconnect();
+    }
+}
+
 static void service_transport(void)
 {
+    if (now_provider_lost(kTraceUDP)) return;
     task_time_drain();
     check_endpoint_deaf();
 }

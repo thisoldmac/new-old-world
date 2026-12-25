@@ -675,6 +675,7 @@ static void install_update(NowUpdateComponent component)
     NowUpdateOffer offer;
     char detail[180];
     char err[120];
+    Boolean relaunch = false;
 
     if (!now_update_offer_get(component, &offer)) return;
     if (!offer.signed_artifact) {
@@ -690,7 +691,18 @@ static void install_update(NowUpdateComponent component)
             return;
         }
     }
-    if (now_wire_update_request(component, true, err, sizeof err) != 0) {
+    if (component == kNowUpdateApplication) {
+        NowChoice choice = now_choose("After installation",
+            "The old copy will stay in the Trash. Relaunch closes NOW "
+            "and opens the replacement. Press Escape to cancel installation.",
+            "Keep Running", "Relaunch");
+        if (choice == kNowChoiceDismissed) {
+            set_status("Update not installed.");
+            return;
+        }
+        relaunch = choice == kNowChoiceAlternative;
+    }
+    if (now_wire_update_request(component, true, relaunch, err, sizeof err) != 0) {
         set_status(err);
         return;
     }
@@ -969,7 +981,9 @@ static const WorkshopModuleOps k_ops = {
     conn_idle,
     conn_status_text,
     conn_describe_scene,
-    conn_copy_text
+    conn_copy_text,
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *connection_module_ops(void)

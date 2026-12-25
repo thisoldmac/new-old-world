@@ -201,7 +201,7 @@ final class AgentIntegrationProjectedVerbCodecTests: XCTestCase {
     }
 
     func testCompanionAuthoredArgumentlessVerbsAreAdmitted() throws {
-        for operation in ["transfer_cancel", "machine_facts",
+        for operation in ["transfer_cancel", "install_and_relaunch", "machine_facts",
                           "catalog_search", "guest_log_tail"] {
             let decoded = try AgentIntegrationLocalCodec.decodeRequest(
                 try requestObject(operation))
@@ -273,6 +273,9 @@ final class AgentIntegrationProjectedVerbCodecTests: XCTestCase {
             "diagnostics",
             ["diagnosticProbe": "vprobe", "censusCursor": 1],
             "a diagnostics run does not paginate")
+        try assertRefused(
+            "install_and_relaunch", ["guestFilePath": "Macintosh HD:Lab:a"],
+            "an agent cannot substitute its own application")
         try assertRefused(
             "transfer_cancel",
             ["guestFilePath": "Macintosh HD:Lab:a"],

@@ -116,13 +116,11 @@ is deliberately not a third guest face: it changes named claims through the
 native Mirror source, and the guest surfaces report what the resident actually
 requested and activated rather than echoing that policy.
 
-`update` is the mutating example with a local-consent boundary. Both command
-faces call the same status/request implementation and can automate a future
-signed artifact. Today's development artifacts are explicitly unsigned, so the
-shared console/wire path refuses to install them and directs the person to the
-Connection page. That page may pass `allow_unsigned` only after its modal
-confirmation. This does not give the remote face a quiet way around a local
-decision merely to make the verb appear symmetric.
+`update` shares the same offer and install path across faces. The guest
+Connections page can confirm an unsigned build locally. The host can also
+authorize a catalog install through Connections. On explicit request,
+a Full Access agent can install and relaunch the catalog application through
+`now_install_and_relaunch`. It cannot select a file or replace the Extension.
 
 ## Deliberate asymmetries
 

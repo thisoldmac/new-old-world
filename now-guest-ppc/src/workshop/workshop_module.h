@@ -52,6 +52,10 @@ typedef struct WorkshopModuleOps {
        for the local scrap has already served the wire half. Text only;
        no PICT, no styles, no flavor negotiation. */
     long (*copy_text)(char *out, long cap);
+    /* Optional context for the two lines of the Workshop placard. */
+    const char *(*header)(Boolean title);
+    /* Optional. Subtract areas fully painted by the page or its controls. */
+    void (*subtract_opaque)(RgnHandle background, RgnHandle scratch);
 } WorkshopModuleOps;
 
 typedef enum {

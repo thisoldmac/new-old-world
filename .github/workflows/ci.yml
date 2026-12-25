@@ -82,7 +82,7 @@ jobs:
 
   native:
     name: Native guest tests
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Cheapest gate, so it runs as its own job: two seconds to find a
@@ -92,8 +92,6 @@ jobs:
 
   host:
     name: Host suites and app builds
-    # Package.swift declares Swift tools 6.0. macos-14 currently selects
-    # Swift 5.10, which rejects the package before a test can run.
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

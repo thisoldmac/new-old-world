@@ -3,6 +3,44 @@ import XCTest
 import NOWAgentIntegration
 
 final class ContractMessageTests: XCTestCase {
+    func testTypedChatStatusAndDurableQueueFamilyRoundTrip() throws {
+        let status = ChatStatus(
+            id: 41, text: "Reading prefs.c", call: "call-7",
+            phase: .running, verb: "Reading prefs.c", outcome: nil)
+        let replace = ChatQueue(
+            id: 42, op: .replace, prompt: "Then run the tests", ref: "m3",
+            mode: "build", project: "p2",
+            skills: ["/classic-mac-carbon-ui"])
+        let run = ChatQueue(id: 44, op: .run)
+        let listed = ChatQueued(
+            id: 43,
+            pending: ChatQueuedItem(
+                prompt: "Then run the tests", mode: "build",
+                model: "Fake Model", project: "Workbench"))
+
+        for message in [ControlMessage.chatStatus(status),
+                        .chatQueue(replace), .chatQueue(run),
+                        .chatQueued(listed)] {
+            XCTAssertEqual(
+                try ControlMessageCodec.decode(
+                    ControlMessageCodec.encode(message)), message)
+        }
+    }
+
+    func testLegacyTextOnlyChatStatusStillDecodes() throws {
+        let data = Data(
+            #"{"type":"chat.status","id":9,"text":"Working"}"#.utf8)
+        guard case .chatStatus(let status) =
+                try ControlMessageCodec.decode(data) else {
+            return XCTFail("not chat.status")
+        }
+        XCTAssertEqual(status.text, "Working")
+        XCTAssertNil(status.call)
+        XCTAssertNil(status.phase)
+        XCTAssertNil(status.verb)
+        XCTAssertNil(status.outcome)
+    }
+
     func testWebRelayFamilyRoundTrips() throws {
         let messages: [ControlMessage] = [
             .webRequest(WebRequest(

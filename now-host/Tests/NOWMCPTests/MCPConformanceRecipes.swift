@@ -348,6 +348,9 @@ enum MCPConformanceRecipes {
                 "no MCP row mints an approvalReceipt; it comes from a "
                     + "person approving a transfer in the host UI")
         },
+        "now_install_and_relaunch": Recipe("Requires an explicit user request.") { _ in
+            .humanGated("A sweep must never replace or quit the running guest.")
+        },
         "now_transfer_cancel": .fixed(
             "Needs nothing. Cancelling a transfer nobody started is a real "
                 + "request with a real answer."),

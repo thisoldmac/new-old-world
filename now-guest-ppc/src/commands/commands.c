@@ -1868,6 +1868,7 @@ static void run_update(const char *request_json, long id, char *out, long cap)
            still cannot choose arbitrary bytes because the guest binds this
            request to the exact offer it already validated. */
         if (now_wire_update_request(component, host_approved,
+                                    now_json_find_bool(request_json, "relaunch", 0),
                                     err, sizeof err) != 0) {
             now_json_escape(err, esc, sizeof esc);
             snprintf(out, (size_t)cap,

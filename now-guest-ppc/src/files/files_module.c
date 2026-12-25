@@ -538,7 +538,9 @@ static const WorkshopModuleOps k_ops = {
     files_idle,
     files_status_text,
     files_describe_scene,
-    files_copy_text
+    files_copy_text,
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *files_module_ops(void)

@@ -5,10 +5,12 @@
 #include <stdio.h>
 
 #include "confirm.h"
+#include "chat_module.h"
 #include "continuity_intake.h"
 #include "continuity_dragmgr.h"
 #include "carbon_warning.h"
 #include "nowlog.h"
+#include "ot_carbon.h"
 #include "fileshare.h"
 #include "product_identity.h"
 #include "proc_actions.h"
@@ -70,28 +72,14 @@ static const unsigned char k_sharing_menu_item[] = {
     16, 'F', 'i', 'l', 'e', ' ', 'S', 'h', 'a', 'r', 'i', 'n', 'g',
     '.', '.', '.', ' '
 };
-/* The Edit menu carries Copy and Preferences, and that pairing is the
-   whole editing model this application has.
-
-   It used to carry Preferences alone, and the reason written here was
-   sound: this window has no keyboard-focus machinery (workshop_window.c
-   says why), the Chat and Console text fields are classic TextEdit each
-   owning its own TEHandle, so there was no "the focused field" for an
-   Edit command to act on, and four greyed items would have advertised an
-   editing model that did not exist.
-
-   Copy arrives by going around that problem rather than solving it. The
-   MODULE answers - `WorkshopModuleOps.copy_text`, "what is selected on
-   me, as plain text" - so there is no focused field to find and no
-   TEHandle to hand over. For most pages the honest answer is the whole
-   page as text, which is what a person reaching for Copy on a page of
-   facts actually wants. A page that has nothing worth handing someone
-   leaves the op NULL and the item greys, which is a true report rather
-   than a command that quietly does nothing.
-
-   Cut and Paste stay absent: they need a writable selection, which is
-   the focus problem again and not one Copy had to solve. Preferences is
-   where the era's HIG puts it, so it stays. */
+/* Chat owns its TextEdit selection. Other pages retain page-level Copy. */
+static const char k_chat_commands[] = "zxvakfbln.prh";
+static const char *const k_chat_labels[] = {
+    "Undo/Z", "Cut/X", "Paste/V", "Select All/A", "Search Chats/F", "Find in Conversation/K",
+    "Toggle Chats/B", "Focus Prompt/L", "New Chat/N", "Stop/.",
+    "Pin or Unpin", "Rename Thread...", "Archive Thread..."
+};
+enum { kFirstChatCommand = 5 };
 static const unsigned char k_edit_menu_title[] = {
     4, 'E', 'd', 'i', 't'
 };
@@ -198,6 +186,15 @@ static void create_menu_bar(void)
     AppendMenu(edit_menu, k_edit_copy_item);
     AppendMenu(edit_menu, k_separator_menu_item);
     AppendMenu(edit_menu, k_edit_preferences_item);
+    AppendMenu(edit_menu, k_separator_menu_item);
+    {
+        int i;
+        for (i = 0; k_chat_commands[i]; ++i) {
+            Str255 item;
+            CopyCStringToPascal(k_chat_labels[i], item);
+            AppendMenu(edit_menu, item);
+        }
+    }
     InsertMenu(edit_menu, 0);
     /* View selects a Workshop module (the item number IS the module ID);
        no item carries a Cmd-key (I4a - the rail is the navigation).
@@ -333,7 +330,15 @@ static void adjust_menus(void)
     if (edit_menu == NULL) {
         return;
     }
-    if (workshop_can_copy()) {
+    {
+        int i;
+        for (i = 0; k_chat_commands[i]; ++i) {
+            if (chat_edit_enabled(k_chat_commands[i]))
+                EnableMenuItem(edit_menu, kFirstChatCommand + i);
+            else DisableMenuItem(edit_menu, kFirstChatCommand + i);
+        }
+    }
+    if (workshop_can_copy() || chat_edit_enabled('c')) {
         EnableMenuItem(edit_menu, kEditCopyItem);
     } else {
         DisableMenuItem(edit_menu, kEditCopyItem);
@@ -367,7 +372,10 @@ static void handle_menu_choice(long choice)
         }
     } else if (HiWord(choice) == kEditMenuID) {
         if (LoWord(choice) == kEditCopyItem) {
-            (void)workshop_copy();   /* greyed unless the page can answer */
+            if (!chat_edit('c')) (void)workshop_copy();
+        } else if (LoWord(choice) >= kFirstChatCommand &&
+                   LoWord(choice) < kFirstChatCommand + (int)sizeof k_chat_commands - 1) {
+            chat_edit(k_chat_commands[LoWord(choice) - kFirstChatCommand]);
         } else if (LoWord(choice) == kEditPreferencesItem) {
             if (workshop_open()) {
                 workshop_select_module(kWorkshopPreferences);
@@ -678,7 +686,7 @@ int main(void)
                 "odoc: no handler UPP; Finder icon drops will not answer");
     }
 
-    while (g_running) {
+    while (g_running && !now_update_relaunch_pending()) {
         /* WATCHED, NOT READ. Cross-application stacking order exists
            nowhere to be asked for on this machine - each application has
            its own WindowList - so it is reconstructed from the order
@@ -723,6 +731,7 @@ int main(void)
            write there would change the timing of the thing it measures.
            mirror_log.h carries the boundary in full. */
         now_mirror_log_idle();
+        conn_trace_poll(0);
         ask_about_replacing();
         ask_about_replacing_incoming();
         /* NEVER SLEEP ZERO. A zero sleep tells WaitNextEvent to return
@@ -754,9 +763,14 @@ int main(void)
             handle_mouse_down(&event);
             break;
         case keyDown:
-            /* autoKey is deliberately ignored: a held Return must not
-               machine-gun the capture history. */
             handle_key_down(&event);
+            break;
+        case autoKey:
+            /* Let the Event Manager own the user's repeat delay and rate.
+               Never repeat menu commands or dispatch to other pages. */
+            if (!(event.modifiers & (cmdKey | controlKey))
+                && workshop_is(front_document_window()))
+                chat_repeat_key(&event);
             break;
         case updateEvt:
             if (now_receive_progress_is((WindowRef)event.message)) {
@@ -807,6 +821,8 @@ int main(void)
     now_log_flush();
     conn_shutdown();
     now_continuity_shutdown();
+    now_ot_shutdown();
+    conn_trace_poll(1);
     now_continuity_dragmgr_shutdown();
 
     now_log(kLogInfo, "app", "quit: stopping pump");
@@ -842,6 +858,11 @@ int main(void)
     workshop_close(true);   /* quit teardown: records open iff it existed */
 
     now_log(kLogInfo, "app", "quit: clean");
+    OSErr launch_error = now_update_relaunch();
+    if (launch_error != noErr) {
+        now_log(kLogWarn, "update", "LaunchApplication failed (%d)",
+                (int)launch_error);
+    }
     now_log_close();
     return 0;
 }

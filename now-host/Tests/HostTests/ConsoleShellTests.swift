@@ -585,11 +585,12 @@ final class ConsoleShellTests: XCTestCase {
     // MARK: - Completion comes from the guest
 
     /// Tab completes from what the GUEST said it serves. Nothing is cached
-    /// in the binary, so a guest with three commands completes three.
+    /// in the binary, so the suggestions track the connected guest.
     func testCompletionComesFromTheGuestsOwnHelp() async throws {
         let pair = try await connect(serves: [
             "help": ["help": [["launch", "open an application"],
                               ["quit", "ask one to quit"],
+                              ["development-build", "build"],
                               ["help", "list the commands this Mac serves"],
                               ["", "every other command answers "
                                  + "unknown-command"]]]])
@@ -600,7 +601,7 @@ final class ConsoleShellTests: XCTestCase {
         XCTAssertNil(pair.console.complete("la"))
         try await settle { !pair.console.completions.isEmpty }
 
-        XCTAssertEqual(pair.console.completions, ["help", "launch", "quit"],
+        XCTAssertEqual(pair.console.completions, ["development-build", "help", "launch", "quit"],
                        "the prose row is not a command")
         XCTAssertEqual(pair.console.complete("la"), "launch")
         XCTAssertNil(pair.console.complete("z"), "no match completes to nothing")

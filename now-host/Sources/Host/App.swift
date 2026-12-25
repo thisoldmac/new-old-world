@@ -898,6 +898,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                     return .observeElements(
                         await agentIntegration.observeElements(
                             process: request.observeProcess))
+                case .installAndRelaunch:
+                    return .installAndRelaunch(
+                        await agentIntegration.installAndRelaunch(selector: request.guestSelector))
                 case .transferCancel:
                     /* Says only its own name, and the codec has already
                        refused a request carrying anything else. There is

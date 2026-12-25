@@ -122,6 +122,7 @@ int now_json_type_is(const char *json, const char *type);
    bytes there are both invalid JSON and invalid UTF-8, which is exactly
    how a listing silently fails to parse on the modern side. Writes at
    most cap-1 characters plus a terminator. */
+int now_json_utf8_width(unsigned char c);
 void now_json_escape(const char *src, char *out, long cap);
 
 #endif /* NOW_JSON_H */

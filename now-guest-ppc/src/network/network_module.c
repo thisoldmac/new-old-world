@@ -546,7 +546,9 @@ static const WorkshopModuleOps ops = {
         NULL,
         network_status_text,
         network_describe_scene,
-        network_copy_text
+        network_copy_text,
+        NULL,   /* header */
+        NULL    /* subtract_opaque */
     };
 
     return &ops;

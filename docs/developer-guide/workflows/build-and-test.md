@@ -33,6 +33,12 @@ scripts/build-guests
 scripts/test-host
 ```
 
+Set `NOW_HOST_SCRATCH_ROOT` to a dedicated absolute directory outside the
+checkout to reuse SwiftPM and Xcode build output across `scripts/test-all`
+and `scripts/test-host`. Use one directory per worktree. Debug and Release
+share DerivedData and keep separate products. An explicit directory passed
+to `scripts/test-host` takes precedence.
+
 Guest builds may skip when Retro68 is unavailable. State the skip. Metal suites are opt-in through their documented environment variables and fail, rather than skip, once opted in.
 
 `scripts/test-host --fast` is an inner-loop lane, not the gate. It omits the
@@ -85,7 +91,9 @@ Mutate the exact condition the guard claims to detect, prove the mutation built,
 
 <!-- derived-doc v1
 sources: scripts/test-all scripts/test-host scripts/test-native scripts/build-guests scripts/test-docs .github/workflows/ci.yml scripts/docs-source-group tools/docs-gate
-sources-sha1: 32cbaf83b075835d916f1c9df49f2ea21cd63622
+sources-sha1: 7dcfc41646259706e856603af168a965492bb6b4
+
+sources-sha1: 7dcfc41646259706e856603af168a965492bb6b4
 derive test-stages sha256=f78dc22859b46a2e58f5cfceec0ceaf149bf5b1e89be24a1705af22181842aa5 lines=8
     scripts/docs-source-group build
 rederived: pending
@@ -315,4 +323,40 @@ rederived: 2026-08-20T15:33:40-0400 bff285cd unchanged
 rederived: 2026-08-20T15:45:15-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 sources
 rederived: 2026-08-20T16:56:13-0400 a86a7a18 unchanged
+rederived: 2026-08-26T20:43:01-0400 3b8ec9c2 unchanged
+rederived: 2026-08-26T21:14:19-0400 16ee3c9f sources
+rederived: 2026-08-26T21:24:29-0400 a7cb4b94 sources
+rederived: 2026-08-26T21:28:22-0400 fbe35083 unchanged
+rederived: 2026-08-26T21:41:48-0400 2202e09b unchanged
+rederived: 2026-08-26T21:52:09-0400 5830e8fb unchanged
+rederived: 2026-08-26T22:36:55-0400 246c28c5 unchanged
+rederived: 2026-08-26T22:55:27-0400 8b5799b1 unchanged
+rederived: 2026-08-26T23:01:33-0400 66f63c20 unchanged
+rederived: 2026-12-24T15:34:28-0500 007f797f unchanged
+rederived: 2026-12-24T16:07:16-0500 1d468d4b unchanged
+rederived: 2026-12-24T16:29:24-0500 65493f08 unchanged
+rederived: 2026-12-24T16:30:36-0500 65493f08 unchanged
+rederived: 2026-12-24T16:38:57-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T16:41:23-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T17:20:58-0500 f9e9663e sources
+rederived: 2026-12-24T17:25:18-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:27:37-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:28:33-0500 6e941c1d unchanged
+
+rederived: 2026-12-24T17:29:58-0500 502bcfec sources
+rederived: 2026-12-24T17:45:30-0500 45008b9b sources, sources
+rederived: 2026-12-24T17:53:39-0500 efcf8e27 unchanged
+rederived: 2026-12-24T18:07:16-0500 9839155e unchanged
+rederived: 2026-12-24T18:45:39-0500 a0091a3a unchanged
+rederived: 2026-12-24T19:03:36-0500 494a843f unchanged
+rederived: 2026-12-24T19:03:49-0500 494a843f unchanged
+rederived: 2026-12-24T19:24:48-0500 d3cd2fbf unchanged
+rederived: 2026-12-24T19:39:53-0500 b4fa3574 unchanged
+rederived: 2026-12-24T20:35:12-0500 42321189 unchanged
+rederived: 2026-12-24T21:08:51-0500 1f5e158d unchanged
+rederived: 2026-12-24T21:20:56-0500 833884a3 unchanged
+rederived: 2026-12-24T21:56:13-0500 68b3ba11 unchanged
+rederived: 2026-12-24T21:57:26-0500 68b3ba11 unchanged
+rederived: 2026-12-24T23:51:27-0500 be91c625 sources, sources
+rederived: 2026-12-25T00:07:00-0500 3c5676de sources, sources
 -->

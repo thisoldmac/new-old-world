@@ -181,6 +181,7 @@ The test compares both against the code literally.
 | `now_text_get` | `textget` | `textget` | command |
 | `now_text_set` | `textset` | `textset` | command |
 | `now_transfer_approved_artifact` | `file.put` | `file.put` | message family |
+| `now_install_and_relaunch` | `update` | `update` | command, validated application only |
 | `now_transfer_cancel` | `file.cancel` | `file.cancel` | message family |
 | `now_guest_files_capabilities` | `file.list` | — | message family |
 | `now_guest_files_list` | `file.list` | `file.list` | message family |
@@ -638,6 +639,7 @@ to exist:
 | `chat.delta` | message | ppc | deliberate | The streamed half of the host's answer to `chat.send` — same definitional direction as `chat.catalog`, same citation ([command-parity.md](command-parity.md)). |
 | `chat.result` | message | ppc | deliberate | The terminal half of the same turn, same reason ([command-parity.md](command-parity.md)). |
 | `chat.projectroster` | message | ppc | deliberate | Reached by `now_chats` (`projects`) since 2026-08-19. The argument, and the correction that produced it, are in the [guest chat sessions plan](plans/2026-08-18-038-feat-guest-chat-sessions-plan.md) (W6). |
+| `chat.queued` | message | ppc | deliberate | The host-owned snapshot answering a guest's `chat.queue` list, replace, cancel, or run request. It projects one durable pending prompt back into the human Chat face; exposing the response as an MCP guest capability would invert the family and duplicate the host chat store. The MCP is a client of guests, not of the host's own services ([command-parity.md](command-parity.md), and the `guestAsksChat` / `hostServesChat` operations in the contract). |
 | `chat.roster` | message | ppc | deliberate | Reached by `now_chats` (`list`) since 2026-08-19. Written up as a deliberate gap for one afternoon on the argument that a person's saved conversations are not an agent capability, and corrected the same day (Michelle): an agent that can drive the classic machine but cannot see the conversation happening AT it leaves the human as the only wire between the halves. The wire message itself stays guest-to-host — the guest asks the host for its own store — and the agent-facing reading of the same store is the projection, not this message. The argument, and the correction that produced it, are in the [guest chat sessions plan](plans/2026-08-18-038-feat-guest-chat-sessions-plan.md) (W6). |
 | `chat.transcript` | message | ppc | deliberate | Reached by `now_chats` (`read`) since 2026-08-19, paged from the newest end the way the wire pages it — one rule, read by both faces. The argument, and the correction that produced it, are in the [guest chat sessions plan](plans/2026-08-18-038-feat-guest-chat-sessions-plan.md) (W6). |
 | `chat.status` | message | ppc | deliberate | The transient liveness line of the same family, same reason ([command-parity.md](command-parity.md)). |
@@ -690,7 +692,6 @@ to exist:
 | `offer` | command | ppc | deliberate | The console face of the inverted crossing — what the person at the Mac is holding out to this Macintosh, and the single act of taking it. Excluded for the reason `continuity.report` and `continuity.selection` are: Continuity is one human's pointer epoch and has no MCP or agent surface ([continuity-mode.md](continuity-mode.md)). The exclusion is sharper here than for either of those, because this verb MOVES A FILE: the consent behind it is a person's own drag across the shared edge, and a projection would let a caller redeem that consent without the gesture that gave it — which is the same argument that keeps a guest-side `grab` off the console in the other direction ([command-parity.md](command-parity.md)). Declared 2026-08-15 ahead of any guest; the PowerPC guest answers it the same day (`commands.c :: run_offer`, one implementation behind the console fallback and the wire's `command.request`), so the Served column now reads `ppc`. The exclusion argument is unchanged by who serves it — the gesture, not the guest, is what a projection would be missing. |
 | `net` | command | ppc | unnoticed | What a Mac says about its own networking: the link it holds to this host, its TCP/IP configuration, its network ports, and — last — why a list of that machine's connections is not among them. **Landed 2026-08-01 as a spike, guest page and host pane, with no projection deliberately.** Nobody has decided whether an agent should get it. What a row would have to settle first: nearly all of it is *read-only and harmless*, which argues for a plain row — but the fourth group is a statement about an API rather than about a machine, and a capability report that says "this Mac cannot list its connections" would be the wrong shape of true. A tool would have to carry that distinction into typed unavailability, or drop the group and answer three. There is also a real question of whether `now_hardware_census` already covers the hardware half, which would make a `net` row a second route to a capability already projected — the thing this column exists to refuse. PowerPC only: it is built on Open Transport, and the 68K guest speaks MacTCP ([ot-networking-surface.md](ot-networking-surface.md)). |
 | `wirestat` | command | ppc | deliberate | How long the guest takes to NOTICE a request — the interval between its own wire service passes, and the delay from Open Transport announcing data to its event loop reading it — and the two knobs that change them. **An instrument, not a capability, and the same disposition as `mouseloc` for the same reason.** It answers a question about the wire this host is holding, so the only caller that can use the answer is the one already on the other end of it; a tool would put a measurement of the instrument on a surface whose other rows are things a Mac can DO. The half that decides it is the setting half: `sleep N` changes the guest's event-loop sleep and `wake off` its Open Transport wake, which makes a row a **configuration** surface rather than a capability one — and the setting it would expose is the one that starves every other application on a cooperatively scheduled Macintosh if a caller sets it wrong. Landed 2026-08-06 with the wire-latency arc; the numbers it produced are in [open-issues.md](open-issues.md). Revisit if an agent ever needs to defend its own latency budget to a caller, which is the one case that would argue for the reading half alone. |
-| `update` | command | ppc | deliberate | Withheld from agent projection because today's artifacts are explicitly unsigned. The guest's Connections page requires a local modal confirmation before it may pass `allow_unsigned`; the shared console/wire command cannot spend that confirmation, and an MCP row would be a second remote route around the same boundary. Status remains visible to the person on the classic Mac. Revisit only after the release-signing design has a pinned trust root, rotation, revocation and recovery policy ([command-parity.md](command-parity.md), “`update` is the mutating example”; [host-owned updates](developer-guide/architecture/updating.md#trust-boundary)). |
 | `qdtrace` | command | ppc | deliberate | What is drawing on the machine, read from the content plane's ring. **No row until the plane has run once.** The verb is reachable and its reader is tested natively, but the WRITER — the resident half that fills the ring at draw time — has never run on a Macintosh, so on every machine that exists today this verb correctly answers `content-plane-absent`. A tool row would be a tool that always refuses, and the capability report would say the machine cannot do it, which is true and is not what a row is for. This disposition is a schedule, not a judgement about the capability: revisit it the day a drain returns a record. What has and has not run is in [emu-readiness.md](emu-readiness.md). |
 | `transitions` | command | ppc | deliberate | What CHANGED between two of the machine's own event passes, read from the transition plane's ring. **Guest-only on purpose for now, and it is a schedule rather than a judgement** — the same disposition and the same reasoning as `qdtrace` below. The verb landed 2026-08-05 as slice 5b's delivery half, guest side only, and the split is argued rather than incidental: [docs/plans/2026-08-05-010-feat-closing-the-headless-mirror-plan.md](plans/2026-08-05-010-feat-closing-the-headless-mirror-plan.md) records that workstream F "stops at the guest's wire and console faces" because the host consumer would have collided with two other workstreams editing host files the same day, and is a later slice. The case for a row is the strongest on this surface: the whole argument for the plane is that a ~2.2 s poll cannot see anything shorter than 2.2 s, so an agent that drives the machine and then reads back what happened is exactly the caller it was built for — "arm the tail, perform the action, capture the moment, read the tail" turns a corpus capture from a moment into a transaction. **What a row must settle first is not whether, but shape:** `start` takes a ProcessSerialNumber and a deadline, so a tool has to decide whether an agent arms a process by name (the console's route) or by the serial `now_observe_elements` already hands it, and whether a drain is a tool call per poll or a subscription the host keeps warm. Unlike `qdtrace` below, this plane's writer IS installed and running — the fifth plane was confirmed reporting live at generation 0 on 2026-08-05 — so the "no row until it has run once" bar it would inherit is nearly met: what has never happened is a record crossing the wire, because until this verb existed nothing armed the ring. Revisit the day a drain returns one. |
 | `script` | command | ppc | unnoticed | One AppleScript through the guest's own OSA component, and the largest undecided question on this surface. Nobody has decided. What a row would have to settle first, and they are three separate questions: whether arbitrary guest-side code execution belongs behind a tool at all, given that every other row on this surface is a bounded capability with a stated effect; what consent tier it sits above, since the tiers today are read-only and full and this is plainly not the former; and whether the guest-side refusal of a whole-disk Finder search — a script that wedged a real machine for twelve minutes and is refused rather than warned about — is a sufficient guardrail or merely the one hazard that has already been paid for. |
@@ -1225,8 +1226,8 @@ first, and the gate names the difference.
 
 <!-- derived-doc v1
 sources: contract/asyncapi.yaml now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift
-sources-sha1: 64afb536e904972d7c07b3ac450bb22b0822c5a6
-derive ppc-inbound-types sha256=deaa05a18ffaec3e8f5f3223631b9b3ceb4a0cbe0ca4ec088bd54957b0a9ee56 lines=62 published
+sources-sha1: 9479964d837c8d7217203c628e80237b83d83663
+derive ppc-inbound-types sha256=007850f95acadce1afb985b6b79172402d3b404a25ccf8f774a232b999d9823e lines=63 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
 derive 68k-inbound-types sha256=53d664d7837eb250945e6c2d46f0aaeedd8a8c65aca5154477236991be70825b lines=25 published
@@ -1488,4 +1489,41 @@ rederived: 2026-08-20T15:33:40-0400 bff285cd unchanged
 rederived: 2026-08-20T15:45:16-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 unchanged
 rederived: 2026-08-20T16:56:14-0400 a86a7a18 unchanged
+rederived: 2026-08-26T20:43:01-0400 3b8ec9c2 sources
+rederived: 2026-08-26T21:14:19-0400 16ee3c9f sources, ppc-inbound-types 62->63
+rederived: 2026-08-26T21:24:30-0400 a7cb4b94 unchanged
+rederived: 2026-08-26T21:28:22-0400 fbe35083 unchanged
+rederived: 2026-08-26T21:41:48-0400 2202e09b disposition-census 3->3
+rederived: 2026-08-26T21:52:09-0400 5830e8fb unchanged
+rederived: 2026-08-26T22:36:55-0400 246c28c5 sources
+rederived: 2026-08-26T22:55:27-0400 8b5799b1 unchanged
+rederived: 2026-08-26T23:01:33-0400 66f63c20 unchanged
+rederived: 2026-12-24T15:34:28-0500 007f797f unchanged
+rederived: 2026-12-24T16:07:16-0500 1d468d4b sources
+rederived: 2026-12-24T16:29:24-0500 65493f08 sources
+rederived: 2026-12-24T16:30:36-0500 65493f08 unchanged
+rederived: 2026-12-24T16:38:58-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T16:41:24-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T17:20:58-0500 f9e9663e unchanged
+rederived: 2026-12-24T17:25:18-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:27:37-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:28:33-0500 6e941c1d unchanged
+
+rederived: 2026-12-24T17:29:58-0500 502bcfec sources
+rederived: 2026-12-24T17:45:31-0500 45008b9b unchanged
+rederived: 2026-12-24T17:53:39-0500 efcf8e27 sources
+rederived: 2026-12-24T18:07:16-0500 9839155e sources
+rederived: 2026-12-24T18:45:39-0500 a0091a3a unchanged
+rederived: 2026-12-24T19:03:36-0500 494a843f sources
+rederived: 2026-12-24T19:03:49-0500 494a843f unchanged
+rederived: 2026-12-24T19:24:49-0500 d3cd2fbf sources
+rederived: 2026-12-24T19:39:53-0500 b4fa3574 sources
+rederived: 2026-12-24T20:35:12-0500 42321189 sources
+rederived: 2026-12-24T21:08:52-0500 1f5e158d sources
+rederived: 2026-12-24T21:20:56-0500 833884a3 sources
+rederived: 2026-12-24T21:56:13-0500 68b3ba11 sources
+rederived: 2026-12-24T21:57:26-0500 68b3ba11 unchanged
+rederived: 2026-12-24T22:17:57-0500 fe29362e sources
+rederived: 2026-12-24T22:48:23-0500 36646dae sources
+rederived: 2026-12-24T23:04:11-0500 20a39362 sources, disposition-census 3->3
 -->

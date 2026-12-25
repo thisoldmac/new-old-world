@@ -21,14 +21,10 @@ enum {
     kChatPageRows = 16,               /* one models page, the frame bound */
     kChatMaxModels = 64,              /* accumulated across pages */
     kChatRefMax = 8,                  /* ChatSend.ref maxLength */
-    kChatMaxLines = 300,              /* transcript ring */
+    kChatMaxLines = 600,              /* transcript ring */
     kChatCols = 96,                   /* stored bytes per line */
     kChatWrapCols = 88,               /* wrap width for streamed text */
-    /* Mirrors the contract's ChatSend.prompt maxLength (the ONE
-       statement of the cap lives there): 512 raw bytes escape to at
-       most 3072 on the wire plus envelope, inside the 4 KB control
-       frame - the exec chunk arithmetic. */
-    kChatPromptMax = 512
+    kChatPromptMax = 2048            /* ChatSend.prompt, before JSON encoding */
 };
 
 /* Buffers hold the contract's maxLength PLUS the terminator - a
@@ -52,7 +48,12 @@ typedef struct {
     char ref[kChatRefMax + 1];        /* host-minted; never displayed */
     char label[32];                   /* the model's name for humans */
     char detail[96];
+    char efforts[96];
+    char effort[16];
+    int selected, desktop;
 } ChatModelRow;
+
+int chat_efforts(const ChatModelRow *model, char levels[][16], int cap);
 
 /* The sessions half. A roster row is metadata ONLY - the contract
    forbids transcript text here, and a buffer that could hold some
@@ -60,8 +61,8 @@ typedef struct {
 enum {
     kChatRosterRows = 12,             /* the roster answer's maxItems */
     kChatHistoryRows = 24,            /* one history page's maxItems */
-    kChatMaxChats = 60,               /* accumulated across pages */
-    kChatMaxProjects = 24,
+    kChatMaxChats = 224,               /* accumulated across pages */
+    kChatMaxProjects = 512,
     kChatMaxSkills = 12               /* the skillroster's maxItems */
 };
 
@@ -71,12 +72,16 @@ typedef struct {
     char origin[8];                   /* "guest" | "host" - where typed */
     char project[kChatRefMax + 1];    /* empty when the chat is loose */
     char detail[48];                  /* "3 turns - 18 Aug", display only */
+    char role[10], parent[9], draft[9], activity[10], title[81];
+    Boolean expanded;
+    int pinned;
     Boolean current;                  /* the conversation this link is on */
 } ChatRosterRow;
 
 typedef struct {
     char ref[kChatRefMax + 1];
     char label[32];
+    char draft[kChatRefMax + 1];
     char home[8];                     /* "host" | "guest" | empty */
     Boolean current;
 } ChatProjectRow;
@@ -94,8 +99,27 @@ typedef struct {
    lines whether they were typed a second or a year ago. */
 typedef struct {
     int kind;
+    Boolean continuation;
     char text[kChatCols];
 } ChatHistoryRow;
+
+enum {
+    kChatActivityLegacy = 0,
+    kChatActivityPending,
+    kChatActivityRunning,
+    kChatActivityCompleted,
+    kChatActivityFailed,
+    kChatActivityDenied,
+    kChatActivityInterrupted
+};
+
+typedef struct {
+    char text[128];
+    char call[17];
+    char verb[32];
+    char outcome[97];
+    int phase;
+} ChatActivity;
 
 /* Parsers. A malformed frame reads as failure (-1 / 0), never a crash;
    the wire has already matched type, id and which shape was asked. */
@@ -106,6 +130,9 @@ int chat_parse_providers(const char *reply, ChatProviderRow *rows,
    the person switched popups reads as stale, not as content. */
 int chat_parse_models(const char *reply, ChatModelRow *rows, int max,
                       int *more, char *provider_out, long provider_cap);
+typedef enum { kChatRowSame, kChatRowLabel, kChatRowStructure } ChatRowChange;
+ChatRowChange chat_row_change(const ChatRosterRow *old, const ChatRosterRow *next);
+
 /* One roster page: returns the row count and sets *more when another
    page follows, the models-page shape exactly. */
 int chat_parse_roster(const char *reply, ChatRosterRow *rows, int max,
@@ -120,6 +147,7 @@ int chat_parse_history(const char *reply, ChatHistoryRow *rows, int max,
                        int *more);
 
 int chat_parse_delta(const char *reply, char *out, long cap, long *seq);
+int chat_parse_activity(const char *reply, ChatActivity *out);
 int chat_parse_status(const char *reply, char *out, long cap);
 int chat_parse_result(const char *reply, int *ok,
                       char *code, long code_cap,
@@ -136,6 +164,7 @@ typedef void (*ChatLineSink)(void *ctx, const char *line);
 typedef struct {
     char open[kChatCols];
     int open_len;
+    Boolean keep_breaks, continued;
     ChatLineSink sink;
     void *ctx;
 } ChatLineFeed;
@@ -152,19 +181,22 @@ void chat_feed_flush(ChatLineFeed *feed);
    so the page draws text the moment it arrives.
 
    Every line remembers WHO SAID IT, because that is a drawing fact:
-   the page right-aligns the person's lines, and alignment must survive
+   the page groups consecutive lines by role, and alignment must survive
    the ring dropping old lines. */
 enum {
     kChatLineModel = 0,
     kChatLinePerson = 1,
-    kChatLineMarker = 2
+    kChatLineMarker = 2,
+    kChatLineWork = 3
 };
 
 typedef struct {
     char lines[kChatMaxLines][kChatCols];
     unsigned char kind[kChatMaxLines];
+    Boolean continued[kChatMaxLines];
     unsigned char adding_kind;        /* what take_line stamps next */
     int count;
+    unsigned long dropped;
     ChatLineFeed feed;
     Boolean answering;
     /* The row selection lives HERE, with the rows it names, because a
@@ -176,6 +208,20 @@ typedef struct {
     int sel_extent;
 } ChatTranscript;
 
+/* A window into history, counted from the newest end on the host.
+   newer counts rows evicted from the bottom when reading older pages. */
+typedef struct {
+    int taken, newer, forward;
+    Boolean more;
+} ChatHistoryWindow;
+
+Boolean chat_history_prefetch(const ChatTranscript *t);
+int chat_history_cursor(const ChatHistoryWindow *window);
+int chat_history_merge(ChatHistoryWindow *window, ChatTranscript *t,
+                       const ChatHistoryRow *rows, int n, Boolean more);
+int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n);
+int chat_paragraph_start(const ChatTranscript *t, int row);
+int chat_paragraph_end(const ChatTranscript *t, int row);
 void chat_transcript_reset(ChatTranscript *t);
 /* Lines visible now, the open tail included while answering. */
 int chat_transcript_count(const ChatTranscript *t);

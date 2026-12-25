@@ -505,7 +505,7 @@ final class ClaudeCodeClientTests: XCTestCase {
         for try await event in client.stream(completion) {
             switch event {
             case .textDelta(let part): text += part
-            case .activity: break
+            case .activity, .workSummary: break
             case .finished: finishes += 1
             }
         }

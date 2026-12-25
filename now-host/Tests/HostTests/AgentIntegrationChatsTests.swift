@@ -101,6 +101,45 @@ final class AgentIntegrationChatsTests: XCTestCase {
                            + "is re-sent")
     }
 
+    func testAppendPreservesTheEventLogAndEventOnlyState() throws {
+        let chatStore = try store()
+        let chat = try chatStore.createChat(title: "event backed")
+        let runtime = ChatSessionRuntime(
+            store: chatStore, defaults: .standard)
+        try runtime.restore(chat.id)
+        try runtime.loadSkill("classic-mac-carbon-ui")
+        _ = try runtime.queue("keep this queued", settings: .init(
+            modelWireID: "fake/m", modelLabel: "m", mode: .chat,
+            projectID: nil, projectLabel: nil, skills: []))
+
+        let result = adapter(chatStore).chats(.init(
+            operation: .append, chatID: chat.id.rawValue,
+            text: "Agent note"))
+
+        XCTAssertTrue(result.ok)
+        let events = try chatStore.loadEvents(chat.id)
+        XCTAssertTrue(events.contains {
+            if case .skillLoaded("classic-mac-carbon-ui") = $0.kind {
+                return true
+            }
+            return false
+        })
+        XCTAssertTrue(events.contains {
+            if case .promptQueued(_, "keep this queued", _) = $0.kind {
+                return true
+            }
+            return false
+        })
+        XCTAssertTrue(events.contains {
+            if case .note("Agent note") = $0.kind { return true }
+            return false
+        })
+        let file = chatStore.root.appendingPathComponent(
+            "transcripts/\(chat.id.rawValue).json")
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8)
+            .contains("now.chat-events"))
+    }
+
     func testCreatingAndFilingAChat() throws {
         let chatStore = try store()
         let project = try chatStore.createProject(

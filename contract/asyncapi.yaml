@@ -371,6 +371,8 @@ channels:
       chatSend: { $ref: "#/components/messages/chatSend" }
       chatDelta: { $ref: "#/components/messages/chatDelta" }
       chatStatus: { $ref: "#/components/messages/chatStatus" }
+      chatQueue: { $ref: "#/components/messages/chatQueue" }
+      chatQueued: { $ref: "#/components/messages/chatQueued" }
       chatResult: { $ref: "#/components/messages/chatResult" }
       chatCancel: { $ref: "#/components/messages/chatCancel" }
       chatReset: { $ref: "#/components/messages/chatReset" }
@@ -442,8 +444,10 @@ operations:
       the ordinary file.offer/file.accept/bulk/file.end lane, with purpose
       update.application or update.extension and SHA-256 over the exact
       MacBinary stream. The guest sends update.result after installation,
-      not merely after download. Applications remain connected and report
-      relaunch-required; extensions require a cold restart. NOW-68K does not
+      not merely after download. Applications report relaunch-required
+      by default. An explicit application relaunch reports relaunch before
+      normal teardown. Only a new session on the same machine with the
+      exact offered build confirms activation. Extensions require a cold restart. NOW-68K does not
       implement this additive family.
   hostExecutesLine:
     action: receive
@@ -1242,6 +1246,7 @@ operations:
       - $ref: "#/channels/control/messages/chatProjects"
       - $ref: "#/channels/control/messages/chatProject"
       - $ref: "#/channels/control/messages/chatSkills"
+      - $ref: "#/channels/control/messages/chatQueue"
     description: >
       The guest asks the HOST's language models. One direction by
       DEFINITION, the cloud rule: the family's subject is the modern
@@ -1272,7 +1277,9 @@ operations:
       and answers from there. A reconnect therefore starts a fresh
       conversation implicitly; chat.reset exists so a person can get a
       blank page without dropping the link. One turn streams at a time
-      per connection: a chat.send while one is unfinished is answered
+      per connection. A shared Codex task can continue on the host when
+      the guest switches its foreground stream with chat.open. A chat.send
+      while the selected conversation is still streaming is answered
       chat.result ok:false busy — the answer sink is one transcript,
       the exec-busy rule.
 
@@ -1322,6 +1329,16 @@ operations:
       inherits the rule. chat.reset is refused busy while a turn
       streams (cancel first — one rule, no race between a discard and
       an arriving delta).
+
+      ONE PENDING PROMPT, OWNED BY THE HOST. chat.queue lists, replaces,
+      cancels, or runs the current saved chat's one pending item. Replace stamps
+      the model, mode, project and skills selected when the person queued it;
+      the host resolves connection-scoped refs before persisting them, so a
+      disconnect cannot turn a durable item into a stale-ref refusal. An
+      older host ignores chat.queue. A newer guest talking to one therefore
+      retains the prompt locally; if it falls back to chat.send while an
+      answer is active, the older host's existing busy result is explicit
+      non-delivery and the guest still retains the unsent prompt.
   hostServesChat:
     action: receive
     channel: { $ref: "#/channels/control" }
@@ -1333,6 +1350,7 @@ operations:
       - $ref: "#/channels/control/messages/chatSkillRoster"
       - $ref: "#/channels/control/messages/chatDelta"
       - $ref: "#/channels/control/messages/chatStatus"
+      - $ref: "#/channels/control/messages/chatQueued"
       - $ref: "#/channels/control/messages/chatResult"
     description: >
       The host's answers. A turn's reply is zero or more chat.delta
@@ -1356,6 +1374,14 @@ operations:
       of the two flowing while a turn is open — a guest is entitled to
       declare a turn dead after 60 seconds of total silence and cancel
       it.
+
+      Its optional typed half is a bounded projection, not the host activity
+      log: `call` is stable across one activity's lifecycle, `phase` names its
+      state, `verb` is the short phrase the guest may draw, and `outcome` is a
+      bounded terminal summary. The required `text` remains the compatibility
+      fallback for older guests. Routine completion may clear the placard and
+      leave no row; failure, denial, or interruption may become one guest
+      transcript marker. Arguments and full output remain host-only.
 
       preview.begin and preview.end bracket a cloud.preview's answer,
       the way capture and scene bracket theirs: begin says what the bulk
@@ -1848,6 +1874,12 @@ components:
     chatStatus:
       name: chat.status
       payload: { $ref: "#/components/schemas/ChatStatus" }
+    chatQueue:
+      name: chat.queue
+      payload: { $ref: "#/components/schemas/ChatQueue" }
+    chatQueued:
+      name: chat.queued
+      payload: { $ref: "#/components/schemas/ChatQueued" }
     chatResult:
       name: chat.result
       payload: { $ref: "#/components/schemas/ChatResult" }
@@ -1973,6 +2005,11 @@ components:
             identity, as carried by the resident table ABI. It is compared
             with the prefix of an offered full build identity. Absent stays
             unknown and is never inferred from extensionVersion.
+        updateRelaunch:
+          type: boolean
+          description: >
+            A guest advertising true accepts the optional relaunch flag on
+            the update command. Absence means manual relaunch only.
         mirrorTransfer:
           type: boolean
           description: >
@@ -3739,6 +3776,20 @@ components:
                   (MacRoman-expressible, <= 31 bytes). What every
                   popup and console listing shows; the ref never
                   surfaces.
+              efforts:
+                type: string
+                maxLength: 95
+                description: Comma-separated CLI reasoning tokens supported by this model.
+              effort:
+                type: string
+                maxLength: 15
+                description: Thread reasoning level on the selected model, otherwise its default.
+              selected:
+                type: boolean
+                description: Model reported by the currently open Codex thread.
+              desktop:
+                type: boolean
+                description: An external writer controls this thread's settings.
               detail:
                 type: string
                 description: One converted display-only sentence.
@@ -3755,6 +3806,18 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.send }
+        followUpTo:
+          type: integer
+          description: >
+            Original active request id. With followUp, submit input to that
+            selected Codex job only. A separate chat.result acknowledges
+            the new id without changing the original stream or sequence.
+            Never start a fresh turn on a mismatch or failed steer.
+        followUp:
+          enum: [steer, queue]
+          description: >
+            Use only the action advertised for this turn. Steer updates
+            the running turn. Queue submits a later message to Desktop.
         id:
           type: integer
           description: >
@@ -3767,9 +3830,28 @@ components:
           maxLength: 8
           description: >
             A model's host-minted ref from this connection's catalog
-            pages. Unknown or stale refs are answered chat.result
+            pages, or the active codex row's own ref after chat.open.
+            That ref requires build mode, the same live session and an
+            explicit host grant for the library. Only an approved handoff
+            may enqueue on an existing writer (see chat.status).
+            Unknown or stale refs are answered chat.result
             ok:false unknown-model — a well-formed refusal, never a
             protocol error, which is what keeps the catalog additive.
+        modelRef:
+          type: string
+          maxLength: 8
+          description: >
+            Optional Codex catalog ref for a resumed thread. The host checks
+            the provider and session. Omission uses the CLI default.
+        effort:
+          type: string
+          maxLength: 15
+          description: Requested Codex thread reasoning level. Empty or absent inherits runtime settings.
+        codexMode:
+          enum: [Ask, Auto, Bypass]
+          description: >
+            Per-turn review choice for a Codex thread. Defaults to Ask.
+            Bypass requires confirmation on the PowerPC.
         mode:
           enum: [chat, plan, build]
           description: >
@@ -3782,16 +3864,14 @@ components:
             never heard of modes gets.
         prompt:
           type: string
-          maxLength: 512
+          maxLength: 2048
           description: >
             The turn as typed, one turn only — the host keeps the
             conversation (see guestAsksChat). MacRoman-expressible by
             construction; the host transcodes toward its provider.
-            THE 512 IS THE PROMPT CAP'S ONE STATEMENT: 512 raw bytes
-            escape to at most 3072 on the wire plus envelope, inside
-            the 4 KB control cap — the exec chunk arithmetic. Both
-            halves read this number from here; a longer prompt is
-            refused by the sender before it reaches the wire.
+            Up to 2048 UTF-8 bytes, provided the JSON control message
+            fits. The sender must reject an oversized encoded prompt
+            before transmission and preserve the draft.
     ChatDelta:
       type: object
       required: [type, id, seq, text]
@@ -3820,7 +3900,26 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        followUp:
+          enum: [steer, queue]
+          description: Available input action on the active or rejoined turn.
         id: { type: integer, description: Echoes the chat.send id. }
+        approval:
+          type: string
+          maxLength: 768
+          description: >
+            Full printable action for explicit review. Never truncate.
+            For an active writer, ask before first using its settings
+            unless the host has enabled automatic Desktop handoff for
+            this approved machine across threads and reconnects.
+            Revoking library access clears that setting. A guest dialog
+            grants handoff only for the open thread on this connection
+            until native execution resumes. Tool approvals remain separate. Only
+            a matching client message ID may supply the final reply.
+            Stop can withdraw a pending submission. Once accepted, the
+            original writer owns execution and cancellation.
+        allowRef: { type: string, maxLength: 8 }
+        denyRef: { type: string, maxLength: 8 }
         text:
           type: string
           description: >
@@ -3831,12 +3930,136 @@ components:
             empty text clears it early. Never part of the transcript.
             Its second job is liveness — the guest's quiet deadline
             re-arms on it (see hostServesChat).
+        call:
+          type: string
+          maxLength: 16
+          description: >
+            Host-minted stable reference for one bounded activity. Repeated
+            lifecycle updates for that activity carry the same value. Opaque;
+            never a provider call id, which can outgrow a classic buffer.
+        phase:
+          enum: [pending, running, completed, failed, denied, interrupted]
+          description: >
+            The activity lifecycle. Absent means the text-only liveness shape
+            sent by an older host. Routine completed activity may clear without
+            leaving a transcript row; failed, denied and interrupted may leave
+            one bounded marker. Completed workspace operations with an
+            outcome may leave one summary in the live activity timeline.
+        verb:
+          type: string
+          maxLength: 31
+          description: >
+            Converted human-facing action phrase for the placard. No arguments,
+            paths beyond this bound, or provider-specific event vocabulary.
+        outcome:
+          type: string
+          maxLength: 96
+          description: >
+            Optional converted terminal summary. Full tool output stays on the
+            host. Normally absent for successful routine activity.
+    ChatQueue:
+      type: object
+      required: [type, id, op]
+      additionalProperties: false
+      properties:
+        type: { const: chat.queue }
+        id: { type: integer }
+        op:
+          enum: [list, replace, cancel, run]
+          description: >
+            list returns the current saved chat's pending item; replace stores
+            exactly one item, replacing any prior one atomically; cancel removes
+            it; run atomically takes it and starts the normal guest-wire model
+            turn. list, replace and cancel are answered by chat.queued unless
+            refused. run uses its request id for chat.delta, chat.status and the
+            terminal chat.result, exactly like chat.send.
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: Required with replace; the chat.send prompt cap.
+        ref:
+          type: string
+          maxLength: 8
+          description: >
+            Required with replace; a chat.models ref on this connection. The
+            host resolves it to its durable identity before saving.
+        mode:
+          enum: [chat, plan, build]
+          description: >
+            With replace, stamped for the eventual turn. Absent means chat,
+            exactly as chat.send.
+        project:
+          type: string
+          maxLength: 8
+          description: >
+            Optional chat.projects ref to stamp. Absent means the current chat's
+            project at queue time; the host persists its resolved identity.
+        skills:
+          type: array
+          maxItems: 12
+          items: { type: string, maxLength: 40 }
+          description: >
+            Optional chat.skillroster commands to stamp. Absent means the
+            connection's currently loaded skills; an empty array means none.
+      description: >
+        The host-owned one-item queue for the current saved chat. It is durable
+        across disconnect and host recreation. run uses the model, mode, project
+        and skills stamped by replace; it does not reparse the prompt as an
+        operational slash command. A busy or empty run is an explicit
+        chat.result refusal and leaves the pending item untouched. The host
+        consumes the item only after its harness accepts the turn, so a final
+        harness-level busy refusal cannot lose it. An older host ignores this
+        additive ask; the guest keeps its prompt visible and treats a busy
+        chat.result from any fallback chat.send as explicit non-delivery.
+    ChatQueued:
+      type: object
+      required: [type, id]
+      additionalProperties: false
+      properties:
+        type: { const: chat.queued }
+        id: { type: integer, description: Echoes the chat.queue id. }
+        pending:
+          type: object
+          required: [prompt, mode]
+          additionalProperties: false
+          properties:
+            prompt: { type: string, maxLength: 2048 }
+            mode: { enum: [chat, plan, build] }
+            model:
+              type: string
+              maxLength: 31
+              description: Converted display label; never durable authority.
+            project:
+              type: string
+              maxLength: 31
+              description: Converted display label; never durable authority.
+      description: >
+        The current saved chat's pending item. Absent pending means the queue is
+        empty. Settings returned here are for drawing; the host's resolved
+        identities remain the authority for eventual delivery.
     ChatResult:
       type: object
       required: [type, id, ok]
       additionalProperties: false
       properties:
         type: { const: chat.result }
+        followUp:
+          enum: [steer, queue]
+          description: Available input action on the active or rejoined turn.
+        notSubmitted:
+          type: boolean
+          description: No prompt was submitted. The guest may restore the draft.
+        rows:
+          $ref: '#/components/schemas/ChatTranscript/properties/rows'
+        runningID:
+          type: integer
+          description: >
+            Original send id on reattaching an active Codex thread.
+            Optional rows are a bounded snapshot preceding nextSeq.
+        nextSeq:
+          type: integer
+          description: Next delta sequence on reattachment, paired with runningID.
         id: { type: integer, description: Echoes the request id. }
         ok: { type: boolean }
         code:
@@ -3872,6 +4095,13 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.chats }
+        navigator:
+          enum: [restore, now, codex]
+          description: Request a structured sidebar. Absence preserves the console directory.
+        query: { type: string, maxLength: 80, description: Search titles and project names. }
+        toggle: { type: string, maxLength: 8, description: Toggle a group or advance its child page once at cursor zero. }
+        width: { type: integer, minimum: 150, maximum: 320 }
+        collapsed: { type: boolean }
         id: { type: integer }
         cursor:
           type: integer
@@ -3890,6 +4120,9 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.roster }
+        navigator: { enum: [now, codex] }
+        width: { type: integer, minimum: 150, maximum: 320 }
+        collapsed: { type: boolean }
         id: { type: integer, description: Echoes the chat.chats id. }
         chats:
           type: array
@@ -3903,6 +4136,13 @@ components:
             required: [ref, label, origin]
             additionalProperties: false
             properties:
+              role: { enum: [section, project, thread, more, empty] }
+              parent: { type: string, maxLength: 8, description: Container ref in this snapshot. }
+              expanded: { type: boolean }
+              draft: { type: string, maxLength: 8, description: Open this ref to start in the project. }
+              activity: { enum: [running, approval, unread, failed] }
+              pinned: { type: boolean }
+              title: { type: string, maxLength: 80, description: Full display title before pixel truncation. }
               ref:
                 type: string
                 maxLength: 8
@@ -3917,8 +4157,23 @@ components:
                   The chat's title FOR HUMANS, converted by the host
                   (MacRoman-expressible, <= 31 bytes).
               origin:
-                enum: [guest, host]
+                enum: [guest, host, codex, archive, browse]
                 description: >
+                  codex is a session-bound host-authorized continuation,
+                  outside the saved chat store. Open it for recent visible
+                  text only. Its opaque ref also selects the thread on send.
+                  In a project the host may offer a new thread with empty
+                  history. The first send starts it in the selected root.
+                  The same reference continues it on later sends.
+                  archive opens a read-only Codex thread. browse opens
+                  a directory page: repeat chat.chats from cursor zero,
+                  leaving the active conversation unchanged. A browse row
+                  may request access, check a pending decision or navigate
+                  projects and threads, including choosing a project for
+                  a new Codex thread. The host can remember explicit
+                  library approval for a machine across connections.
+                  Directory refs and selections expire on disconnect.
+                  For ordinary saved chats this records
                   WHERE THIS CHAT WAS TYPED. guest means at a classic
                   machine, host means at the modern Mac. Carried rather
                   than inferred because both are listed to both faces
@@ -3928,12 +4183,13 @@ components:
                 type: string
                 maxLength: 8
                 description: >
-                  The chat.projects ref of the project this chat is
-                  filed under. Absent means a loose chat.
+                  The chat.projects ref for a saved NOW chat, or the
+                  sidebar folder ref for a Codex thread. Missing when
+                  the project is absent or cannot be resolved.
               detail:
                 type: string
                 description: >
-                  One converted display-only sentence — when it was last
+                  One converted display-only sentence, such as the Codex project name or when it was last
                   touched, how many turns. Never transcript text.
               current:
                 type: boolean
@@ -3951,20 +4207,35 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.open }
+        action:
+          enum: [pin, unpin, archive, rename]
+          description: Manage a visible authorized Codex thread without changing selection. Omit for ordinary opens.
+        name: { type: string, maxLength: 80, description: New title for rename only. }
         id: { type: integer }
+        background:
+          type: boolean
+          description: >
+            The guest supports switching away from an active Codex task.
+            Only a successful conversation switch detaches the old stream.
+            Directory navigation keeps it attached. A task remains bound
+            to this grant and ends on cancellation, disconnect or revocation.
         ref:
           type: string
           maxLength: 8
           description: >
-            A roster ref. Unknown or stale refs are answered chat.result
+            A roster ref or a one-use allowRef or denyRef from chat.status.
+            Decisions answer only the requesting session and foreground
+            turn, without selecting a conversation.
+            Unknown or stale refs are answered chat.result
             ok:false unknown-model — the catalog rule, one refusal
             vocabulary for every stale ref in this family.
       description: >
         Make a saved chat this connection's current conversation. The
         answer is a chat.result and NOTHING ELSE: no transcript is
         pushed, because the guest decides how much of it it can draw.
-        Refused busy while a turn streams (cancel first) — the
-        chat.reset rule, for the same race.
+        Refused busy during ordinary streaming. With background support
+        a Codex task keeps running and selecting it again resumes delivery
+        at the returned sequence. A detached result retains its send id.
     ChatHistory:
       type: object
       required: [type, id]
@@ -4005,8 +4276,13 @@ components:
               kind:
                 enum: [person, model, tool, note]
                 description: >
-                  Who said it, which is a DRAWING fact: the page
-                  right-aligns a person's lines and marks the rest.
+                  Speaker or activity kind.
+              continuation:
+                type: boolean
+                description: >
+                  This piece continues the preceding row without a newline.
+                  An absent flag starts a logical line. A page may start
+                  in the middle of a line.
               text:
                 type: string
                 description: Converted by the host, as every string is.
@@ -4023,7 +4299,10 @@ components:
         type: { const: chat.projects }
         id: { type: integer }
         cursor: { type: integer }
-      description: List the projects a chat may be filed under.
+        navigator:
+          enum: [now, codex]
+          description: Defaults to NOW. Codex requires library access and lists all folders independently of sidebar expansion.
+      description: List projects for the chosen harness. Codex starts with a projectless draft (ref none).
     ChatProjectRoster:
       type: object
       required: [type, id, projects, more]
@@ -4043,6 +4322,10 @@ components:
               label:
                 type: string
                 description: Converted, <= 31 bytes.
+              draft:
+                type: string
+                maxLength: 8
+                description: Codex chat.open ref for a new thread. Missing for folders without a single usable root.
               home:
                 enum: [host, guest]
                 description: >
@@ -4163,10 +4446,15 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.reset }
+        project:
+          type: string
+          maxLength: 8
+          description: NOW project ref for the new chat, none for an unfiled chat. Omission inherits the current project.
         id:
           type: integer
           description: >
-            Asks for a blank conversation; answered chat.result ok
+            Asks for a blank NOW conversation and returns the roster
+            to saved chats from any directory. Answered chat.result ok
             when discarded, ok:false busy while a turn streams
             (cancel first). Reconnecting resets implicitly — this
             message exists so a person keeps the link.
@@ -6170,19 +6458,27 @@ components:
         Reads the exact application and extension builds the connected host
         has published. With `application` or `extension`, asks for that
         offered build; download, verification, installation and the terminal
-        update.result remain one guest-owned operation. The application
-        remains running from its trashed rollback copy after replacement and
-        reports relaunch-required. An extension install reports
+        update.result remain one guest-owned operation. The application keeps its rollback
+        copy in the Trash. Unless the person chooses relaunch, it stays
+        running and reports relaunch-required. An extension install reports
         restart-required and never restarts the Mac itself.
       args:
         type: object
         properties:
           component: { enum: [application, extension] }
+          relaunch:
+            type: boolean
+            description: >
+              Omitted or false keeps the current process running. True requires
+              application, hostApproved and a guest advertising updateRelaunch.
+              After successful installation the guest reports relaunch and
+              starts the installed copy after teardown. No preference persists.
           hostApproved:
             type: boolean
             description: >
-              The native host emits true only after a person presses its
-              install button. It permits today's unsigned development
+              The host emits true after local install confirmation or an
+              explicitly requested Full Access agent install and relaunch
+              of the validated catalog application. It permits today's unsigned development
               artifact to take the same path as confirmation in the guest
               Connections page. Omitted or false remains inspect-only/refused.
               This is product authorization, not authentication: the trusted-

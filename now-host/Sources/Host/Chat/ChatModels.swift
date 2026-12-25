@@ -31,22 +31,18 @@ struct ChatModel: Equatable, Sendable {
     let modelID: String
     let displayName: String
 
+    var efforts: [String] = []
+    var defaultEffort: String? = nil
+
     var wireID: String { "\(providerID)/\(modelID)" }
 }
 
 /// How far a provider's turn can reach past its own words.
 ///
-/// Declared by the provider rather than assumed by the harness, because
-/// two of the six cannot use tools at all and used to present in the
-/// model popup exactly like the four that can — so choosing a model was
-/// silently choosing between an agent and a chatbot, and the person
-/// found out from the model's own apology a turn later.
-///
-/// The reason travels: it becomes part of the provider entry's `detail`,
-/// which the guest's popup already draws.
+/// The guest uses the provider's current reach to enable its mode selector.
 enum ChatToolReach: Equatable, Sendable {
-    /// The harness renders the projection registry into the request and
-    /// runs the tool loop itself. The four API-speaking providers.
+    /// NOW supplies the tools. A completion returns calls, or a native
+    /// runtime invokes the per-turn session while it streams.
     case harness
     /// The provider runs its OWN agentic loop with its own tools, and
     /// reaches New Old World's capabilities through MCP rather than
@@ -133,6 +129,7 @@ enum ChatFinish: Sendable {
 }
 
 enum ChatStreamEvent: Sendable {
+    case workSummary(String, failed: Bool)
     case textDelta(String)
     /// Something the provider is DOING, in one converted line — the
     /// workspace lane's own tool use, which this harness never sees as
@@ -141,6 +138,27 @@ enum ChatStreamEvent: Sendable {
     /// guest, a tool row in the host pane. Never transcript text.
     case activity(String)
     case finished(ChatFinish)
+}
+
+/// A native harness owns its transcript. Give it one prompt and a
+/// session bound to this guest, independently of its project/approval API.
+struct AgentTurnInput: Sendable {
+    let prompt: String
+    let model: String?
+    let effort: String?
+    let tools: ChatToolSession
+}
+
+struct AgentFollowUp: Sendable {
+    let action: ChatFollowUp
+    let submit: @Sendable (String) async throws -> Void
+}
+
+struct AgentTurnStream: Sendable {
+    let events: AsyncThrowingStream<ChatStreamEvent, Error>
+    let stop: @Sendable () async -> Void
+    var createdThreadID: String? = nil
+    var followUp: AgentFollowUp? = nil
 }
 
 /// One completion request in harness vocabulary. The provider owns
@@ -157,6 +175,9 @@ struct ChatCompletionRequest: Sendable {
     /// subfolder per project is the cheap honest fence. API providers
     /// ignore it — they have no working directory.
     var workspaceSubdirectory: String? = nil
+    // Native agents call back during a turn. Completion providers return
+    // toolUse instead. Both routes share the same per-turn permission set.
+    var toolSession: ChatToolSession? = nil
 }
 
 /// Wire-bound display text: converted, and inside the contract's

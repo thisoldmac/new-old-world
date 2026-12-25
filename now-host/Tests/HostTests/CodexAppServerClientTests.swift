@@ -35,6 +35,8 @@ final class ScriptedCodexTransport: CodexAppServerTransport,
         if let response { emit(response) }
     }
 
+    func snapshot() -> [[String: Any]] { lock.withLock { messages } }
+
     func stop() { lock.withLock { stopped = true } }
 
     func emit(_ object: [String: Any]) {
@@ -103,6 +105,50 @@ final class CodexAppServerClientTests: XCTestCase {
         try await waiting.value
     }
 
+    func testDynamicToolsStayInsideTheTurnCatalog() async throws {
+        let transport = ScriptedCodexTransport(responses: [
+            "account/read": [Self.account],
+            "thread/start": [["thread": ["id": "thread"]]],
+            "turn/start": [["turn": ["id": "turn"]]],
+        ])
+        let client = CodexAppServerClient(transport: transport, projectsEnabled: true)
+        let session = ChatToolSession(descriptors: [
+            .init(name: "inspect", description: "Read", inputSchemaJSON: Data(#"{"type":"object"}"#.utf8))
+        ], events: { _ in }) { call in
+            XCTAssertEqual(call.name, "inspect")
+            return .toolResult(id: call.id, text: "two", imagePNG: Data([1]), isError: false)
+        }
+        let stream = client.stream(.init(model: "m", system: "", turns: [.user("count")],
+            tools: session.descriptors, maxTokens: 100, toolSession: session))
+        try await waitUntil { transport.snapshot().contains { $0["method"] as? String == "turn/start" } }
+        let start = try XCTUnwrap(transport.snapshot().first {
+            $0["method"] as? String == "thread/start"
+        }?["params"] as? [String: Any])
+        XCTAssertEqual(start["isolatedDynamicTools"] as? Bool, true)
+        XCTAssertEqual(start["environments"] as? [String], [])
+        XCTAssertEqual((start["dynamicTools"] as? [[String: Any]])?.first?["name"] as? String, "inspect")
+        for (id, name) in [(51, "write"), (52, "inspect")] {
+            transport.emit(["method": "item/tool/call", "id": id, "params": [
+                "threadId": "thread", "turnId": "turn", "callId": "c\(id)",
+                "tool": name, "arguments": [:] as [String: String]]])
+            try await waitUntil { transport.snapshot().contains { $0["id"] as? Int == id } }
+            let result = try XCTUnwrap(transport.snapshot().first {
+                $0["id"] as? Int == id
+            }?["result"] as? [String: Any])
+            XCTAssertEqual(result["success"] as? Bool, name == "inspect")
+            if name == "inspect" {
+                let items = try XCTUnwrap(result["contentItems"] as? [[String: String]])
+                XCTAssertEqual(items.first?["text"], "two")
+                XCTAssertEqual(items.last?["imageUrl"], "data:image/png;base64,AQ==")
+            }
+        }
+        transport.emit(["method": "turn/completed", "params": [
+            "threadId": "thread", "turn": ["id": "turn", "status": "completed"]]])
+        var finished = false
+        for try await event in stream { if case .finished = event { finished = true } }
+        XCTAssertTrue(finished)
+    }
+
     func testTextTurnRoutesDeltaAndCompletion() async throws {
         let transport = ScriptedCodexTransport(responses: [
             "initialize": [[:]],
@@ -120,7 +166,7 @@ final class CodexAppServerClientTests: XCTestCase {
             for try await event in stream {
                 switch event {
                 case .textDelta(let part): text += part
-                case .activity: break
+                case .activity, .workSummary: break
                 case .finished: finishes += 1
                 }
             }

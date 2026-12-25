@@ -14,6 +14,11 @@ import Foundation
    the conversation. */
 
 enum ChatRewind {
+    struct EventResult: Equatable {
+        let events: [ChatSessionEvent]
+        let prompt: String
+    }
+
     struct Result: Equatable {
         let rows: [ChatDisplayRow]
         let turns: [ChatTurn]
@@ -35,12 +40,44 @@ enum ChatRewind {
     /// A row that is not a prompt answers nil rather than guessing at
     /// a nearby one.
     static func toPrompt(
-        id: UUID, rows: [ChatDisplayRow], turns: [ChatTurn]
+        id: String, rows: [ChatDisplayRow], turns: [ChatTurn]
     ) -> Result? {
         guard let index = rows.firstIndex(where: { $0.id == id }),
             rows[index].kind == .person
         else { return nil }
         return rewind(rows: rows, turns: turns, to: index)
+    }
+
+    /// Event-native rewind used by the live session. Keeping the original
+    /// prefix preserves durable state that has no provider-turn equivalent,
+    /// notably skills loaded before the prompt being retried.
+    static func toLastPrompt(events: [ChatSessionEvent]) -> EventResult? {
+        guard let event = events.sorted(by: ChatSessionProjection.ordered)
+            .last(where: { event in
+                if case .userSubmitted = event.kind { return true }
+                return false
+            })
+        else { return nil }
+        return rewind(events: events, to: event.id.rawValue)
+    }
+
+    static func toPrompt(
+        id: String, events: [ChatSessionEvent]
+    ) -> EventResult? {
+        rewind(events: events, to: id)
+    }
+
+    private static func rewind(
+        events: [ChatSessionEvent], to id: String
+    ) -> EventResult? {
+        let ordered = events.sorted(by: ChatSessionProjection.ordered)
+        guard let index = ordered.firstIndex(where: { event in
+            guard event.id.rawValue == id,
+                  case .userSubmitted = event.kind else { return false }
+            return true
+        }), case .userSubmitted(let prompt) = ordered[index].kind
+        else { return nil }
+        return EventResult(events: Array(ordered[..<index]), prompt: prompt)
     }
 
     private static func rewind(

@@ -94,6 +94,8 @@ enum ControlMessage: Equatable, Sendable {
     case chatSend(ChatSend)
     case chatDelta(ChatDelta)
     case chatStatus(ChatStatus)
+    case chatQueue(ChatQueue)
+    case chatQueued(ChatQueued)
     case chatResult(ChatResult)
     case chatCancel(ChatCancel)
     case chatReset(ChatReset)
@@ -757,6 +759,11 @@ struct ChatCatalogModel: Codable, Equatable, Sendable, Identifiable {
     var label: String
     var detail: String?
 
+    var efforts: String? = nil
+    var effort: String? = nil
+    var selected: Bool? = nil
+    var desktop: Bool? = nil
+
     var id: String { ref }
 }
 
@@ -770,14 +777,21 @@ struct ChatCatalog: Codable, Equatable, Sendable {
     var more: Bool? = nil
 }
 
+enum ChatFollowUp: String, Codable, Sendable { case steer, queue }
+
 struct ChatSend: Codable, Equatable, Sendable {
+    var followUpTo: Int? = nil
+    var followUp: ChatFollowUp? = nil
+    var modelRef: String? = nil
+    var codexMode: String? = nil
+    var effort: String? = nil
     var id: Int
     /// A host-minted ref from this connection's catalog pages.
     var ref: String
     /// What this turn may do. Absent means chat — the safest reading
     /// of silence, and what a guest predating modes sends.
     var mode: String? = nil
-    /// One turn, as typed; the contract's 512-byte cap is the SENDER's
+    /// One turn, as typed; the contract's byte cap is the SENDER's
     /// to honour and this side answers too-long rather than truncating.
     var prompt: String
 }
@@ -807,6 +821,11 @@ enum ChatMode: String, Codable, Equatable, Sendable, CaseIterable {
 
 struct ChatChats: Codable, Equatable, Sendable {
     var id: Int
+    var navigator: String?
+    var query: String?
+    var toggle: String?
+    var width: Int?
+    var collapsed: Bool?
     var cursor: Int? = nil
 }
 
@@ -823,6 +842,13 @@ struct ChatRosterRow: Codable, Equatable, Sendable, Identifiable {
     var project: String? = nil
     var detail: String? = nil
     var current: Bool? = nil
+    var role: String?
+    var parent: String?
+    var expanded: Bool?
+    var draft: String?
+    var activity: String?
+    var pinned: Bool?
+    var title: String?
 
     var id: String { ref }
 }
@@ -831,11 +857,17 @@ struct ChatRoster: Codable, Equatable, Sendable {
     var id: Int
     var chats: [ChatRosterRow]
     var more: Bool
+    var navigator: String?
+    var width: Int?
+    var collapsed: Bool?
 }
 
 struct ChatOpen: Codable, Equatable, Sendable {
     var id: Int
+    var action: String?
+    var name: String?
     var ref: String
+    var background: Bool? = nil
 }
 
 struct ChatHistory: Codable, Equatable, Sendable {
@@ -849,6 +881,7 @@ struct ChatTranscriptRow: Codable, Equatable, Sendable {
     /// fact rather than decoration.
     var kind: String
     var text: String
+    var continuation: Bool? = nil
 }
 
 struct ChatTranscript: Codable, Equatable, Sendable {
@@ -859,6 +892,7 @@ struct ChatTranscript: Codable, Equatable, Sendable {
 
 struct ChatProjects: Codable, Equatable, Sendable {
     var id: Int
+    var navigator: String? = nil
     var cursor: Int? = nil
 }
 
@@ -868,6 +902,7 @@ struct ChatProjectRow: Codable, Equatable, Sendable, Identifiable {
     /// "host" | "guest" — where the authoritative copy lives. Absent
     /// for a project that files chats and owns no code.
     var home: String? = nil
+    var draft: String? = nil
     var current: Bool? = nil
 
     var id: String { ref }
@@ -920,13 +955,63 @@ struct ChatDelta: Codable, Equatable, Sendable {
 }
 
 struct ChatStatus: Codable, Equatable, Sendable {
+    var followUp: ChatFollowUp? = nil
     var id: Int
     /// One transient line of what the model is doing; also the
     /// family's keep-alive. Empty clears.
     var text: String
+    var approval: String? = nil
+    var allowRef: String? = nil
+    var denyRef: String? = nil
+    /// Stable for one bounded activity across its lifecycle updates.
+    var call: String? = nil
+    var phase: ChatActivityPhase? = nil
+    /// Bounded human-facing action phrase, not a tool name or arguments.
+    var verb: String? = nil
+    /// Bounded terminal summary. Routine success normally omits it.
+    var outcome: String? = nil
+}
+
+enum ChatActivityPhase: String, Codable, Equatable, Sendable {
+    case pending, running, completed, failed, denied, interrupted
+}
+
+/// One host-owned pending prompt for the current saved chat.
+struct ChatQueue: Codable, Equatable, Sendable {
+    enum Operation: String, Codable, Equatable, Sendable {
+        case list, replace, cancel, run
+    }
+
+    var id: Int
+    var op: Operation
+    var prompt: String? = nil
+    /// The same connection-scoped selectors chat.send accepts.
+    var ref: String? = nil
+    var mode: String? = nil
+    var project: String? = nil
+    /// Slash commands from chat.skillroster, stamped at queue time.
+    var skills: [String]? = nil
+}
+
+struct ChatQueuedItem: Codable, Equatable, Sendable {
+    var prompt: String
+    var mode: String
+    /// Display labels only; durable provider/project identities stay host-side.
+    var model: String? = nil
+    var project: String? = nil
+}
+
+struct ChatQueued: Codable, Equatable, Sendable {
+    var id: Int
+    var pending: ChatQueuedItem? = nil
 }
 
 struct ChatResult: Codable, Equatable, Sendable {
+    var rows: [ChatTranscriptRow]? = nil
+    var followUp: ChatFollowUp? = nil
+    var notSubmitted: Bool? = nil
+    var runningID: Int? = nil
+    var nextSeq: Int? = nil
     var id: Int
     var ok: Bool
     var code: String?
@@ -939,6 +1024,7 @@ struct ChatCancel: Codable, Equatable, Sendable {
 
 struct ChatReset: Codable, Equatable, Sendable {
     var id: Int
+    var project: String? = nil
 }
 
 /// One item as pixels, rendered entirely by the host: decode (HEIC
@@ -1017,6 +1103,7 @@ struct Hello: Codable, Equatable, Sendable {
     /// True only when the peer understands both Mirror file descriptors.
     /// Absence is an older peer, not permission to degrade into the share.
     var mirrorTransfer: Bool? = nil
+    var updateRelaunch: Bool? = nil
     /// The sending machine's own answer to whether a companion agent may
     /// drive it. Nil means it never said — a sender that predates the
     /// field — and that is NOT consent, never `.fullAccess` filled in
@@ -1214,6 +1301,31 @@ enum JSONValue: Codable, Equatable, Sendable {
             out.append(strings)
         }
         return out
+    }
+}
+
+/// Only the first help column is structural. A truncated list proves
+/// presence for the rows received, but cannot prove absence.
+struct GuestCommandTable {
+    private static let maximumNameBytes = 96
+    let names: Set<String>
+    let truncated: Bool
+
+    init?(_ result: CommandResult) {
+        guard result.ok, let rows = result.output?["help"] else { return nil }
+        let labels = rows.compactMap(\.first)
+        truncated = labels.contains("...")
+        names = Set(labels.filter { $0 != "..." && Self.isValidName($0) })
+        guard !names.isEmpty else { return nil }
+    }
+
+    static func isValidName(_ command: String) -> Bool {
+        !command.isEmpty
+            && command.utf8.count <= maximumNameBytes
+            && command.unicodeScalars.allSatisfy {
+                $0.isASCII && (CharacterSet.alphanumerics.contains($0)
+                    || "._-".unicodeScalars.contains($0))
+            }
     }
 }
 
@@ -2175,6 +2287,10 @@ enum ControlMessageCodec {
         case "chat.status":
             return .chatStatus(
                 try decoder.decode(ChatStatus.self, from: data))
+        case "chat.queue":
+            return .chatQueue(try decoder.decode(ChatQueue.self, from: data))
+        case "chat.queued":
+            return .chatQueued(try decoder.decode(ChatQueued.self, from: data))
         case "chat.result":
             return .chatResult(
                 try decoder.decode(ChatResult.self, from: data))
@@ -2412,6 +2528,8 @@ enum ControlMessageCodec {
         case .chatSend(let m): return try tagged("chat.send", m)
         case .chatDelta(let m): return try tagged("chat.delta", m)
         case .chatStatus(let m): return try tagged("chat.status", m)
+        case .chatQueue(let m): return try tagged("chat.queue", m)
+        case .chatQueued(let m): return try tagged("chat.queued", m)
         case .chatResult(let m): return try tagged("chat.result", m)
         case .chatCancel(let m): return try tagged("chat.cancel", m)
         case .chatReset(let m): return try tagged("chat.reset", m)

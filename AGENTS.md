@@ -7,6 +7,10 @@ human or agent**. [CONTRIBUTING.md](CONTRIBUTING.md) is the shorter door
 into the same material for a first-time contributor; this is the full
 set.
 
+For work on the Chat workbench, read [HOST-NOTES.md](HOST-NOTES.md) before
+using the `agent-workbench-design` skill. It binds that skill's generic terms
+to New Old World's host, guest, contract, persistence, and evidence seams.
+
 ## What this is
 
 Two applications and one contract between them: a PowerPC Carbon app for

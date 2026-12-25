@@ -23,10 +23,14 @@ static void inside(const Rect *r, const Rect *body)
     assert(r->left < r->right && r->top < r->bottom);
 }
 
+static short preferred_width;
+
 static ChatLayoutSpec spec_of(int prompt_lines, int sidebar_shown)
 {
     ChatLayoutSpec spec;
 
+    spec.codex = 0;
+    spec.sidebar_width = preferred_width;
     spec.sidebar_shown = (Boolean)sidebar_shown;
     spec.prompt_lines = prompt_lines;
     return spec;
@@ -38,6 +42,29 @@ static void check_lines(const Rect *body, int prompt_lines)
     ChatLayoutSpec spec = spec_of(prompt_lines, 1);
 
     chat_layout_compute(body, &spec, &r);
+    assert(r.input.bottom - r.input.top >= 28);
+    assert(r.new_button.left == body->left + kChatMargin);
+    assert(r.model_popup.top > r.input.bottom);
+    assert(r.mode_popup.top == r.send_button.top);
+    inside(&r.destination, body);
+    assert(r.destination.top > r.input.bottom);
+    no_overlap(&r.destination, &r.model_popup);
+    no_overlap(&r.destination, &r.mode_popup);
+    no_overlap(&r.destination, &r.more_button);
+    no_overlap(&r.destination, &r.send_button);
+    assert(r.input.right == r.send_button.right);
+    assert(r.status.top == r.new_button.top);
+    if (r.sidebar_visible) {
+        assert(r.input.left == r.transcript.left);
+        assert(r.input.left == r.more_button.left);
+        assert(r.sidebar.bottom == r.send_button.bottom);
+        inside(&r.harness, body);
+        no_overlap(&r.harness, &r.new_button);
+        no_overlap(&r.harness, &r.sidebar);
+        no_overlap(&r.harness, &r.transcript);
+        assert(r.harness.top == r.transcript.top);
+        no_overlap(&r.input, &r.sidebar);
+    }
     inside(&r.provider_popup, body);
     inside(&r.model_popup, body);
     inside(&r.new_button, body);
@@ -46,27 +73,41 @@ static void check_lines(const Rect *body, int prompt_lines)
     inside(&r.status, body);
     inside(&r.input, body);
     inside(&r.send_button, body);
+    inside(&r.stop_button, body);
+    inside(&r.latest_button, body);
+    inside(&r.queue_cancel_button, body);
 
-    inside(&r.sidebar, body);
+    if (r.sidebar_visible > 0) inside(&r.sidebar, body);
     inside(&r.sidebar_toggle, body);
     inside(&r.mode_popup, body);
     inside(&r.project_popup, body);
 
-    no_overlap(&r.provider_popup, &r.model_popup);
+    inside(&r.more_button, body);
+    no_overlap(&r.more_button, &r.model_popup);
+    no_overlap(&r.more_button, &r.provider_popup);
+    no_overlap(&r.model_popup, &r.mode_popup);
+    no_overlap(&r.mode_popup, &r.send_button);
+    no_overlap(&r.skills_popup, &r.send_button);
     no_overlap(&r.model_popup, &r.new_button);
-    no_overlap(&r.provider_popup, &r.mode_popup);
+    no_overlap(&r.provider_popup, &r.project_popup);
     no_overlap(&r.sidebar_toggle, &r.mode_popup);
-    no_overlap(&r.mode_popup, &r.project_popup);
+    no_overlap(&r.input, &r.transcript);
     inside(&r.skills_popup, body);
     no_overlap(&r.project_popup, &r.skills_popup);
     /* The list and the text it sits beside, which is the whole point of
        giving the transcript a left edge that moves. */
-    no_overlap(&r.sidebar, &r.transcript);
-    no_overlap(&r.sidebar, &r.status);
-    no_overlap(&r.sidebar, &r.project_popup);
+    if (r.sidebar_visible > 0) {
+        no_overlap(&r.sidebar, &r.transcript);
+        no_overlap(&r.sidebar, &r.status);
+        no_overlap(&r.sidebar, &r.project_popup);
+    }
     no_overlap(&r.transcript, &r.status);
     no_overlap(&r.status, &r.input);
     no_overlap(&r.input, &r.send_button);
+    no_overlap(&r.send_button, &r.stop_button);
+    no_overlap(&r.status, &r.queue_cancel_button);
+    no_overlap(&r.status, &r.latest_button);
+    no_overlap(&r.queue_cancel_button, &r.latest_button);
 
     /* The classic one-pixel frame overlap, exactly. */
     assert(r.scrollbar.left == r.transcript.right - 1);
@@ -76,6 +117,28 @@ static void check_lines(const Rect *body, int prompt_lines)
     /* The pane must hold a useful number of rows even at minimum -
        including with the prompt grown to its full height. */
     assert(chat_layout_visible_lines(&r) >= 8);
+    spec.codex = 1;
+    chat_layout_compute(body, &spec, &r);
+    assert(r.latest_button.top == r.new_button.top);
+    assert(r.send_button.top > r.input.bottom);
+    assert(r.destination.top == r.model_popup.top);
+    assert(r.mode_popup.top == r.send_button.top);
+    assert(r.input.right == r.send_button.right);
+    assert(r.destination.left == r.input.left);
+    assert(r.destination.right - r.destination.left >= 160);
+    assert(r.destination.bottom <= r.send_button.bottom);
+    no_overlap(&r.destination, &r.model_popup);
+    no_overlap(&r.destination, &r.effort_popup);
+    assert(r.effort_popup.right > r.effort_popup.left);
+    assert(r.mode_popup.right - r.mode_popup.left >= 94);
+    assert(r.model_popup.right > r.model_popup.left);
+    no_overlap(&r.model_popup, &r.effort_popup);
+    no_overlap(&r.effort_popup, &r.mode_popup);
+    no_overlap(&r.input, &r.send_button);
+    no_overlap(&r.input, &r.stop_button);
+    no_overlap(&r.queue_cancel_button, &r.latest_button);
+    no_overlap(&r.new_button, &r.queue_cancel_button);
+    no_overlap(&r.stop_button, &r.status);
 }
 
 /* Collapsing gives the text the list's width back, and leaves NOTHING
@@ -92,6 +155,11 @@ static void check_collapse(const Rect *body)
     chat_layout_compute(body, &open_spec, &open);
     chat_layout_compute(body, &shut_spec, &shut);
 
+    if (body->right - body->left < kChatSidebarMinBodyWidth) {
+        assert(open.sidebar_visible == 0);
+        assert(open.transcript.left == shut.transcript.left);
+        return;
+    }
     assert(open.sidebar_visible > 4);
     assert(shut.sidebar_visible == 0);
     assert(shut.transcript.left < open.transcript.left);
@@ -168,6 +236,8 @@ static void check(const Rect *body)
     }
     assert(three.input.bottom == one.input.bottom);
     assert(three.send_button.top == one.send_button.top);
+    assert(three.stop_button.top == three.status.top);
+    assert(three.stop_button.bottom < three.input.top);
     assert(one.input.top - three.input.top == 2 * kChatLineHeight);
     assert(three.transcript.bottom < one.transcript.bottom);
 
@@ -206,6 +276,33 @@ int main(void)
     body.right = 744;
     check(&body);
 
+    {
+        ChatLayoutRects r;
+        ChatLayoutSpec spec = spec_of(1, 1);
+        body.right = body.left + 840;
+        chat_layout_compute(&body, &spec, &r);
+        assert(r.sidebar.right - r.sidebar.left >= 200);
+        assert(r.provider_popup.right - r.provider_popup.left >= 160);
+        assert(r.project_popup.right - r.project_popup.left >= 160);
+        assert(r.stop_button.right == r.send_button.right);
+        assert(r.transcript.right - r.transcript.left >= 540);
+        check(&body);
+    }
+    /* Exercise either side of each automatic list / width change. */
+    body.bottom = body.top + 383;
+    for (int width = 492; width <= 900; ++width) {
+        body.right = body.left + width;
+        check_lines(&body, 1);
+        check_lines(&body, kChatPromptMaxLines);
+    }
+    for (int preferred = 150; preferred <= 320; preferred += 10) {
+        preferred_width = preferred;
+        for (int width = 580; width <= 1000; width += 10) {
+            body.right = body.left + width;
+            check_lines(&body, 1);
+            check_lines(&body, kChatPromptMaxLines);
+        }
+    }
     puts("chat_layout_test: all passed");
     return 0;
 }

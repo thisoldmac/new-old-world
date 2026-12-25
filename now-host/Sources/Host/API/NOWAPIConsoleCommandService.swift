@@ -6,7 +6,6 @@ import NOWAgentIntegration
 /// The listener remains the command implementation and watchdog owner.
 @MainActor
 final class NOWAPIConsoleCommandService {
-    nonisolated static let maximumCommandNameBytes = 96
     nonisolated static let maximumArgumentCount = 32
     nonisolated static let maximumArgumentNameBytes = 96
     nonisolated static let maximumArgumentTextBytes = 4 * 1024
@@ -94,13 +93,7 @@ final class NOWAPIConsoleCommandService {
                     fallbackCode: "command_table_unavailable"))
                 return
             }
-            let names = Set((result.output?["help"] ?? [])
-                .compactMap(\.first)
-                .filter { name in
-                    name != "..."
-                        && NOWAPIConsoleCommandHTTPCodec.isValidCommandName(name)
-                })
-            guard !names.isEmpty else {
+            guard let table = GuestCommandTable(result) else {
                 completion(self.failure(
                     guestID: guestID, sessionID: guest.sessionID, .failed,
                     code: "command_table_invalid",
@@ -108,8 +101,8 @@ final class NOWAPIConsoleCommandService {
                     reach: "guest"))
                 return
             }
-            self.commandTable = (guest.sessionID, names)
-            run(names)
+            self.commandTable = (guest.sessionID, table.names)
+            run(table.names)
         }
     }
 

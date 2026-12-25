@@ -43,7 +43,7 @@ public struct NOWOperationCatalogEntry: @unchecked Sendable {
     public let exposures: [NOWOperationFace: NOWOperationExposure]
 }
 
-/// The complete 49-row adjudication of the pre-API MCP registry.
+/// Exposure decisions for the MCP registry.
 ///
 /// No default exists. Adding a projection without deciding whether it is a
 /// public operation, composition, or agent-only convenience fails the
@@ -255,6 +255,7 @@ public enum NOWOperationInventory {
         "now_text_get": .publicOperation(operationID: "interface.text.get"),
         "now_text_set": .publicOperation(operationID: "interface.text.set"),
         "now_transfer_approved_artifact": .agentOnly(reason: workspaceReason),
+        "now_install_and_relaunch": .agentOnly(reason: "Full Access catalog installation through Connections."),
         "now_transfer_cancel": .publicOperation(operationID: "transfers.cancel"),
         "now_guest_files_capabilities": .publicOperation(operationID: "files.capabilities"),
         "now_guest_files_list": .publicOperation(operationID: "files.list"),

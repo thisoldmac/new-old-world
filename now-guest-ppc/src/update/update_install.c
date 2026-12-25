@@ -9,6 +9,29 @@
 
 #include "../files/trash_move.h"
 
+/* The running file moves to the Trash. Preserve its original parent and
+   name, never its file ID, to launch the replacement after teardown. */
+static FSSpec g_relaunch_spec;
+static Boolean g_relaunch_pending;
+
+Boolean now_update_relaunch_pending(void)
+{
+    return g_relaunch_pending;
+}
+
+OSErr now_update_relaunch(void)
+{
+    LaunchParamBlockRec launch;
+    if (!g_relaunch_pending) return noErr;
+    g_relaunch_pending = false;
+    memset(&launch, 0, sizeof launch);
+    launch.launchBlockID = extendedBlock;
+    launch.launchEPBLength = extendedBlockLen;
+    launch.launchControlFlags = launchContinue | launchNoFileFlags;
+    launch.launchAppSpec = &g_relaunch_spec;
+    return LaunchApplication(&launch);
+}
+
 static int current_application(FSSpec *out)
 {
     ProcessSerialNumber psn;
@@ -165,6 +188,7 @@ static int replace_to_trash(const FSSpec *staged, FSSpec *current,
 }
 
 int now_update_install(NowUpdateComponent component, const FSSpec *staged,
+                       Boolean relaunch,
                        char *reason, long cap)
 {
     FSSpec current;
@@ -181,8 +205,13 @@ int now_update_install(NowUpdateComponent component, const FSSpec *staged,
                      "could not locate the running application");
             return 0;
         }
-        return replace_to_trash(staged, &current, "application",
-                                reason, cap);
+        if (!replace_to_trash(staged, &current, "application",
+                              reason, cap)) return 0;
+        if (relaunch) {
+            g_relaunch_spec = current;
+            g_relaunch_pending = true;
+        }
+        return 1;
     }
 
     if (!finder_identity(staged, 'INIT', 'NOWx')) {

@@ -26,7 +26,9 @@ final class ChatHostModuleRuntime: HostModuleRuntime {
             mcpRecords: context.mcpRecords,
             guestScreen: context.guestScreen,
             defaults: context.defaults,
-            chatStore: try? ChatStore())
+            chatStore: context.agentIntegration?.chatSessionRegistry?.store,
+            chatSessionRegistry:
+                context.agentIntegration?.chatSessionRegistry)
         listener.chatService = model.wireService
     }
 

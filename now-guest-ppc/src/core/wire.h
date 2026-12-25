@@ -29,6 +29,7 @@ void conn_init(void);
 
 /* Send bye + orderly disconnect and close. Call before quitting. */
 void conn_shutdown(void);
+void conn_trace_poll(int force);
 
 /* Pump the state machine. Call every event-loop pass (idle included). */
 void conn_service(void);
@@ -54,7 +55,7 @@ Boolean conn_is_connected(void);
 /* Host-owned update publication. The offer is read-only until one of these
    is called by the Connections page or the shared `update` command. */
 int now_wire_update_request(NowUpdateComponent component,
-                            Boolean allow_unsigned,
+                            Boolean allow_unsigned, Boolean relaunch,
                             char *err, long cap);
 Boolean now_wire_update_pending(NowUpdateComponent *component);
 Boolean now_wire_update_relaunch_required(void);
@@ -486,20 +487,23 @@ typedef enum {
     kChatAnswerModels,                /* reply = one models page */
     kChatAnswerDelta,                 /* reply = the chat.delta frame */
     kChatAnswerStatus,                /* reply = the chat.status frame */
+    kChatAnswerSwitch,
+    kChatAnswerFollowUp,
     kChatAnswerResult,                /* reply = the chat.result frame */
     kChatAnswerGap,                   /* reply = a reason; turn continues */
     kChatAnswerError,                 /* reply = a reason; turn is over */
     kChatAnswerRoster,                /* reply = one saved-chats page */
     kChatAnswerTranscript,            /* reply = one history page */
     kChatAnswerProjects,              /* reply = one projects page */
-    kChatAnswerSkills                 /* reply = one skillroster page */
+    kChatAnswerSkills,                /* reply = one skillroster page */
+    kChatAnswerQueued                 /* reply = host-owned pending item */
 } ChatAnswerKind;
 typedef void (*ConnChatNote)(int kind, const char *reply);
 ConnChatNote conn_set_chat_note(ConnChatNote fn);
 
 /* Each returns 0 once the question is on the wire; -1 with a reason in
    err — including the local refusals that save a round trip: a send
-   while a turn streams, or a prompt past the contract's 512-byte cap
+   while a turn streams, or a prompt past the contract's prompt cap
    (chat_model.h mirrors it as kChatPromptMax).
 
    Discovery is two-step and LAZY (the contract's own words): providers
@@ -512,24 +516,40 @@ int now_wire_chat_model_page(const char *provider, long cursor,
                              char *err, long cap);
 /* mode is "chat", "plan" or "build"; NULL or empty sends none, which
    the host reads as chat - the safe reading of silence. */
+int now_wire_codex_send(const char *ref, const char *prompt, const char *model,
+                         const char *review, const char *effort, char *err, long cap);
 int now_wire_chat_send_mode(const char *ref, const char *prompt,
                             const char *mode, char *err, long cap);
 int now_wire_chat_send(const char *ref, const char *prompt,
                        char *err, long cap);
+int now_wire_chat_follow_up(const char *ref, const char *prompt, Boolean queue,
+                            char *err, long cap);
 int now_wire_chat_cancel(char *err, long cap);
-int now_wire_chat_reset(char *err, long cap);
+int now_wire_chat_reset(const char *project, char *err, long cap);
 /* The sessions half. Each answers exactly one frame, the models-page
    discipline: an ask carries its own cursor and the caller loops until
    the answer says there is no more. Nothing here transfers a
    transcript except now_wire_chat_history, and that one page at a
    time from the END. */
+int now_wire_chat_sidebar(long cursor, const char *scope, const char *query,
+                          const char *toggle, short width, Boolean hidden,
+                          char *err, long cap);
+int now_wire_chat_manage(const char *ref, const char *action, const char *name,
+                         char *err, long cap);
 int now_wire_chat_chats(long cursor, char *err, long cap);
+int now_wire_chat_switch(const char *ref, Boolean directory, char *err, long cap);
 int now_wire_chat_open(const char *ref, char *err, long cap);
 int now_wire_chat_history(long cursor, char *err, long cap);
-int now_wire_chat_projects(long cursor, char *err, long cap);
+int now_wire_chat_projects(long cursor, Boolean codex, char *err, long cap);
 /* The loadable-skills catalogue; a row's command is what a person
    types (or a popup inserts) into the prompt to load it. */
 int now_wire_chat_skills(char *err, long cap);
+/* The current saved chat has one host-owned pending prompt. `replace`
+   stamps the selected model/mode/project; list and cancel name no item.
+   `run` starts a normal streaming turn under its own request id. */
+int now_wire_chat_queue(const char *op, const char *prompt,
+                        const char *ref, const char *mode,
+                        const char *project, char *err, long cap);
 /* op is "select", "none" or "create"; ref names a project for select,
    name and home describe one for create. home is "host" or "guest" and
    the host REFUSES a create without it - see the contract. */

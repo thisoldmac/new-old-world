@@ -117,6 +117,12 @@ credentials or prove that an MCP client can reach the host.
   locating a helper executable.
 - Read the recent call record after an agent action.
 
+With Full Access, ask your agent to install and relaunch the PowerPC
+guest. Save drafts first. The `now_install_and_relaunch` tool uses the
+host's validated application catalog without a second confirmation.
+Development builds can be unsigned. The previous app stays in Trash.
+Success means the same Mac reconnected with the offered build.
+
 ## Safety, consent, and privacy
 
 Global transport availability, HTTP authentication, and per-machine grants
@@ -141,8 +147,10 @@ and [MCP coverage](../../../mcp-coverage.md).
 
 <!-- derived-doc v1
 sources: now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift now-host/Sources/Host/AgentCompanionModel.swift docs/mcp-coverage.md scripts/docs-source-group tools/docs-gate
-sources-sha1: 9564e001e6ae4408330926673898a02efc69bf8f
-derive mcp-catalog sha256=0ba13827bca56a75d20d341f2455f7a8a90118af7b0e962864459ae1221bf6cb lines=3
+sources-sha1: 414a829dd238daa5af0492e804c435b052407ea9
+
+sources-sha1: 414a829dd238daa5af0492e804c435b052407ea9
+derive mcp-catalog sha256=1bdf44d465d6e81f40ee7866565e0dd5199c7d9a932c5b2591a2474a861cbc9f lines=3
     scripts/docs-source-group mcp
 rederived: pending
 rederived: 2026-08-09T16:22:15-0400 9034e3eb sources, mcp-catalog 3->3
@@ -356,4 +364,41 @@ rederived: 2026-08-20T15:33:40-0400 bff285cd sources
 rederived: 2026-08-20T15:45:16-0400 fab7b9aa sources
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 sources
 rederived: 2026-08-20T16:56:14-0400 a86a7a18 sources
+rederived: 2026-08-26T20:43:02-0400 3b8ec9c2 sources
+rederived: 2026-08-26T21:14:19-0400 16ee3c9f sources
+rederived: 2026-08-26T21:24:30-0400 a7cb4b94 sources
+rederived: 2026-08-26T21:28:22-0400 fbe35083 sources
+rederived: 2026-08-26T21:41:48-0400 2202e09b sources
+rederived: 2026-08-26T21:52:09-0400 5830e8fb sources
+rederived: 2026-08-26T22:36:56-0400 246c28c5 sources
+rederived: 2026-08-26T22:55:28-0400 8b5799b1 sources
+rederived: 2026-08-26T23:01:34-0400 66f63c20 sources
+rederived: 2026-12-24T15:34:29-0500 007f797f sources
+rederived: 2026-12-24T16:07:16-0500 1d468d4b sources
+rederived: 2026-12-24T16:29:25-0500 65493f08 sources
+rederived: 2026-12-24T16:30:37-0500 65493f08 sources
+rederived: 2026-12-24T16:38:58-0500 cc9c0c59 sources
+rederived: 2026-12-24T16:41:24-0500 cc9c0c59 sources
+rederived: 2026-12-24T17:20:58-0500 f9e9663e sources
+rederived: 2026-12-24T17:25:19-0500 6e941c1d sources
+rederived: 2026-12-24T17:27:38-0500 6e941c1d sources
+rederived: 2026-12-24T17:28:33-0500 6e941c1d sources
+
+rederived: 2026-12-24T17:29:59-0500 502bcfec sources
+rederived: 2026-12-24T17:45:31-0500 45008b9b sources, sources
+rederived: 2026-12-24T17:53:40-0500 efcf8e27 sources, sources
+rederived: 2026-12-24T18:07:16-0500 9839155e sources, sources
+rederived: 2026-12-24T18:45:39-0500 a0091a3a sources, sources
+rederived: 2026-12-24T19:03:37-0500 494a843f sources, sources
+rederived: 2026-12-24T19:03:49-0500 494a843f sources, sources
+rederived: 2026-12-24T19:24:49-0500 d3cd2fbf sources, sources
+rederived: 2026-12-24T19:39:53-0500 b4fa3574 sources, sources
+rederived: 2026-12-24T20:35:13-0500 42321189 sources, sources
+rederived: 2026-12-24T21:08:52-0500 1f5e158d sources, sources
+rederived: 2026-12-24T21:20:56-0500 833884a3 sources, sources
+rederived: 2026-12-24T21:56:13-0500 68b3ba11 sources, sources
+rederived: 2026-12-24T21:57:27-0500 68b3ba11 sources, sources
+rederived: 2026-12-24T22:17:58-0500 fe29362e sources, sources
+rederived: 2026-12-24T22:48:24-0500 36646dae sources, sources
+rederived: 2026-12-24T23:04:12-0500 20a39362 sources, sources, mcp-catalog 3->3
 -->

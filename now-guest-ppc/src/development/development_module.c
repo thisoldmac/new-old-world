@@ -776,7 +776,9 @@ static const WorkshopModuleOps k_ops = {
     development_layout, development_draw, development_click, NULL,
     development_activate, development_idle, development_status,
     development_describe_scene,
-    development_copy_text
+    development_copy_text,
+    NULL,   /* header */
+    NULL    /* subtract_opaque */
 };
 
 const WorkshopModuleOps *development_module_ops(void) { return &k_ops; }

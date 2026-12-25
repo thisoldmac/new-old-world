@@ -213,12 +213,12 @@ What each guest does when the host sends it. ✅ served · ❌ not served.
 | `continuity.hostDragBegin` | ✅ | ❌ | **Declared 2026-08-17, served by PPC the same day** — the crossing itself, and deliberately not the offer. `continuity.offer` says what the host is CARRYING; this says the hand has CROSSED, and asks the Macintosh to begin a real Drag Manager drag of it at a named point. It carries the STARTING state only — `pos`, the item skeleton, the gesture id — because the ordinary Continuity position datagrams carry the rest: measured 2026-08-17, the drag's `SetDragInputProc` read the notifier-written plane on 12786 of 12786 samples while `TrackDrag` held the application, so no drag-move or drag-end message exists or is needed. THE GUEST ANSWERS NOTHING: an instruction's only honest report is what the drag does, and the drag's own log says it, joined to the host's account by `dragSeq`. It does NOT invert — a drag begun by a person AT the Macintosh is already `continuity.dragBegin`, sent by the resident — and its console face already exists as `offer --drag`, which is what satisfies command parity rather than an exemption from it. NOW-68K serves nothing of Continuity, the same subsystem asymmetry as every row above |
 | `agent.access` | ❌ | ❌ | neither guest HANDLES one — it is guest-to-host only, and a host never sends it. PPC SENDS it when its consent tier changes; 68K has no tier to change |
 | `cloud.report` / `cloud.listing` / `cloud.card` / `cloud.refuse` | ✅ | ❌ | the ASKER's half: the PPC guest consumes these as answers for its iCloud page and SENDS `cloud.services` / `cloud.list` / `cloud.detail` / `cloud.get` / `cloud.preview`. No guest serves the family — its subject is the host's own iCloud (contract `guestAsksCloud`), so these rows can never grow guest ticks |
-| `chat.catalog` / `chat.delta` / `chat.status` / `chat.result` / `chat.roster` / `chat.transcript` / `chat.projectroster` / `chat.skillroster` | ✅ | ❌ | the ASKER's half of the chat family (contract `guestAsksChat`): the PPC guest SENDS `chat.models` / `chat.send` / `chat.cancel` / `chat.reset` — from its Chat page and its console-only `chat` verb — and consumes these as answers; the host serves the family from its harness (`ChatWireService`). `chat.models` is TWO asks in one message and `chat.catalog` two answer shapes: without a provider it lists providers; with one it pages that provider's models (cursor/more, asked lazily on selection), each row carrying a HOST-MINTED `ref` that `chat.send` returns — a provider's model name never crosses the wire. Like cloud, its subject is the host's own model harness, so this row can never grow guest-SERVING ticks. 68K never asks, deliberately: the page is PPC-only and the family is a luxury a 384 KB partition does not buy |
+| `chat.catalog` / `chat.delta` / `chat.status` / `chat.result` / `chat.roster` / `chat.transcript` / `chat.projectroster` / `chat.skillroster` / `chat.queued` | ✅ | ❌ | the ASKER's half of the chat family (contract `guestAsksChat`): the PPC guest SENDS `chat.models` / `chat.send` / `chat.cancel` / `chat.reset` / `chat.projects` / `chat.queue` — from its Chat page and its console `chat` / queue verbs — and consumes these as answers; the host serves the family from its harness (`ChatWireService`). `chat.models` is TWO asks in one message and `chat.catalog` two answer shapes: without a provider it lists providers; with one it pages that provider's models (cursor/more, asked lazily on selection), each row carrying a HOST-MINTED `ref` that `chat.send` and `chat.queue` return — a provider's model name never crosses the wire. The project listing is scoped to NOW or Codex. Codex returns draft refs for chat.open and NOW accepts a destination on chat.reset. The host owns the single pending prompt and its stamped settings; `chat.queued` is its bounded projection after list, replace, or cancel. Like cloud, its subject is the host's own model harness, so this row can never grow guest-SERVING ticks. 68K never asks, deliberately: the page is PPC-only and the family is a luxury a 384 KB partition does not buy |
 | `host.shown` | ✅ | ❌ | the ASKER's half of the host-surface family (contract `guestAsksHostSurface`): the PPC guest SENDS `host.show` — from the Mirror page's button and its console-only `showmirror` verb — and consumes this as the answer; the host serves it (`HostSurfaceService.swift`), opening its own Mirror window. Like cloud and chat, the subject is a surface on the HOST, so this row can never grow guest-SERVING ticks. **NOW-68K neither asks nor serves, and that is out of scope rather than decided** — nothing about a 68030 makes the ask impossible, and a NOW-68K that grew a Mirror page would want it |
 | `preview.begin` / `preview.end` | ✅ | ❌ | the photo preview's transfer bracket, answering the PPC guest's own `cloud.preview`: raw indexed rows the HOST already dithered, landed in the iCloud page's pane by one CopyBits. Asker's half again — no guest will ever serve it |
-| `update.offer` | ✅ | ❌ | the host-owned updater's publication half. PPC consumes the offer, compares release version and exact build, and may SEND `update.request`; it later SENDS `update.result` after the existing `file.*` transfer and local install. NOW-68K implements none of the family |
+| `update.offer` | ✅ | ❌ | the host-owned updater's publication half. PPC consumes the offer, compares release version and exact build, and may SEND `update.request`; it later SENDS `update.result` after the existing `file.*` transfer and local install. PPC advertises `hello.updateRelaunch` for optional app relaunch after installation. NOW-68K implements none of the family |
 
-PPC handles **62** inbound types; NOW-68K handles **25**. Both numbers
+PPC handles **63** inbound types; NOW-68K handles **25**. Both numbers
 are copied from the `derived-doc` block at the foot rather than counted
 here — the block is what `tools/derived-doc-gate` re-runs, and this
 sentence had drifted to 50 / 23 and then to 58 / 25 behind it,
@@ -1389,8 +1389,8 @@ moved; the hash is the receipt, not the point.
 
 <!-- derived-doc v1
 sources: now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c contract/asyncapi.yaml now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c
-sources-sha1: 67ce84ec3f0d19eef406dd306ffc4f19e3444935
-derive ppc-inbound-types sha256=deaa05a18ffaec3e8f5f3223631b9b3ceb4a0cbe0ca4ec088bd54957b0a9ee56 lines=62 published
+sources-sha1: 8560dc71e344bf3a0be3de6af132f1ae21f492de
+derive ppc-inbound-types sha256=007850f95acadce1afb985b6b79172402d3b404a25ccf8f774a232b999d9823e lines=63 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
 derive 68k-inbound-types sha256=53d664d7837eb250945e6c2d46f0aaeedd8a8c65aca5154477236991be70825b lines=25 published
@@ -1661,4 +1661,43 @@ rederived: 2026-08-20T15:33:39-0400 bff285cd unchanged
 rederived: 2026-08-20T15:45:15-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:40-0400 9dc8e356 unchanged
 rederived: 2026-08-20T16:56:13-0400 a86a7a18 unchanged
+rederived: 2026-08-26T20:43:01-0400 3b8ec9c2 sources
+rederived: 2026-08-26T21:14:18-0400 16ee3c9f sources, ppc-inbound-types 62->63
+rederived: 2026-08-26T21:24:29-0400 a7cb4b94 unchanged
+rederived: 2026-08-26T21:28:21-0400 fbe35083 unchanged
+rederived: 2026-08-26T21:41:47-0400 2202e09b unchanged
+rederived: 2026-08-26T21:52:08-0400 5830e8fb unchanged
+rederived: 2026-08-26T22:31:52-0400 246c28c5 sources
+rederived: 2026-08-26T22:36:54-0400 246c28c5 unchanged
+rederived: 2026-08-26T22:55:26-0400 8b5799b1 unchanged
+rederived: 2026-08-26T23:01:33-0400 66f63c20 unchanged
+rederived: 2026-12-24T15:34:28-0500 007f797f unchanged
+rederived: 2026-12-24T16:07:15-0500 1d468d4b sources
+rederived: 2026-12-24T16:29:24-0500 65493f08 sources
+rederived: 2026-12-24T16:30:36-0500 65493f08 unchanged
+rederived: 2026-12-24T16:38:57-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T16:41:23-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T17:20:57-0500 f9e9663e unchanged
+rederived: 2026-12-24T17:25:18-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:27:37-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:28:32-0500 6e941c1d unchanged
+
+rederived: 2026-12-24T17:29:50-0500 502bcfec sources
+rederived: 2026-12-24T17:29:58-0500 502bcfec unchanged
+rederived: 2026-12-24T17:45:30-0500 45008b9b unchanged
+rederived: 2026-12-24T17:53:39-0500 efcf8e27 sources
+rederived: 2026-12-24T18:07:15-0500 9839155e sources
+rederived: 2026-12-24T18:45:38-0500 a0091a3a unchanged
+rederived: 2026-12-24T19:03:36-0500 494a843f sources
+rederived: 2026-12-24T19:03:48-0500 494a843f unchanged
+rederived: 2026-12-24T19:24:48-0500 d3cd2fbf sources
+rederived: 2026-12-24T19:39:52-0500 b4fa3574 sources
+rederived: 2026-12-24T20:35:12-0500 42321189 sources
+rederived: 2026-12-24T21:08:51-0500 1f5e158d sources
+rederived: 2026-12-24T21:20:56-0500 833884a3 sources
+rederived: 2026-12-24T21:56:12-0500 68b3ba11 sources
+rederived: 2026-12-24T21:57:26-0500 68b3ba11 unchanged
+rederived: 2026-12-24T22:17:57-0500 fe29362e sources
+rederived: 2026-12-24T22:48:23-0500 36646dae sources
+rederived: 2026-12-24T23:04:11-0500 20a39362 sources
 -->

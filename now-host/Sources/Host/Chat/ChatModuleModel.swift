@@ -14,10 +14,11 @@ struct ChatDisplayRow: Identifiable, Equatable {
     enum Kind: Equatable {
         case person
         case model
-        case tool(name: String, ok: Bool?)
+        case tool(name: String, state: ChatActivityState,
+                  providerReported: Bool)
         case note
     }
-    let id = UUID()
+    let id: String
     var kind: Kind
     var text: String
 }
@@ -34,20 +35,15 @@ extension StoredChatRow {
             self.init(kind: .model, text: row.text)
         case .note:
             self.init(kind: .note, text: row.text)
-        case .tool(let name, let ok):
+        case .tool(let name, let state, _):
+            let ok: Bool?
+            switch state {
+            case .completed: ok = true
+            case .failed, .denied, .interrupted: ok = false
+            case .pending, .running: ok = nil
+            }
             self.init(kind: .tool, text: row.text,
                       toolName: name, toolOK: ok)
-        }
-    }
-
-    var displayRow: ChatDisplayRow {
-        switch kind {
-        case .person: return ChatDisplayRow(kind: .person, text: text)
-        case .model: return ChatDisplayRow(kind: .model, text: text)
-        case .note: return ChatDisplayRow(kind: .note, text: text)
-        case .tool:
-            return ChatDisplayRow(
-                kind: .tool(name: toolName ?? text, ok: toolOK), text: text)
         }
     }
 }
@@ -89,6 +85,13 @@ private func makePassiveChatProviderRegistry(
 
 @MainActor
 final class ChatModuleModel: ObservableObject {
+    enum SidebarStatus: Equatable {
+        case working
+        case needsYou
+        case done
+        case error
+    }
+
     enum CodexSignInState: Equatable {
         case idle
         case signingIn
@@ -131,7 +134,14 @@ final class ChatModuleModel: ObservableObject {
         models.filter { $0.providerID == provider }
     }
     @Published private(set) var transcript: [ChatDisplayRow] = []
-    @Published private(set) var isStreaming = false
+    @Published private(set) var sessionState: ChatSessionState = .idle
+    @Published private(set) var queuedPrompts: [ChatQueuedPrompt] = []
+    var isStreaming: Bool {
+        switch sessionState {
+        case .starting, .streaming, .runningTool, .stopping: return true
+        case .idle, .queued, .failed, .interrupted: return false
+        }
+    }
     @Published private(set) var hasAnthropicKey = false
     @Published private(set) var hasOpenAIKey = false
     @Published private(set) var codexAccount: CodexAccount?
@@ -151,9 +161,13 @@ final class ChatModuleModel: ObservableObject {
     private let runtimeProviders: [ChatProvider]
     private let codexClient: CodexAppServerClient
     private let defaults: UserDefaults
-    private var conversation: [ChatTurn] = []
+    private let transientSessionRuntime: ChatSessionRuntime
+    private var sessionRuntimes: [ChatID: ChatSessionRuntime] = [:]
+    private let chatSessionRegistry: ChatSessionRuntimeRegistry?
+    private let hostTurnDriver: any ChatHostTurnDriving
+    private var runningChatID: ChatID?
+    private var deltaPublishTask: Task<Void, Never>?
     private static let modelKey = "chat.selectedModel"
-    private static let paneConversation = "host-pane"
 
     /* Saved chats. The store is optional because a machine whose
        Application Support cannot be written is a machine where chat
@@ -163,6 +177,7 @@ final class ChatModuleModel: ObservableObject {
     /// The adapter's project-minting authority, carried into the wire
     /// service so a chat-created project also becomes a real
     /// ProjectStore project (the associate seam, wired 2026-08-19).
+    private let projectCatalog: () -> [ProjectStatus]
     private let mintLinkedProject:
         (String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>
@@ -199,12 +214,23 @@ final class ChatModuleModel: ObservableObject {
            saving is unavailable, and every test that builds this model
            incidentally gets that rather than writing into the real
            Application Support. */
-        chatStore: ChatStore? = nil
+        chatStore: ChatStore? = nil,
+        chatSessionRegistry suppliedChatSessionRegistry:
+            ChatSessionRuntimeRegistry? = nil,
+        hostTurnDriver suppliedHostTurnDriver:
+            (any ChatHostTurnDriving)? = nil
     ) {
         self.store = store
         self.transport = transport
         self.defaults = defaults
         self.chatStore = chatStore
+        self.chatSessionRegistry = suppliedChatSessionRegistry
+            ?? chatStore.map {
+                ChatSessionRuntimeRegistry(store: $0, defaults: defaults)
+            }
+        self.transientSessionRuntime = ChatSessionRuntime(
+            store: chatStore, defaults: defaults)
+        self.projectCatalog = { agentIntegration.chatProjectCatalog() }
         self.mintLinkedProject = { name, home, toolchain in
             await agentIntegration.mintChatLinkedProject(
                 name: name, home: home, toolchain: toolchain)
@@ -214,7 +240,7 @@ final class ChatModuleModel: ObservableObject {
         }
         selectedWireModelID = defaults.string(forKey: Self.modelKey) ?? ""
 
-        let codexClient = CodexAppServerClient()
+        let codexClient = CodexAppServerClient(projectsEnabled: true)
         self.codexClient = codexClient
         /* The lane store reads THIS model's defaults, not the process
            default suite. Two reasons, and the second is why it is a
@@ -249,6 +275,11 @@ final class ChatModuleModel: ObservableObject {
                defaults must not compose prompts from the desk's real
                standing instructions. */
             instructions: { laneStore.instructions() })
+        hostTurnDriver = suppliedHostTurnDriver
+            ?? ChatHarnessTurnDriver(harness: harness)
+        if chatStore == nil {
+            try? transientSessionRuntime.restore(.mint())
+        }
         /* NO Keychain read here, deliberately. This init runs on the
            main actor inside HostAppState — including in every test that
            builds one — and a Keychain item created by a differently-
@@ -359,55 +390,72 @@ final class ChatModuleModel: ObservableObject {
     /// A slash command at this screen: answered as a note, never as a
     /// turn, and never added to the conversation the model is re-sent.
     func runSlash(_ command: ChatSlashCommand) {
+        var noteText: String?
         switch command {
         case .list:
             let skills = skillLibrary.skills
             guard !skills.isEmpty else {
-                transcript.append(ChatDisplayRow(
-                    kind: .note, text: "No skills are installed."))
+                appendSessionNote("No skills are installed.")
                 return
             }
             var lines = ["Available skills:"]
             for skill in skills {
                 lines.append("\(skill.command) — \(skill.description)")
             }
+            let loadedSkills = selectedSessionRuntime.projection.loadedSkills
             if !loadedSkills.isEmpty {
                 lines.append("Loaded now: "
                     + loadedSkills.map { "/" + $0 }.joined(separator: " "))
             }
-            transcript.append(ChatDisplayRow(
-                kind: .note, text: lines.joined(separator: "\n")))
+            noteText = lines.joined(separator: "\n")
         case .unknown(let name):
-            transcript.append(ChatDisplayRow(
-                kind: .note,
-                text: "No skill called /\(name). Type /skills for the list."))
+            noteText = "No skill called /\(name). Type /skills for the list."
         case .load(let name, let rest):
-            if !loadedSkills.contains(name) {
-                loadedSkills.append(name)
-            }
-            transcript.append(ChatDisplayRow(
-                kind: .note,
-                text: "Loaded /\(name). Applies from the next message."))
+            try? selectedSessionRuntime.loadSkill(name)
+            noteText = "Loaded /\(name). Applies from the next message."
+            if let noteText { appendSessionNote(noteText) }
             if !rest.isEmpty {
                 send(rest)
             }
+            return
         }
+        if let noteText { appendSessionNote(noteText) }
     }
 
-    private(set) lazy var wireService = ChatWireService(
-        harness: harness,
-        providers: { [weak self] in
-            await self?.wireProviders() ?? []
-        },
-        models: { [weak self] providerID in
-            await self?.wireModels(provider: providerID)
-        },
-        /* THE SAME store this page reads. One store, both faces: a chat
-           typed at the classic machine appears in this sidebar, and one
-           typed here is listed over the wire — the widening decided
-           2026-08-18, and the reason a roster row carries its origin. */
-        store: chatStore,
-        mintLinkedProject: mintLinkedProject)
+    private func appendSessionNote(_ text: String) {
+        let runtime = selectedSessionRuntime
+        guard runtime.sessionID != nil else {
+            transcript.append(ChatDisplayRow(
+                id: "transient-note", kind: .note, text: text))
+            return
+        }
+        do {
+            try runtime.addNote(text)
+            syncFromRuntime()
+        } catch { note(error) }
+    }
+
+    private(set) lazy var wireService: ChatWireService = {
+        let service = ChatWireService(
+            harness: harness,
+            providers: { [weak self] in
+                await self?.wireProviders() ?? []
+            },
+            models: { [weak self] providerID in
+                await self?.wireModels(provider: providerID)
+            },
+            /* THE SAME store this page reads. One store, both faces: a chat
+               typed at the classic machine appears in this sidebar, and one
+               typed here is listed over the wire — the widening decided
+               2026-08-18, and the reason a roster row carries its origin. */
+            store: chatStore,
+            runtimeRegistry: chatSessionRegistry,
+            permissions: .standard,
+            reader: CodexAppServerClient(projectsEnabled: true),
+            projectCatalog: projectCatalog, mintLinkedProject: mintLinkedProject)
+        service.requestAccess = CodexHandoffView.request
+        return service
+    }()
 
     /// Every provider, whatever its state — the cloud.report rule: one
     /// that cannot serve is still a row saying WHY. Labels leave
@@ -576,14 +624,112 @@ final class ChatModuleModel: ObservableObject {
 
     // MARK: - The test chat pane
 
-    /// Skills this pane has loaded, in the order asked for.
-    private(set) var loadedSkills: [String] = []
-
     var skillLibrary: ChatSkillLibrary { harness.skills }
+
+    private var selectedSessionRuntime: ChatSessionRuntime {
+        guard let id = selectedChatID else { return transientSessionRuntime }
+        return sessionRuntimes[id] ?? transientSessionRuntime
+    }
+
+    private func runtime(for id: ChatID) throws -> ChatSessionRuntime {
+        if let runtime = sessionRuntimes[id] { return runtime }
+        let runtime: ChatSessionRuntime
+        if let chatSessionRegistry {
+            runtime = try chatSessionRegistry.runtime(
+                for: id, recoveringAfterRestart: true)
+        } else {
+            runtime = ChatSessionRuntime(store: chatStore, defaults: defaults)
+            try runtime.restore(id, recoveringAfterRestart: true)
+        }
+        sessionRuntimes[id] = runtime
+        return runtime
+    }
+
+    private func loadedRuntime(for id: ChatID) -> ChatSessionRuntime? {
+        if transientSessionRuntime.sessionID == id {
+            return transientSessionRuntime
+        }
+        return sessionRuntimes[id]
+    }
+
+    var draft: String {
+        get { selectedSessionRuntime.draft }
+        set {
+            objectWillChange.send()
+            selectedSessionRuntime.draft = newValue
+        }
+    }
+
+    var sessionConversationID: String? {
+        selectedSessionRuntime.sessionID?.rawValue
+    }
+
+    /// The harness presently permits one pane turn at a time, independent of
+    /// which saved chat is selected. The composer uses this to say Queue (and
+    /// keep Stop reachable) when that turn is continuing in the background.
+    var hasRunningTurn: Bool { runningChatID != nil }
+
+    func status(for id: ChatID) -> SidebarStatus? {
+        if runningChatID == id { return .working }
+        let projection: ChatSessionProjection
+        if let runtime = sessionRuntimes[id] {
+            projection = runtime.projection
+        } else {
+            return chats.first(where: { $0.id == id })?.turnCount ?? 0 > 0
+                ? .done : nil
+        }
+        switch projection.state {
+        case .starting, .streaming, .runningTool, .stopping, .queued:
+            return .working
+        case .interrupted:
+            return .needsYou
+        case .failed:
+            return .error
+        case .idle:
+            return projection.settledRows.isEmpty ? nil : .done
+        }
+    }
+
+    @discardableResult
+    func queuePrompt(_ text: String) -> ChatPromptID? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            var projectID: ChatProjectID?
+            var projectLabel: String?
+            if let chatStore, let selectedChatID,
+               let summary = try? chatStore.summary(selectedChatID) {
+                projectID = summary.projectID
+                projectLabel = summary.projectID.flatMap {
+                    try? chatStore.project($0).name
+                }
+            }
+            let settings = selectedWireModelID.isEmpty ? nil
+                : ChatQueuedSettings(
+                    modelWireID: selectedWireModelID,
+                    modelLabel: models.first(where: {
+                        $0.wireID == selectedWireModelID
+                    })?.displayName,
+                    mode: .chat, projectID: projectID,
+                    projectLabel: projectLabel,
+                    skills: selectedSessionRuntime.projection.loadedSkills)
+            let prompt = try selectedSessionRuntime.queue(
+                trimmed, settings: settings)
+            syncFromRuntime()
+            return prompt.id
+        } catch {
+            note(error)
+            return nil
+        }
+    }
 
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isStreaming else { return }
+        guard !trimmed.isEmpty else { return }
+        if runningChatID != nil {
+            _ = queuePrompt(trimmed)
+            return
+        }
         /* The same slash vocabulary the wire serves, so a person who
            learned it at one screen has not learned a local dialect. */
         if let command = ChatSlashCommand.parse(
@@ -592,24 +738,50 @@ final class ChatModuleModel: ObservableObject {
             return
         }
         guard !selectedWireModelID.isEmpty else {
-            transcript.append(ChatDisplayRow(
-                kind: .note, text: "Pick a model first"))
+            appendSessionNote("Pick a model first")
             return
         }
-        transcript.append(ChatDisplayRow(kind: .person, text: trimmed))
-        conversation.append(.user(trimmed))
-        /* Saved before the answer, not after: a prompt lost to a crash
-           mid-answer is the one a person minds most. */
-        persistCurrentChat()
-        isStreaming = true
-        let turns = conversation
-        let model = selectedWireModelID
-        let skills = loadedSkills
+        startTurn(trimmed)
+    }
+
+    private func startTurn(_ prompt: String,
+                           queuedTurnID: ChatTurnID? = nil,
+                           queuedSettings: ChatQueuedSettings? = nil,
+                           in explicitChatID: ChatID? = nil) {
+        guard runningChatID == nil,
+              let chatID = explicitChatID ?? selectedSessionRuntime.sessionID
+        else {
+            _ = queuePrompt(prompt)
+            return
+        }
+        let runtime: ChatSessionRuntime
+        if explicitChatID != nil {
+            guard let found = loadedRuntime(for: chatID) else { return }
+            runtime = found
+        } else {
+            runtime = selectedSessionRuntime
+        }
+        do {
+            if queuedTurnID == nil {
+                _ = try runtime.beginTurn(prompt: prompt)
+            }
+            publish(runtime: runtime, for: chatID)
+        } catch {
+            note(error)
+            return
+        }
+        runningChatID = chatID
+        let turns = runtime.projection.providerTurns
+        let model = queuedSettings?.modelWireID ?? selectedWireModelID
+        let mode = queuedSettings?.mode ?? .chat
+        let skills = queuedSettings?.skills
+            ?? runtime.projection.loadedSkills
         /* The chat's project rides into the prompt as ground, same as
            the wire's turns — see ChatSystemPrompt.projectFrame. */
         var project: ChatProjectContext?
-        if let chatStore, let id = selectedChatID,
-           let projectID = try? chatStore.summary(id).projectID,
+        if let chatStore,
+           let projectID = queuedSettings?.projectID
+                ?? (try? chatStore.summary(chatID).projectID),
            let record = try? chatStore.project(projectID) {
             project = ChatProjectContext(
                 name: record.name,
@@ -619,25 +791,44 @@ final class ChatModuleModel: ObservableObject {
         let projectContext = project
         Task { [weak self] in
             guard let self else { return }
-            let started = await self.harness.run(
-                conversation: Self.paneConversation,
-                wireModelID: model,
-                transcript: turns,
-                addressing: nil,
-                origin: .hostPane,
-                loadedSkills: skills,
-                project: projectContext
-            ) { [weak self] event in
+            let request = ChatHostTurnRequest(
+                conversationID: chatID.rawValue,
+                wireModelID: model, mode: mode, transcript: turns,
+                loadedSkills: skills, project: projectContext)
+            let started = await self.hostTurnDriver.run(request) {
+                [weak self] event in
                 Task { @MainActor [weak self] in
-                    self?.handle(event)
+                    self?.handle(event, for: chatID)
                 }
             }
             if !started {
-                self.isStreaming = false
-                self.transcript.append(ChatDisplayRow(
-                    kind: .note, text: "A turn is already running"))
+                try? runtime.finish(
+                    ok: false, code: "busy",
+                    message: "A turn is already running")
+                if self.runningChatID == chatID { self.runningChatID = nil }
+                self.publish(runtime: runtime, for: chatID)
             }
         }
+    }
+
+    func editQueuedPrompt(_ id: ChatPromptID, text: String) {
+        do {
+            try selectedSessionRuntime.editQueuedPrompt(id, text: text)
+            syncFromRuntime()
+        } catch { note(error) }
+    }
+
+    func cancelQueuedPrompt(_ id: ChatPromptID) {
+        do {
+            try selectedSessionRuntime.cancelQueuedPrompt(id)
+            syncFromRuntime()
+        } catch { note(error) }
+    }
+
+    func recallNewestQueuedPrompt() {
+        guard draft.isEmpty, let prompt = queuedPrompts.last else { return }
+        cancelQueuedPrompt(prompt.id)
+        draft = prompt.text
     }
 
     /// "Answer that again." The last prompt is asked afresh with
@@ -646,42 +837,44 @@ final class ChatModuleModel: ObservableObject {
     /// than the one on screen.
     func retryLastPrompt() {
         guard !isStreaming,
-            let rewound = ChatRewind.toLastPrompt(
-                rows: transcript, turns: conversation)
+              let prompt = try? selectedSessionRuntime.rewindToLastPrompt()
         else { return }
-        transcript = rewound.rows
-        conversation = rewound.turns
-        send(rewound.prompt)
+        syncFromRuntime()
+        send(prompt)
     }
 
     /// "Let me put that differently." Everything after the edited
     /// prompt goes, including the answers a person is replacing.
-    func resend(promptID: UUID, as text: String) {
+    func resend(promptID: String, as text: String) {
         guard !isStreaming,
-            let rewound = ChatRewind.toPrompt(
-                id: promptID, rows: transcript, turns: conversation)
+              (try? selectedSessionRuntime.rewind(
+                toPromptID: promptID)) != nil
         else { return }
-        transcript = rewound.rows
-        conversation = rewound.turns
+        syncFromRuntime()
         send(text)
     }
 
     func cancel() {
         Task { [weak self] in
-            _ = await self?.harness.cancel(
-                conversation: Self.paneConversation)
+            guard let self, let chatID = self.runningChatID,
+                  let runtime = self.loadedRuntime(for: chatID)
+            else { return }
+            try? runtime.requestStop()
+            self.publish(runtime: runtime, for: chatID)
+            _ = await self.hostTurnDriver.cancel(
+                conversation: chatID.rawValue)
         }
     }
 
     func newChat(in projectID: ChatProjectID? = nil) {
-        guard !isStreaming else { return }
         persistCurrentChat()
-        conversation = []
         transcript = []
         guard let chatStore else { return }
         do {
             let created = try chatStore.createChat(in: projectID)
+            let runtime = try runtime(for: created.id)
             selectedChatID = created.id
+            syncFromRuntime(runtime)
             reloadChatCatalog()
         } catch {
             note(error)
@@ -709,13 +902,12 @@ final class ChatModuleModel: ObservableObject {
                session. */
             let live = storedTranscript()
             let adopted = try chatStore.bootstrap(adopting: live)
+            let runtime = try runtime(for: adopted.id)
             selectedChatID = adopted.id
             /* Nothing on screen: draw the chat we landed on. Something
                on screen: it IS that chat now, and re-reading would
                only replace it with what was just written. */
-            if live.isEmpty {
-                apply(try chatStore.loadTranscript(adopted.id))
-            }
+            syncFromRuntime(runtime)
         } catch {
             note(error)
         }
@@ -724,12 +916,14 @@ final class ChatModuleModel: ObservableObject {
     /// Switch chats: the outgoing one is written, the incoming one is
     /// read — the only place a transcript file is opened.
     func selectChat(_ id: ChatID) {
-        guard let chatStore, id != selectedChatID, !isStreaming else { return }
+        guard chatStore != nil, id != selectedChatID else {
+            return
+        }
         persistCurrentChat()
         do {
-            let loaded = try chatStore.loadTranscript(id)
+            let runtime = try runtime(for: id)
             selectedChatID = id
-            apply(loaded)
+            syncFromRuntime(runtime)
             storageNotice = nil
         } catch {
             note(error)
@@ -748,15 +942,18 @@ final class ChatModuleModel: ObservableObject {
     }
 
     func deleteChat(_ id: ChatID) {
-        guard let chatStore, !(isStreaming && id == selectedChatID)
+        guard let chatStore, id != runningChatID
         else { return }
         do {
             try chatStore.delete(id)
+            sessionRuntimes[id] = nil
+            chatSessionRegistry?.remove(id)
             reloadChatCatalog()
             guard id == selectedChatID else { return }
             selectedChatID = nil
-            conversation = []
             transcript = []
+            sessionState = .idle
+            queuedPrompts = []
             if let next = chats.first {
                 selectChat(next.id)
             } else {
@@ -862,10 +1059,16 @@ final class ChatModuleModel: ObservableObject {
     /// cheap enough to call more often than that.
     func persistCurrentChat() {
         guard let chatStore, let id = selectedChatID else { return }
+        let runtime = selectedSessionRuntime
         let stored = storedTranscript()
         guard !stored.isEmpty else { return }
         do {
-            try chatStore.saveTranscript(stored, for: id)
+            if runningChatID == id
+                || runtime.projection.storedTranscript == stored {
+                try runtime.persistBoundary()
+            } else {
+                try runtime.replace(with: stored)
+            }
             if let summary = try? chatStore.summary(id),
                 summary.title == ChatStore.untitled {
                 try chatStore.rename(id, to: ChatStore.title(for: stored))
@@ -874,6 +1077,42 @@ final class ChatModuleModel: ObservableObject {
             storageNotice = nil
         } catch {
             note(error)
+        }
+    }
+
+    private func persistChat(_ id: ChatID, runtime: ChatSessionRuntime) {
+        guard let chatStore else { return }
+        do {
+            try runtime.persistBoundary()
+            let stored = runtime.projection.storedTranscript
+            if !stored.isEmpty,
+               let summary = try? chatStore.summary(id),
+               summary.title == ChatStore.untitled {
+                try chatStore.rename(id, to: ChatStore.title(for: stored))
+            }
+            reloadChatCatalog()
+            storageNotice = nil
+        } catch {
+            note(error)
+        }
+    }
+
+    private func startNextQueuedPrompt(preferred id: ChatID) {
+        var candidates = [id]
+        if let selectedChatID, selectedChatID != id {
+            candidates.append(selectedChatID)
+        }
+        candidates.append(contentsOf: sessionRuntimes.keys.filter {
+            !candidates.contains($0)
+        })
+        for candidate in candidates {
+            guard let runtime = loadedRuntime(for: candidate),
+                  let next = try? runtime.takeNextQueuedPrompt()
+            else { continue }
+            publish(runtime: runtime, for: candidate)
+            startTurn(next.text, queuedTurnID: next.turnID,
+                      queuedSettings: next.settings, in: candidate)
+            return
         }
     }
 
@@ -892,55 +1131,97 @@ final class ChatModuleModel: ObservableObject {
     private func storedTranscript() -> StoredChatTranscript {
         StoredChatTranscript(
             rows: transcript.map(StoredChatRow.init(displaying:)),
-            turns: conversation)
+            turns: selectedSessionRuntime.projection.providerTurns)
     }
 
-    private func apply(_ stored: StoredChatTranscript) {
-        transcript = stored.rows.map(\.displayRow)
-        conversation = stored.turns
+    private func syncFromRuntime(
+        _ runtime: ChatSessionRuntime? = nil
+    ) {
+        let projection = (runtime ?? selectedSessionRuntime).projection
+        var rows = projection.settledRows.map { row in
+            let kind: ChatDisplayRow.Kind
+            switch row.kind {
+            case .person: kind = .person
+            case .model: kind = .model
+            case .note: kind = .note
+            case .tool(let name):
+                kind = .tool(
+                    name: name, state: row.activityState ?? .pending,
+                    providerReported: row.providerReported)
+            }
+            return ChatDisplayRow(id: row.id, kind: kind, text: row.text)
+        }
+        if let live = projection.liveTail, !live.isEmpty {
+            rows.append(ChatDisplayRow(
+                id: projection.liveTailID ?? "live-tail",
+                kind: .model, text: live))
+        }
+        transcript = rows
+        sessionState = projection.state
+        queuedPrompts = projection.queuedPrompts
     }
 
-    private func handle(_ event: ChatHarnessEvent) {
+    private func publish(runtime: ChatSessionRuntime, for id: ChatID) {
+        guard selectedChatID == id else {
+            objectWillChange.send()
+            return
+        }
+        syncFromRuntime(runtime)
+    }
+
+    private func handle(_ event: ChatHarnessEvent, for chatID: ChatID) {
+        guard let runtime = loadedRuntime(for: chatID) else { return }
+        if case .delta = event {
+            // Providers may deliver hundreds of fragments a second. The
+            // reducer receives every one immediately; observation is coalesced
+            // to one frame so markdown/layout work cannot throttle the stream.
+        } else {
+            deltaPublishTask?.cancel()
+            deltaPublishTask = nil
+            publish(runtime: runtime, for: chatID)
+        }
         switch event {
         case .delta(let part):
-            if case .model = transcript.last?.kind {
-                transcript[transcript.count - 1].text += part
-            } else {
-                transcript.append(ChatDisplayRow(kind: .model, text: part))
-            }
+            runtime.receiveDelta(part)
+            scheduleDeltaPublish(for: chatID)
         case .activity(let line):
             /* A workspace provider's own tool, shown the same way a
                registry tool is — but with no ok/failed half, because
                this side did not run it and the provider does not report
                one. `ok: true` would be a claim; nil is the truth. */
-            transcript.append(ChatDisplayRow(
-                kind: .tool(name: line, ok: nil), text: line))
-        case .toolStarted(let name):
-            transcript.append(ChatDisplayRow(
-                kind: .tool(name: name, ok: nil), text: name))
-        case .toolFinished(let name, let ok):
-            if let index = transcript.lastIndex(where: {
-                if case .tool(let n, nil) = $0.kind { return n == name }
-                return false
-            }) {
-                transcript[index].kind = .tool(name: name, ok: ok)
-            }
+            try? runtime.reportProviderActivity(line)
+            publish(runtime: runtime, for: chatID)
+        case .toolStarted(let callID, let name, let argumentsJSON):
+            try? runtime.beginTool(
+                callID: ChatCallID(callID), name: name,
+                argumentsJSON: argumentsJSON)
+            publish(runtime: runtime, for: chatID)
+        case .toolFinished(let callID, let text, let imagePNG, let isError):
+            try? runtime.finishTool(
+                callID: ChatCallID(callID), text: text,
+                imagePNG: imagePNG, isError: isError)
+            publish(runtime: runtime, for: chatID)
         case .skillLoaded(let name):
-            if !loadedSkills.contains(name) {
-                loadedSkills.append(name)
-            }
-            transcript.append(ChatDisplayRow(
-                kind: .note, text: "Loaded /\(name) (the model's own ask)."))
+            try? runtime.loadSkill(name)
+            publish(runtime: runtime, for: chatID)
         case .finished(let outcome):
-            isStreaming = false
-            conversation.append(contentsOf: outcome.appended)
-            if !outcome.ok {
-                let code = outcome.code ?? "provider-error"
-                let message = outcome.message.map { " - \($0)" } ?? ""
-                transcript.append(ChatDisplayRow(
-                    kind: .note, text: "\(code)\(message)"))
-            }
-            persistCurrentChat()
+            try? runtime.finish(
+                ok: outcome.ok, code: outcome.code, message: outcome.message)
+            if runningChatID == chatID { runningChatID = nil }
+            publish(runtime: runtime, for: chatID)
+            persistChat(chatID, runtime: runtime)
+            startNextQueuedPrompt(preferred: chatID)
+        }
+    }
+
+    private func scheduleDeltaPublish(for chatID: ChatID) {
+        guard deltaPublishTask == nil else { return }
+        deltaPublishTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(33))
+            guard !Task.isCancelled, let self else { return }
+            self.deltaPublishTask = nil
+            guard let runtime = self.loadedRuntime(for: chatID) else { return }
+            self.publish(runtime: runtime, for: chatID)
         }
     }
 }

@@ -36,8 +36,9 @@ the optional resident component.
    only if this is the host and build you intended to trust.
 5. Let the transfer complete. The guest verifies the exact MacBinary stream,
    moves the running copy to the Trash, and puts the replacement at the exact
-   canonical path. Quit the still-running guest app and launch **New Old
-   World** again. The trashed application remains available for rollback.
+   canonical path. **Replace** leaves the old app running until you quit and
+   reopen **New Old World**. On compatible guests, **Install and Relaunch**
+   handles that step for you. Save your work before choosing it.
 6. After reconnection, verify the exact build shown by Connections and exercise
    one capability. A completed download alone is not behavioral verification.
 
@@ -93,6 +94,6 @@ activation always remains pending until restart.
 If the classic Mac cannot boot after an extension change, start with Extensions
 disabled, remove NOW Extension, and return to the non-resident product shape.
 
-The updater never relaunches the guest automatically. After application
-replacement, quit the old instance and launch the canonical **New Old World**
-copy manually. The rollback file remains in the Trash.
+If the new build does not reconnect, quit any old instance still running
+and open **New Old World** from its original folder. The previous copy
+remains in the Trash. Keep it until you have verified the new build.

@@ -1,0 +1,374 @@
+import XCTest
+@testable import Host
+
+final class CodexHandoffTests: XCTestCase {
+    func testProjectlessStartOmitsBothProjectAndResumeIdentity() async throws {
+        let transport = ScriptedCodexTransport(responses: [
+            "config/read": [["config": [
+                "web_search": "disabled", "mcp_servers": [String: Any](),
+                "features": ["plugins": false, "hooks": false, "apps": false]
+            ]]],
+            "model/list": [["data": [["id": "test", "isDefault": true]]]],
+            "thread/start": [["thread": ["id": "created"], "cwd": "/fixture",
+                "approvalPolicy": "on-request", "approvalsReviewer": "user",
+                "sandbox": ["type": "workspaceWrite", "networkAccess": false, "writableRoots": [String]()]]]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let draft = CodexTarget(id: "draft", cwd: "/fixture", projectlessDraft: true)
+        let created = try await client.prepareWorkspace(draft)
+        XCTAssertEqual(created.id, "created")
+        let start = try XCTUnwrap(transport.snapshot().first { $0["method"] as? String == "thread/start" })
+        let params = try XCTUnwrap(start["params"] as? [String: Any])
+        XCTAssertNil(params["projectId"])
+        XCTAssertNil(params["threadId"])
+        await client.stopServer()
+    }
+
+    func testBundledRuntimeAndFallback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let cli = root.appendingPathComponent("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+        try FileManager.default.createDirectory(at: cli.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fallback = URL(fileURLWithPath: "/tmp/standalone")
+        XCTAssertEqual(ChatRuntimeLocator.codex(applications: root) { fallback }, fallback)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: cli)
+        XCTAssertEqual(ChatRuntimeLocator.codex(applications: root) { fallback }, cli)
+    }
+
+    func testSettingsAcceptTheSameProjectViaItsFilesystemAlias() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("source")
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let response = ["thread": ["id": "one", "cwd": alias.path, "model": "test"]]
+        let transport = ScriptedCodexTransport(responses: ["thread/read": [response, response]])
+        let reader = CodexAppServerClient(transport: transport)
+        let settings = try await reader.settings(CodexTarget(id: "one", cwd: folder.path))
+        XCTAssertEqual(settings?.model, "test")
+        let other = try await reader.settings(CodexTarget(id: "one", cwd: root.path))
+        XCTAssertNil(other)
+    }
+
+    func testResumeRefusesNetworkOrAnotherWorkspaceBeforeStarting() async throws {
+        for (cwd, network) in [("/other", false), ("/fixture", true)] {
+            let transport = ScriptedCodexTransport(responses: [
+                "config/read": [["config": [
+                    "web_search": "disabled", "mcp_servers": [String: Any](),
+                    "features": ["plugins": false, "hooks": false, "apps": false],
+                ]]],
+                "model/list": [["data": [["id": "test", "isDefault": true]]]],
+                "thread/resume": [["thread": ["id": "one"], "cwd": cwd,
+                    "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": [
+                        "type": "workspaceWrite", "networkAccess": network,
+                        "writableRoots": [String](),
+                    ]]],
+            ])
+            let client = CodexAppServerClient(transport: transport)
+            do {
+                _ = try await client.continueThread(
+                    CodexTarget(id: "one", cwd: "/fixture"), prompt: "new input")
+                XCTFail("Unexpected workspace or network permission")
+            } catch {
+                let methods = transport.messages.compactMap { $0["method"] as? String }
+                XCTAssertTrue(methods.contains("thread/resume"))
+                XCTAssertFalse(methods.contains("turn/start"))
+            }
+        }
+    }
+
+    @MainActor
+    func testLiveLibraryMetadata() async throws {
+        guard ProcessInfo.processInfo.environment["NOW_CODEX_DIRECTORY_QA"] == "1"
+        else { throw XCTSkip("Requires local projects and threads") }
+        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+        let library = CodexLibrary(key: key)
+        let reader = CodexAppServerClient(projectsEnabled: true)
+        defer { Task { await reader.stopServer() } }
+        try await library.navigate("browse", reader: reader)
+        XCTAssertTrue(library.listing?.contains { $0.origin == "codex" } == true)
+        try await library.navigate("home", reader: reader)
+        try await library.navigate("projects", reader: reader)
+        var count = 0
+        var found = false
+        repeat {
+            let rows = try XCTUnwrap(library.listing)
+            let projects = rows.filter { !["home", "back", "next", "new"].contains($0.ref) }
+            count += projects.count
+            if !found, let project = projects.first {
+                try await library.navigate(project.ref, reader: reader)
+                found = library.listing?.contains { $0.origin == "codex" } == true
+                try await library.navigate("parent", reader: reader)
+            }
+            if !library.canNavigate("next") { break }
+            try await library.navigate("next", reader: reader)
+        } while count < 100
+        print("Directory QA project count", count)
+        XCTAssertGreaterThan(count, 0)
+        XCTAssertTrue(found)
+    }
+
+    @MainActor
+    func testApprovalRoundTripAndSessionModes() async throws {
+        XCTAssertEqual(CodexMode.auto.reviewer, "auto_review")
+        XCTAssertEqual(CodexMode.bypass.sandbox, "dangerFullAccess")
+        XCTAssertEqual(CodexMode.ask.policy, "on-request")
+
+        var sent: ChatStatus?
+        let review = CodexReview(request: 12) { sent = $0 }
+        let ready = expectation(description: "Command decision")
+        let transport = ScriptedCodexTransport(responses: [
+            "config/read": [["config": [
+                "web_search": "disabled", "mcp_servers": [String: Any](),
+                "features": ["plugins": false, "hooks": false, "apps": false],
+            ]]],
+            "model/list": [["data": [["id": "test", "isDefault": true,
+                "supportedReasoningEfforts": [["reasoningEffort": "high"]]]]]],
+            "thread/resume": [["thread": ["id": "one"], "cwd": "/fixture",
+                "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": [
+                    "type": "workspaceWrite", "networkAccess": false, "writableRoots": [String](),
+                ]]],
+            "turn/start": [["turn": ["id": "turn"]]]
+        ])
+        let client = CodexAppServerClient(transport: transport, review: review)
+        let stream = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"), prompt: "test", effort: "high")
+        let start = transport.snapshot().first { $0["method"] as? String == "turn/start" }
+        XCTAssertEqual((start?["params"] as? [String: Any])?["effort"] as? String, "high")
+        defer { withExtendedLifetime(stream) {} }
+        transport.emit(["id": 200, "method": "item/commandExecution/requestApproval",
+            "params": ["turnId": "turn", "threadId": "one", "command": "build"]])
+        for _ in 0..<100 where sent == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        let message = try XCTUnwrap(sent)
+        XCTAssertTrue(message.approval?.contains("build") == true)
+        XCTAssertFalse(review.answer("wrong"))
+        let ref = try XCTUnwrap(message.allowRef)
+        XCTAssertTrue(review.answer(ref))
+        XCTAssertFalse(review.answer(ref))
+        for _ in 0..<100 {
+            if transport.snapshot().contains(where: { $0["id"] as? Int == 200 &&
+                ($0["result"] as? [String: String])?["decision"] == "accept" }) {
+                ready.fulfill()
+                break
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        await fulfillment(of: [ready], timeout: 1)
+        await client.stopServer()
+    }
+
+    func testOwnerProgressPrecedesFinalAndDoesNotReplayPollingSnapshots() async throws {
+        let items: [[String: Any]] = [
+            ["type": "userMessage", "clientId": "mine"],
+            ["id": "r", "type": "reasoning", "text": "private"],
+            ["id": "c", "type": "agentMessage", "phase": "commentary", "text": "Checking files"],
+            ["id": "a", "type": "commandExecution", "status": "completed", "exitCode": 0,
+             "command": "private", "aggregatedOutput": "private"],
+            ["id": "b", "type": "mcpToolCall", "status": "completed", "tool": "now_list_processes"]
+        ]
+        let final = ["id": "f", "type": "agentMessage", "phase": "final_answer", "text": "Done"]
+        let transport = ScriptedCodexTransport(responses: [
+            "thread/queue/add": [["queuedSubmission": ["id": "q", "clientUserMessageId": "mine"]]],
+            "thread/queue/list": [["data": []]],
+            "thread/turns/list": [
+                ["data": [["status": "interrupted", "items": items]]],
+                ["data": [["status": "completed", "items": items + [final]]]]
+            ]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let stream = await client.ownerStream(CodexTarget(id: "one", cwd: "/fixture"),
+                                              prompt: "check", clientID: "mine")
+        var steps: [String] = []
+        for try await event in stream {
+            switch event {
+            case .textDelta(let text): steps.append(text)
+            case .workSummary(let line, let failed):
+                XCTAssertFalse(failed)
+                steps.append(line)
+            case .activity(let line):
+                XCTAssertFalse(line.contains("private"))
+                if line == "Thinking..." { steps.append(line) }
+            case .finished: break
+            }
+        }
+        XCTAssertEqual(steps, ["Thinking...", "Checking files\n", "Local command - exit 0",
+                               "List processes", "Done"])
+        let polls = transport.snapshot().filter { $0["method"] as? String == "thread/turns/list" }
+        XCTAssertEqual(polls.compactMap { ($0["params"] as? [String: Any])?["itemsView"] as? String },
+                       ["full", "full"])
+        await client.stopServer()
+    }
+
+    func testOwnerUsesSummaryWhenADifferentTurnIsNewest() async throws {
+        func page(_ client: String) -> [String: Any] {
+            ["data": [["status": "completed", "items": [
+                ["type": "userMessage", "clientId": client],
+                ["id": "a", "type": "agentMessage", "phase": "commentary", "text": "other activity"],
+                ["type": "agentMessage", "phase": "final_answer", "text": client]
+            ]]]]
+        }
+        let transport = ScriptedCodexTransport(responses: [
+            "thread/queue/add": [["queuedSubmission": ["id": "q", "clientUserMessageId": "mine"]]],
+            "thread/queue/list": [["data": []]],
+            "thread/turns/list": [page("other"), ["data": [["status": "completed", "items": [
+                ["type": "userMessage", "clientId": "mine"],
+                ["type": "agentMessage", "phase": "final_answer", "text": "mine"]
+            ]]]]]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let stream = await client.ownerStream(CodexTarget(id: "one", cwd: "/fixture"),
+                                              prompt: "check", clientID: "mine")
+        var text = ""
+        for try await event in stream {
+            if case .textDelta(let delta) = event { text += delta }
+        }
+        XCTAssertEqual(text, "mine")
+        let polls = transport.snapshot().filter { $0["method"] as? String == "thread/turns/list" }
+        XCTAssertEqual(polls.compactMap { ($0["params"] as? [String: Any])?["itemsView"] as? String },
+                       ["full", "summary"])
+        await client.stopServer()
+    }
+
+    func testSteerUsesTheLiveTurnAndNeverStartsAnother() async throws {
+        let transport = ScriptedCodexTransport(responses: [
+            "turn/start": [["turn": ["id": "active"]]],
+            "turn/steer": [["turnId": "active"]]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let target = CodexTarget(id: "one", cwd: "/kit")
+        let stream = try await client.runWorkspaceTurn(target, prompt: "first", effort: nil, tools: nil)
+        try await client.steer(threadID: "one", text: "use blue")
+        do {
+            try await client.steer(threadID: "another", text: "wrong")
+            XCTFail("Steered another thread")
+        } catch {}
+        let messages = transport.snapshot().filter { ($0["method"] as? String)?.hasPrefix("turn/") == true }
+        XCTAssertEqual(messages.compactMap { $0["method"] as? String }, ["turn/start", "turn/steer"])
+        let params = try XCTUnwrap(messages.last?["params"] as? [String: Any])
+        XCTAssertEqual(params["expectedTurnId"] as? String, "active")
+        XCTAssertEqual(params["threadId"] as? String, "one")
+        XCTAssertEqual((params["input"] as? [[String: String]])?.first?["text"], "use blue")
+        withExtendedLifetime(stream) {}
+        await client.stopServer()
+    }
+
+    @MainActor
+    func testReplayBoundsTheActualEncodedAnswer() throws {
+        let replay = ChatTurnReplay(history: [], prompt: "first")
+        replay.record(.textDelta(String(repeating: "é\\\"", count: 5000)))
+        replay.add("latest", kind: "person")
+        var result = ChatResult(runningID: 42, nextSeq: 1234, id: 9, ok: true)
+        replay.attach(to: &result)
+        XCTAssertEqual(result.rows?.last?.text, "latest")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(result.rows?.count), ChatWireService.historyRows)
+        XCTAssertLessThan(try ControlMessageCodec.encode(.chatResult(result)).count, ChatDeltaChunking.controlCap)
+    }
+
+    func testOwnerReplyMatchesOnlyOurClientMessage() throws {
+        func turn(_ client: String, _ text: String) -> [String: Any] {
+            ["status": "completed", "items": [
+                ["type": "userMessage", "clientId": client],
+                ["type": "agentMessage", "phase": "commentary", "text": "progress"],
+                ["type": "agentMessage", "phase": "final_answer", "text": text]
+            ]]
+        }
+        let page = try CodexJSON.data(["data": [turn("another", "other"), turn("mine", "reply")]])
+        XCTAssertNil(try CodexAppServerClient.ownerTurn(page, clientID: "missing"))
+        XCTAssertEqual(try CodexAppServerClient.ownerTurn(page, clientID: "mine")?.text, "reply")
+    }
+
+    func testLogicalLinesAndWorkspaceActivity() throws {
+        let long = String(repeating: "multi word ", count: 28)
+        let data = try CodexJSON.data(["data": [["items": [
+            ["type": "agentMessage", "phase": "final_answer", "text": long + "\nnext"],
+        ]]]])
+        let rows = try CodexTarget.recent(data)
+        XCTAssertNil(rows[0].continuation)
+        XCTAssertEqual(rows[1].continuation, true)
+        XCTAssertNil(rows.last?.continuation)
+        XCTAssertEqual(rows.dropLast().map(\.text).joined(), long)
+        let edit = CodexAppServerClient.workSummary(["type": "fileChange",
+            "changes": [["path": "/fixture/main.c"]], "status": "completed"])
+        XCTAssertEqual(edit?.text, "Edited main.c")
+        let cmd = CodexAppServerClient.workSummary(["type": "commandExecution",
+            "command": "ignored", "exitCode": 9])
+        XCTAssertEqual(cmd?.failed, true)
+        XCTAssertEqual(cmd?.text, "Local command - exit 9")
+        XCTAssertNil(CodexAppServerClient.workSummary(["type": "reasoning"]))
+    }
+
+    func testLiveModelSelection() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let id = env["NOW_SETTINGS_FIXTURE"], let root = env["NOW_SETTINGS_ROOT"]
+        else { throw XCTSkip("Requires a disposable model selection fixture") }
+        let reader = CodexAppServerClient()
+        defer { Task { await reader.stopServer() } }
+        let target = try await reader.lookup(id)
+        guard target.cwd == root else { return XCTFail("Wrong fixture") }
+        let available = try await reader.models()
+        let model = try XCTUnwrap(available.first { $0.efforts.count > 1 })
+        let effort = try XCTUnwrap(model.efforts.first { $0 != model.defaultEffort })
+        let client = try await reader.workspaceClient(target)
+        let stream = try await client.continueThread(target, prompt: "Reply only SETTINGS_OK. No tools.",
+                                                      model: model.modelID, effort: effort)
+        var reply = ""
+        for try await event in stream {
+            if case .textDelta(let text) = event { reply += text }
+        }
+        await client.stopServer()
+        XCTAssertEqual(reply, "SETTINGS_OK")
+        let actual = try await reader.settings(target)
+        XCTAssertEqual(actual?.model, model.modelID)
+        XCTAssertEqual(actual?.effort, effort)
+    }
+
+    func testLiveFixture() async throws {
+        guard let id = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE"],
+              let root = ProcessInfo.processInfo.environment["NOW_CODEX_FIXTURE_DIR"]
+        else { throw XCTSkip("Set the disposable Codex fixture and directory") }
+        let reader = CodexAppServerClient()
+        defer { Task { await reader.stopServer() } }
+        let target = try await reader.lookup(id)
+        guard target.cwd == root else { return XCTFail("Wrong fixture") }
+        let history = try await reader.recentHistory(target)
+        XCTAssertTrue(history.contains { $0.text.contains("BLUEBIRD") })
+        let client = try await reader.workspaceClient(target)
+        defer { Task { await client.stopServer() } }
+        let stream = try await client.continueThread(target, prompt:
+            "Use the shell to write the remembered code to proof.txt here. Test the contents locally, then reply with the code. No network.")
+        var reply = ""
+        for try await event in stream {
+            if case .textDelta(let text) = event { reply += text }
+        }
+        XCTAssertTrue(reply.contains("BLUEBIRD"))
+        XCTAssertEqual(try String(contentsOfFile: root + "/proof.txt", encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), "BLUEBIRD")
+    }
+
+    func testHistoryWrapsEachSourceLineIndependently() throws {
+        let first = String(repeating: "x", count: 68)
+        let text = first + "\n- One short bullet.\n\nLast line."
+        let data = try CodexJSON.data(["data": [["items": [
+            ["type": "agentMessage", "phase": "final_answer", "text": text],
+        ]]]])
+        let rows = try CodexTarget.recent(data)
+        XCTAssertEqual(rows.map(\.text), [first, "- One short bullet.", "", "Last line."])
+    }
+
+    @MainActor func testLimitedHistory() throws {
+        let data = try CodexJSON.data(["data": [["items": [
+            ["type": "userMessage", "content": [["type": "text", "text": "hello"]]],
+            ["type": "commandExecution", "text": "hidden"],
+            ["type": "agentMessage", "phase": "commentary", "text": "hidden"],
+            ["type": "agentMessage", "phase": "final_answer", "text": "world"],
+        ]]]])
+        let rows = try CodexTarget.recent(data)
+        XCTAssertEqual(rows.map(\.text), ["hello", "world"])
+        let big = Array(repeating: ChatTranscriptRow(kind: "person",
+            text: String(repeating: "\u{01}", count: 78)), count: 30)
+        let page = CodexTarget.page(big, request: ChatHistory(id: 2))
+        XCTAssertTrue(page.more)
+        XCTAssertFalse(page.rows.isEmpty)
+        XCTAssertLessThanOrEqual(try ControlMessageCodec.encode(.chatTranscript(page)).count, 4096)
+    }
+}

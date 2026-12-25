@@ -23,44 +23,48 @@ enum {
        page, because a person who can collapse the rail expects the same
        affordance for the same kind of list. Rows are one line of 9pt
        Geneva plus breathing room, the rail's own row shape. */
-    kChatSidebarWidth = 132,
-    kChatSidebarRowHeight = 14,
+    kChatSidebarWidth = 150,
+    kChatSidebarRowHeight = 19,
     kChatSidebarRows = 20,            /* slots the panel can hold */
     kChatToggleWidth = 20,            /* the collapse button */
     kChatModePopupWidth = 74,
-    kChatProjectPopupWidth = 150,
     kChatSkillsPopupWidth = 84,
     kChatTopRowHeight = 20,           /* the two popups + New Chat */
-    kChatProviderPopupWidth = 120,
-    kChatModelPopupWidth = 200,
+    kChatProviderPopupWidth = 220,
+    kChatTextSize = 12,
     kChatNewButtonWidth = 76,
-    kChatStatusHeight = 14,           /* the transient status line */
-    kChatInputHeight = 22,            /* the prompt well at ONE line */
+    kChatStatusHeight = 20,           /* placard + native actions */
+    kChatInputHeight = 46,            /* the prompt well at ONE line */
     kChatPromptMaxLines = 5,          /* the well grows this far, then
                                          TE scrolls inside it */
-    kChatSendButtonWidth = 58,
+    kChatSendButtonWidth = 74,
+    kChatStopButtonWidth = 58,
+    kChatLatestButtonWidth = 82,
+    kChatQueueCancelWidth = 106,      /* 82 clips both ends in Charcoal */
+    kChatSidebarMinBodyWidth = 580,
     kChatScrollBarWidth = 16,
     kChatRowGap = 6,
-    kChatLineHeight = 12              /* transcript rows, 9pt Geneva */
+    kChatLineHeight = 17
 };
 
 /* What the page looks like right now, passed in rather than read from
    anywhere: this file must stay arithmetic so the host cc can compile
    it for the native test. The Workshop rail's spec, one page down. */
 typedef struct ChatLayoutSpec {
+    Boolean codex;
+    short sidebar_width;
     Boolean sidebar_shown;            /* the saved-chats list is open */
     int prompt_lines;                 /* TE line count, clamped here */
 } ChatLayoutSpec;
 
 typedef struct ChatLayoutRects {
-    Rect provider_popup;              /* who serves, top left */
-    Rect model_popup;                 /* which model, beside it */
-    Rect new_button;                  /* New Chat, top right */
-    /* The second row: what this turn may do, and what it is filed
-       under. Their own row because at 640x480 the first one is full,
-       and because mode and project are chosen far less often than a
-       model - the row a person reads first stays the row they use. */
+    Rect harness, destination;
+    Rect new_button;
+    Rect more_button;                /* flips the composer toolbar */
+    Rect provider_popup;
+    Rect model_popup;
     Rect sidebar_toggle;              /* collapse/expand, leftmost */
+    Rect effort_popup;
     Rect mode_popup;
     Rect project_popup;
     Rect skills_popup;                /* inserts a /command into the prompt */
@@ -71,9 +75,12 @@ typedef struct ChatLayoutRects {
     int sidebar_visible;              /* slots that fit; <= the max */
     Rect transcript;                  /* the text pane, scrollbar excluded */
     Rect scrollbar;                   /* flush against the pane's right */
-    Rect status;                      /* one quiet line under the pane */
+    Rect status;                      /* title or activity above the pane */
+    Rect latest_button;               /* shown only while browsing */
+    Rect queue_cancel_button;         /* shown only with a pending item */
     Rect input;                       /* the prompt well */
-    Rect send_button;                 /* Send / Stop, right of the well */
+    Rect send_button;                 /* Send / Queue, right of the well */
+    Rect stop_button;                 /* stable interrupt, never overloaded */
 } ChatLayoutRects;
 
 /* spec->prompt_lines is the TE line count, clamped here to

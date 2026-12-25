@@ -9,16 +9,18 @@ PROXY = (ROOT / "now-guest-ppc/src/web/web_proxy_ot.c").read_text()
 WIRE = (ROOT / "now-guest-ppc/src/core/wire.c").read_text()
 MODULE = (ROOT / "now-guest-ppc/src/web/web_module.c").read_text()
 
-close = re.search(r"static void close_endpoint.*?\n\}", PROXY, re.DOTALL)
-if close is None or close.group(0).find("removeNotifier") > close.group(0).find("closeProvider"):
-    raise SystemExit("proxy endpoint closes before removing its OT notifier")
+provider = (ROOT / "now-guest-ppc/src/core/ot_provider.c").read_text()
+assert "now_provider_close(owner, endpoint" in PROXY
+assert provider.index("removeNotifier(") < provider.index("closeProvider(")
+assert "now_provider_listen(kTraceWorker" in PROXY
+assert "now_provider_listen(kTraceListener" in PROXY
 
 finish = re.search(r"static void finish_client.*?\n\}", PROXY, re.DOTALL)
 if finish is None or "now_wire_web_cancel(g_web.request_id)" not in finish.group(0):
     raise SystemExit("browser disconnect does not cancel its active host request")
 if finish.group(0).find("now_wire_web_cancel") > finish.group(0).find("clear_exchange"):
     raise SystemExit("browser request id is cleared before host cancellation")
-stop = re.search(r"void now_web_proxy_stop.*?\n\}", PROXY, re.DOTALL)
+stop = re.search(r"static void stop_listener\(void\)\n\{.*?\n\}", PROXY, re.DOTALL)
 if stop is None or "now_wire_web_cancel(g_web.request_id)" not in stop.group(0):
     raise SystemExit("stopping the proxy does not cancel its active host request")
 

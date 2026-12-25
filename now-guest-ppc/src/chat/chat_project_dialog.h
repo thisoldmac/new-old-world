@@ -11,4 +11,5 @@
 Boolean now_chat_project_new(char *name, long name_cap,
                              char *home, long home_cap);
 
+Boolean chat_rename_thread(char *title, long cap);
 #endif

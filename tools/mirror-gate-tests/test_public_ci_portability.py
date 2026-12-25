@@ -26,6 +26,11 @@ class PublicCIPortabilityTests(unittest.TestCase):
             r"(?m)(?:^[ \t]*(?:if[ \t]+)?|[|;&][ \t]*)rg(?:[ \t]|$)",
         )
 
+    def test_native_job_avoids_retired_macos_14(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        native = workflow[workflow.index("  native:"):workflow.index("  host:")]
+        self.assertNotIn("runs-on: macos-14", native)
+
     def test_host_job_selects_a_swift_6_runner(self):
         """MUTATION: restore macos-14 and this names the Swift 5.10 runner."""
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()

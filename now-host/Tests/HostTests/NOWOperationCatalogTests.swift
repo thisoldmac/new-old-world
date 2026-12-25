@@ -78,7 +78,7 @@ final class NOWOperationCatalogTests: XCTestCase {
         let entries = HostProjectionCatalog.projections.compactMap(
             NOWOperationInventory.entry(for:))
         XCTAssertEqual(entries.count, HostProjectionCatalog.projections.count)
-        XCTAssertEqual(entries.count, 49)
+        XCTAssertEqual(entries.count, 50)
 
         var direct = 0
         var compositions = 0
@@ -111,7 +111,7 @@ final class NOWOperationCatalogTests: XCTestCase {
         }
         XCTAssertEqual(direct, 40)
         XCTAssertEqual(compositions, 3)
-        XCTAssertEqual(agentOnly, 6)
+        XCTAssertEqual(agentOnly, 7)
         XCTAssertNil(NOWOperationInventory.projectionCapability(
             forPublicOperationID: "now_projects"))
     }
@@ -130,7 +130,7 @@ final class NOWOperationCatalogTests: XCTestCase {
         let tools = NOWMCPToolRenderer.tools(for: .hostFaces)
         let data = try JSONSerialization.data(
             withJSONObject: tools, options: [.sortedKeys])
-        XCTAssertEqual(Self.fnv1a(data), "fe8b6f5cb597c80f")
+        XCTAssertEqual(Self.fnv1a(data), "4bdfa11145fc4f4a")
     }
 
     private static func fnv1a(_ data: Data) -> String {

@@ -16,7 +16,7 @@ static const char *const d_help[] = {
 static const char *const d_update[] = {
     "  With no argument, shows the exact app and extension",
     "  builds the connected Mac has published. application",
-    "  installs then relaunches; extension installs separately",
+    "  installs with optional relaunch in Connections. Extension",
     "  and requires a cold restart. Unsigned development builds",
     "  are named as such before anything is requested.",
     NULL
@@ -661,6 +661,10 @@ static const char *const d_chat[] = {
     "    --model N    choose number N from that listing",
     "    --new        start a fresh conversation",
     "    --stop       end the answer that is streaming",
+    "    --queued     show the host-owned pending prompt",
+    "    --queue T    replace it with T and current settings",
+    "    --queue-run  run it; busy leaves it saved",
+    "    --queue-cancel remove it",
     "  Conversations are saved over there and outlive the",
     "  link, both machines' in one list:",
     "    --chats [C]  list saved chats from cursor C",

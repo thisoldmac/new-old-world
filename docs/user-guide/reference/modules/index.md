@@ -103,7 +103,7 @@ work; it does not mean NOW-68K ships in the alpha.
 
 <!-- derived-doc v1
 sources: docs/module-manifest.yaml now-host/Sources/Host/ModuleRegistry.swift now-guest-ppc/src/workshop/workshop_module.h now-guest-68k/src/commands/commands68.c scripts/docs-inventory tools/docs-gate
-sources-sha1: 12ed908f946f6b11f133d653734e585c3bdcde95
+sources-sha1: f37de8ee058b589a9cb76128ef0e70a0d0f5ec51
 derive module-map sha256=03dd8a0eabf715800bf6f0c52d475342279647d27fef813faa4a4bb5f4b49062 lines=17
     scripts/docs-inventory
 rederived: pending
@@ -332,4 +332,39 @@ rederived: 2026-08-20T15:33:40-0400 bff285cd unchanged
 rederived: 2026-08-20T15:45:16-0400 fab7b9aa unchanged
 rederived: 2026-08-20T16:23:41-0400 9dc8e356 unchanged
 rederived: 2026-08-20T16:56:14-0400 a86a7a18 unchanged
+rederived: 2026-08-26T20:43:02-0400 3b8ec9c2 unchanged
+rederived: 2026-08-26T21:14:19-0400 16ee3c9f unchanged
+rederived: 2026-08-26T21:24:30-0400 a7cb4b94 unchanged
+rederived: 2026-08-26T21:28:22-0400 fbe35083 unchanged
+rederived: 2026-08-26T21:41:48-0400 2202e09b unchanged
+rederived: 2026-08-26T21:52:09-0400 5830e8fb unchanged
+rederived: 2026-08-26T22:36:55-0400 246c28c5 unchanged
+rederived: 2026-08-26T22:55:27-0400 8b5799b1 unchanged
+rederived: 2026-08-26T23:01:34-0400 66f63c20 unchanged
+rederived: 2026-12-24T15:34:29-0500 007f797f unchanged
+rederived: 2026-12-24T16:07:16-0500 1d468d4b unchanged
+rederived: 2026-12-24T16:29:24-0500 65493f08 unchanged
+rederived: 2026-12-24T16:30:37-0500 65493f08 unchanged
+rederived: 2026-12-24T16:38:58-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T16:41:24-0500 cc9c0c59 unchanged
+rederived: 2026-12-24T17:20:58-0500 f9e9663e unchanged
+rederived: 2026-12-24T17:25:19-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:27:37-0500 6e941c1d unchanged
+rederived: 2026-12-24T17:28:33-0500 6e941c1d unchanged
+
+rederived: 2026-12-24T17:29:58-0500 502bcfec unchanged
+rederived: 2026-12-24T17:45:31-0500 45008b9b unchanged
+rederived: 2026-12-24T17:53:39-0500 efcf8e27 unchanged
+rederived: 2026-12-24T18:07:16-0500 9839155e sources
+rederived: 2026-12-24T18:45:39-0500 a0091a3a unchanged
+rederived: 2026-12-24T19:03:37-0500 494a843f unchanged
+rederived: 2026-12-24T19:03:49-0500 494a843f unchanged
+rederived: 2026-12-24T19:24:49-0500 d3cd2fbf unchanged
+rederived: 2026-12-24T19:39:53-0500 b4fa3574 unchanged
+rederived: 2026-12-24T20:35:12-0500 42321189 unchanged
+rederived: 2026-12-24T21:08:52-0500 1f5e158d unchanged
+rederived: 2026-12-24T21:20:56-0500 833884a3 unchanged
+rederived: 2026-12-24T21:56:13-0500 68b3ba11 unchanged
+rederived: 2026-12-24T21:57:26-0500 68b3ba11 unchanged
+rederived: 2026-12-24T23:34:02-0500 e85afa56 sources
 -->

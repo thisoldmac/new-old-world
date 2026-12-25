@@ -110,3 +110,11 @@ OSStatus now_ot_ensure_inited(void)
     }
     return err;
 }
+
+void now_ot_shutdown(void)
+{
+    if (!g_inited) return;
+    gNowOT.closeOT(gNowOTContext);
+    gNowOTContext = NULL;
+    g_inited = false;
+}

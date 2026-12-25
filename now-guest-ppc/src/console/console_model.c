@@ -37,6 +37,7 @@
 #include "wire.h"
 #include "contract.h"
 #include "../chat/chat_model.h"
+#include "../chat/chat_workbench.h"
 
 enum {
     kMaxLines = kConsoleMaxLines,
@@ -353,7 +354,8 @@ static Boolean g_chat_verb_done;
    split `chat --model <n>` already uses, for the same reason. */
 static ChatRosterRow g_chat_roster[kChatMaxChats];
 static int g_chat_roster_count;
-static ChatProjectRow g_chat_projects[kChatMaxProjects];
+static ChatProjectRow g_chat_projects[12];
+static Boolean g_chat_codex_projects;
 static int g_chat_projects_count;
 /* What a turn typed here may do. The page has its own; both send the
    same field, and neither reads the other's - a mode is a property of
@@ -405,7 +407,7 @@ static void chat_verb_note(int kind, const char *reply)
     case kChatAnswerProjects: {
         int more = 0;
         int n = chat_parse_projects(reply, g_chat_projects,
-                                    kChatMaxProjects, &more);
+                                    sizeof g_chat_projects / sizeof g_chat_projects[0], &more);
         int i;
 
         g_chat_projects_count = n > 0 ? n : 0;
@@ -544,6 +546,22 @@ static void chat_verb_note(int kind, const char *reply)
             snprintf(line, sizeof line, "  .. %.90s", text);
             console_model_append(line);
         }
+        return;
+    }
+    case kChatAnswerQueued: {
+        ChatPendingPrompt pending;
+        int has = chat_workbench_parse_queue(reply, &pending);
+
+        if (has < 0) {
+            console_model_append("  chat: unreadable queue answer");
+        } else if (has == 0) {
+            console_model_append("  no queued prompt");
+        } else {
+            snprintf(line, sizeof line, "  queued %.8s / %.31s: %.42s",
+                     pending.mode, pending.model, pending.prompt);
+            console_model_append(line);
+        }
+        g_chat_verb_done = true;
         return;
     }
     case kChatAnswerGap:
@@ -806,11 +824,13 @@ static void run_chat_verb(const char *raw_args)
         long cursor;
 
         rest = next_token(raw_args + 10, tok, sizeof tok);
-        (void)rest;
+        g_chat_codex_projects = !strcmp(tok, "codex");
+        g_chat_projects_count = 0;
+        if (g_chat_codex_projects) next_token(rest, tok, sizeof tok);
         cursor = tok[0] != '\0' ? strtol(tok, NULL, 10) : 0;
         previous = conn_set_chat_note(chat_verb_note);
         g_chat_verb_done = false;
-        if (now_wire_chat_projects(cursor, err, sizeof err) != 0) {
+        if (now_wire_chat_projects(cursor, g_chat_codex_projects, err, sizeof err) != 0) {
             snprintf(line, sizeof line, "chat: %.80s", err);
             console_model_append(line);
         } else {
@@ -879,8 +899,12 @@ static void run_chat_verb(const char *raw_args)
             }
             previous = conn_set_chat_note(chat_verb_note);
             g_chat_verb_done = false;
-            if (now_wire_chat_project("select", g_chat_projects[n - 1].ref,
-                                      NULL, NULL, err, sizeof err) != 0) {
+            if (g_chat_codex_projects && !g_chat_projects[n - 1].draft[0]) {
+                console_model_append("chat: no single workspace for this project");
+            } else if ((g_chat_codex_projects
+                ? now_wire_chat_open(g_chat_projects[n - 1].draft, err, sizeof err)
+                : now_wire_chat_project("select", g_chat_projects[n - 1].ref,
+                                        NULL, NULL, err, sizeof err)) != 0) {
                 snprintf(line, sizeof line, "chat: %.80s", err);
                 console_model_append(line);
             } else {
@@ -919,7 +943,7 @@ static void run_chat_verb(const char *raw_args)
     } else if (strcmp(raw_args, "--new") == 0) {
         previous = conn_set_chat_note(chat_verb_note);
         g_chat_verb_done = false;
-        if (now_wire_chat_reset(err, sizeof err) != 0) {
+        if (now_wire_chat_reset(NULL, err, sizeof err) != 0) {
             snprintf(line, sizeof line, "chat: %.80s", err);
             console_model_append(line);
         } else {
@@ -935,6 +959,61 @@ static void run_chat_verb(const char *raw_args)
         }
         /* The result lands with whoever holds the hook - the page, or
            the next verb's wait. Nothing to wait for here. */
+        return;
+    } else if (strcmp(raw_args, "--queued") == 0) {
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        if (now_wire_chat_queue("list", NULL, NULL, NULL, NULL,
+                                err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
+        return;
+    } else if (strcmp(raw_args, "--queue-cancel") == 0) {
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        if (now_wire_chat_queue("cancel", NULL, NULL, NULL, NULL,
+                                err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
+        return;
+    } else if (strcmp(raw_args, "--queue-run") == 0) {
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        chat_feed_reset(&g_chat_verb_feed, chat_verb_emit_line, NULL);
+        if (now_wire_chat_queue("run", NULL, NULL, NULL, NULL,
+                                err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
+        return;
+    } else if (strncmp(raw_args, "--queue ", 8) == 0) {
+        const char *queued = raw_args + 8;
+
+        if (g_chat_model_ref[0] == '\0') {
+            console_model_append("chat: pick a model before queueing");
+            return;
+        }
+        previous = conn_set_chat_note(chat_verb_note);
+        g_chat_verb_done = false;
+        if (now_wire_chat_queue("replace", queued, g_chat_model_ref,
+                                g_chat_mode, NULL, err, sizeof err) != 0) {
+            snprintf(line, sizeof line, "chat: %.80s", err);
+            console_model_append(line);
+        } else {
+            chat_verb_wait();
+        }
+        conn_set_chat_note(previous);
         return;
     }
 
