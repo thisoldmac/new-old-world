@@ -33,6 +33,12 @@ scripts/build-guests
 scripts/test-host
 ```
 
+Set `NOW_HOST_SCRATCH_ROOT` to a dedicated absolute directory outside the
+checkout to reuse SwiftPM and Xcode build output across `scripts/test-all`
+and `scripts/test-host`. Use one directory per worktree. Debug and Release
+share DerivedData and keep separate products. An explicit directory passed
+to `scripts/test-host` takes precedence.
+
 Guest builds may skip when Retro68 is unavailable. State the skip. Metal suites are opt-in through their documented environment variables and fail, rather than skip, once opted in.
 
 `scripts/test-host --fast` is an inner-loop lane, not the gate. It omits the
@@ -85,9 +91,9 @@ Mutate the exact condition the guard claims to detect, prove the mutation built,
 
 <!-- derived-doc v1
 sources: scripts/test-all scripts/test-host scripts/test-native scripts/build-guests scripts/test-docs .github/workflows/ci.yml scripts/docs-source-group tools/docs-gate
-sources-sha1: ec2df79684e47f3e0976b885c5b0d4d5c538a220
+sources-sha1: 15579612fa998959f933497c379f7605efe754bd
 
-sources-sha1: ec2df79684e47f3e0976b885c5b0d4d5c538a220
+sources-sha1: 15579612fa998959f933497c379f7605efe754bd
 derive test-stages sha256=f78dc22859b46a2e58f5cfceec0ceaf149bf5b1e89be24a1705af22181842aa5 lines=8
     scripts/docs-source-group build
 rederived: pending
@@ -351,4 +357,5 @@ rederived: 2026-12-24T21:08:51-0500 1f5e158d unchanged
 rederived: 2026-12-24T21:20:56-0500 833884a3 unchanged
 rederived: 2026-12-24T21:56:13-0500 68b3ba11 unchanged
 rederived: 2026-12-24T21:57:26-0500 68b3ba11 unchanged
+rederived: 2026-12-24T23:51:27-0500 be91c625 sources, sources
 -->

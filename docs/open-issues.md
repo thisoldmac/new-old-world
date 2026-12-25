@@ -7,6 +7,21 @@ search:
 
 # Open issues
 
+## Focus during an automatic application relaunch (2026-12-24)
+
+The host panel installed build `fab79141908d` on a Wallstreet running
+Mac OS 9.2.2. The host log recorded the relaunch result and a fresh
+connection reporting the exact offered build. During the gap, a second
+PowerBook became the command target and stayed selected.
+
+Host loopback tests now exercise a brief period with no command target
+after the application confirms relaunch. The original machine regains
+focus on reconnect unless another machine was explicitly selected or
+the 30-second grace period expired. Matching the full offered build on a
+new session remains necessary for a successful update receipt. Ordinary
+disconnects continue to promote the oldest remaining guest immediately.
+Repeat with two physical Macs before claiming hardware verification.
+
 ## Connector guest updates
 
 Full Access agents can request Install and Relaunch for the catalog

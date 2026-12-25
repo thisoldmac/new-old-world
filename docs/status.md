@@ -2,6 +2,22 @@
 
 # Status: what works and what does not
 
+## 2026-12-24 — PowerPC workbench and application relaunch
+
+A Wallstreet running Mac OS 9.2.2 continued a Desktop-owned Codex
+conversation. The redesigned Chat page has been used for development on that machine.
+The Connections panel installed the scrollback build, the guest relaunched,
+and the new session reported the full expected build ID. The host also
+retained its Desktop handoff preference across a host restart. See
+[Chat](user-guide/reference/modules/chat.md) for project selection,
+scrollback and the limits of Desktop-owned turns.
+
+Two Macs connected during the update exposed a focus change. The host
+selected the other Mac when the updating app quit. The follow-up fix
+has host test coverage. It still needs a two-machine hardware run.
+The [open issues ledger](open-issues.md) separates this from the
+unresolved wireless outages and from connector-initiated installation.
+
 ## 2026-08-20 — HTTP is NOW's only MCP transport
 
 Streamable HTTP now stands on its own conformance, listener, authentication,

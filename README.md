@@ -71,12 +71,12 @@ pre-Carbon NOW-68K ─ retained in source; excluded from alpha
 | Public loopback API v1 and bundled `now` CLI | tested; not emulator- or metal-verified | not required | host-side surface |
 | Screenshots and streaming | included with stated limitations | not required | excluded from release |
 | [Web compatibility bridge](docs/user-guide/reference/modules/web.md): guest-loopback proxy over NOW's wire, host-side TLS/JS handling, classic HTML profiles, Reader and optional local AI layout | included; tested, not classic-browser verified | not required | unavailable |
-| [Projects and Development](docs/user-guide/reference/modules/development.md): host-owned project history, guest-native MPW builds, verified candidates, and exact-product launch | included; host-home loop metal-verified, varied autonomous loops emulator-verified | not required | unavailable |
-| [Chat](docs/user-guide/reference/modules/chat.md): durable background turns, stable activity, one host-owned queued prompt, saved conversations, projects and modes on both faces, the classic-Mac skill tree, an optional coding-agent workspace and Codex project and history browsing in a two-column Platinum workbench | experimental, prior Codex continuation tested on a Wallstreet running Mac OS 9.2.2, redesigned page awaiting hardware QA | not required | unavailable |
+| [Projects and Development](docs/user-guide/reference/modules/projects.md): host-owned project history, guest-native MPW builds, verified candidates, and exact-product launch | included; host-home loop metal-verified, varied autonomous loops emulator-verified | not required | unavailable |
+| [Chat](docs/user-guide/reference/modules/chat.md): durable background turns, stable activity, one host-owned queued prompt, saved conversations, projects and modes on both faces, the classic-Mac skill tree, an optional coding-agent workspace and Codex project and history browsing in a two-column Platinum workbench | experimental, redesigned workbench used on a Wallstreet running Mac OS 9.2.2, full edit/build/deploy cycle still unverified | not required | unavailable |
 | Deeper Mirror observation and interaction | experimental | provides the required classic-process access | unavailable |
 | In-context interaction, transitions, modal-safe liveness, drag, and cursor following | experimental | provides resident vehicles | unavailable |
 | [Guided PowerPC setup portal](docs/user-guide/how-to/set-up-new-mac.md) and fork-preserving HFS install image | included; tested, not metal-verified | bundled optional package selection | unavailable |
-| Host-published in-app updates | tested; not metal-verified | installs separately and requires restart | unavailable |
+| Host-published in-app updates | application relaunch and exact build verified on a Wallstreet via Connections | installs separately and requires restart | unavailable |
 
 The short table is navigation, not a claim of parity. The [module reference](docs/user-guide/reference/modules/index.md) states availability, safety, data movement, and failures per module. `docs/contract-coverage.md` keeps **served** separate from **proven**.
 
@@ -94,8 +94,10 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   running guest — download that machine's settings to move it. Tested; not yet
   exercised with two emulated guests, and never on metal.
 - The macOS app can be signed as part of release assembly, but classic in-app
-  updates are still explicitly unsigned. They verify SHA-256, require local
-  confirmation on the classic Mac, and still require fork-preserving transfer.
+  updates are unsigned. They verify SHA-256 and require fork-preserving
+  transfer. A Full Access agent can request application installation and
+  relaunch from the validated catalog without another prompt. Save drafts
+  first. Extension installation is separate.
 - Resume-by-offset and some large-transfer behavior remain unreliable.
 - The guest-loopback Web relay has not yet been exercised by Classilla on an
   emulator or physical Mac. Its parser, wire codec, host routing and both
@@ -108,15 +110,16 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   existing NOW permissions. This mode uses an isolated Codex turn with
   no host workspace shell.
 - **Codex library** remembers approval for one PowerPC by machine ID.
-  In Chat, choose Codex projects, a single-root project, then New Codex
-  thread. The first prompt starts a durable thread with native workspace
+  In Chat, choose Codex and New Chat, then pick a project with one
+  usable root or choose No project. The first prompt starts a durable thread with native workspace
   commands and NOW tools bound to the requesting guest. Older threads
   keep the tools they started with. NOW audits its own operations.
   Codex governs local commands and file edits. Ask routes
   approval requests to the guest. Auto uses Codex review. Bypass allows
   full host and network access. When another Codex window owns the
   thread, you can approve sending through its queue with that window's
-  model, reasoning and permissions. NOW prefers the Codex runtime bundled
+  model, reasoning and permissions. Connections can remember this choice
+  for all Desktop-owned threads on the approved Mac. NOW prefers the Codex runtime bundled
   with ChatGPT on macOS and falls back to the standalone CLI. The PowerPC
   shows the last reported Desktop settings. Stop monitoring on the guest or cancel the
   accepted turn in the owning window. Use only on a trusted LAN.
@@ -126,10 +129,9 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   Claude runtime with its own file and command tools inside New Old World's own
   workspace folder here, governed by that folder's policy rather than by this
   app's per-capability consent. The New Old World half of such a turn is
-  audited exactly as before; the file-and-shell half is not. The older workspace
-  lane was emulator-verified; the redesigned two-machine workbench around it is
-  suite-tested but has not yet repeated that emulator pass and is never
-  metal-verified.
+  audited exactly as before; the file-and-shell half is not. The earlier emulator run of this workspace
+  lane does not qualify it on hardware. The PowerBook Codex workbench
+  uses a separate runtime.
 - Pre-Carbon/NOW-68K support is excluded from the alpha; its source and contributor documentation remain for later feature-flagged work.
 - Mirror is experimental. Drawing-content tracing remains off by default and has caused Finder instability on a PowerBook 1400c.
 - The documentation currently contains clearly labeled screenshot placeholders; captures must be privacy-reviewed and replace them at the declared dimensions.
