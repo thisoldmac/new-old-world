@@ -778,6 +778,10 @@ final class ConnectionsModel: ObservableObject {
            its last value instead of giving way to the notice below. */
         updateProgress = nil
         if result.ok {
+            if component == .application, result.action == "relaunch",
+               pendingRelaunches[.init(machine: guest.machine, component: component)]?.automatic == true {
+                listener.expectRelaunch(of: guest)
+            }
             /* The honest sentence, not a fixed one: `relaunchNotice` says
                whether this Mac has actually SEEN the installed build come
                back, which `update.result` cannot tell it. */

@@ -27,6 +27,7 @@ final class GuestListener: ObservableObject {
 
     struct Timing: Sendable {
         var idleTimeout: TimeInterval = 75
+        var relaunchGrace: TimeInterval = 30
     }
 
     struct HostIdentity: Sendable {
@@ -377,11 +378,44 @@ final class GuestListener: ObservableObject {
     /// where an id comes from and why it is assigned here.
     let registry: GuestRegistry
     private let updateProvider: UpdateProvider
-    /// Which of them the request-shaped API drives. Nil when none are
-    /// connected.
+    // A planned quit must not silently redirect untargeted commands to
+    // another Mac. The roster stays usable while the app starts again.
+    private var relaunchFocus: GuestKey?
+    private var focusTimeout: Task<Void, Never>?
+
+    func expectRelaunch(of key: GuestKey) {
+        guard activeKey == key else { return }
+        clearRelaunchFocus()
+        relaunchFocus = key
+        let delay = UInt64(timing.relaunchGrace * 1_000_000_000)
+        focusTimeout = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+            guard let self, self.relaunchFocus == key else { return }
+            self.clearRelaunchFocus()
+            if self.activeKey == nil {
+                self.activeKey = self.oldestConnectedGuest
+                self.publishActive()
+            }
+        }
+    }
+
+    private func clearRelaunchFocus() {
+        focusTimeout?.cancel()
+        focusTimeout = nil
+        relaunchFocus = nil
+    }
+
+    private var oldestConnectedGuest: GuestKey? {
+        sessions.keys.min {
+            (healthByGuest[$0]?.connectedAt ?? .distantFuture)
+                < (healthByGuest[$1]?.connectedAt ?? .distantFuture)
+        }
+    }
+
     private(set) var activeKey: GuestKey? {
         didSet {
             guard activeKey != oldValue else { return }
+            if activeKey != nil { clearRelaunchFocus() }
             workScheduler.reset(sessionID: activeKey?.text ?? "disconnected")
             events.publish(.focusChanged(to: activeKey))
         }
@@ -789,6 +823,7 @@ final class GuestListener: ObservableObject {
         for live in sessions.values {
             live.close(sending: Bye(code: .shuttingDown, reason: nil))
         }
+        clearRelaunchFocus()
         sessions = [:]
         machineBySession = [:]
         healthByGuest = [:]
@@ -820,6 +855,7 @@ final class GuestListener: ObservableObject {
     func shutDown(timeout: TimeInterval = 0.5,
                   completion: @escaping () -> Void) {
         let leaving = Array(sessions.values)
+        clearRelaunchFocus()
         sessions = [:]
         machineBySession = [:]
         healthByGuest = [:]
@@ -3622,7 +3658,10 @@ final class GuestListener: ObservableObject {
                 /* First in is the one being driven; a later arrival is
                    served but does not steal the console out from under
                    whoever is using it. */
-                if self.activeKey == nil { self.activeKey = key }
+                if self.activeKey == nil,
+                   self.relaunchFocus == nil || self.relaunchFocus?.machine == key.machine {
+                    self.activeKey = key
+                }
                 self.publishActive()
                 self.events.publish(.guestConnected(key))
             },
@@ -4006,15 +4045,7 @@ final class GuestListener: ObservableObject {
                 }
                 self.streamSessionClosed()
                 self.failAllPending(reason)
-                /* Promote another connected guest rather than reporting
-                   "no Mac is connected" while one is sitting right there.
-                   Oldest first, so the choice is stable and not whichever
-                   the dictionary happened to yield. */
-                self.activeKey = self.sessions.min {
-                    (self.healthByGuest[$0.key]?.connectedAt ?? .distantFuture)
-                        < (self.healthByGuest[$1.key]?.connectedAt
-                           ?? .distantFuture)
-                }?.key
+                self.activeKey = self.relaunchFocus == key ? nil : self.oldestConnectedGuest
                 self.publishActive()
             })
         /* Set after construction because the Session declares it as a var:

@@ -68,12 +68,12 @@ final class ConnectionsModelUpdateTests: XCTestCase {
     /// FakeGuest connected reporting the old one, and the model driving it —
     /// the shared prefix every test below needs before it can install.
     @MainActor
-    private func connectedRig(relaunch: Bool = false) async throws
+    private func connectedRig(relaunch: Bool = false, grace: TimeInterval = 30) async throws
         -> (listener: GuestListener, guest: FakeGuest, model: ConnectionsModel) {
         let provider = try applicationProvider()
         let listener = GuestListener(
             identity: .init(version: "test", name: "Test Host"),
-            timing: .init(idleTimeout: 60), updateProvider: provider)
+            timing: .init(idleTimeout: 60, relaunchGrace: grace), updateProvider: provider)
         listener.start(port: 0)
         try await waitUntil("listening") {
             if case .listening = listener.state { return true }
@@ -161,6 +161,90 @@ final class ConnectionsModelUpdateTests: XCTestCase {
         model.installUpdate(for: row, component: .application, relaunch: true)
         XCTAssertFalse(model.updateIsPending(for: row, component: .application))
         XCTAssertFalse(model.isAwaitingRelaunch(for: row, component: .application))
+    }
+
+    @MainActor
+    func testRelaunchFocusExpiresOrYieldsToExplicitSelection() async throws {
+        for manual in [false, true] {
+            let (listener, guest, _) = try await connectedRig(grace: manual ? 30 : 0.5)
+            defer { listener.stop() }
+            let original = try XCTUnwrap(listener.activeKey)
+            let port = try XCTUnwrap(listener.boundPort)
+            listener.expectRelaunch(of: original)
+            guest.connection.cancel()
+            try await waitUntil("original disconnected") { listener.guests.isEmpty }
+            let other = FakeGuest(port: port)
+            defer { other.connection.cancel() }
+            other.start()
+            try other.send(.hello(.init(contract: Contract.revision, side: "guest",
+                version: "0.2.0", name: "Another Mac", os: "9.1", chunk: 8192)))
+            try await waitUntil("other guest arrived") { listener.guests.count == 1 }
+            let otherKey = try XCTUnwrap(listener.guests.first?.key)
+            XCTAssertNil(listener.activeKey, "a new arrival must also respect the grace period")
+            if manual {
+                XCTAssertTrue(listener.selectGuest(otherKey))
+            } else {
+                try await waitUntil("focus recovered after grace period", timeout: 2) {
+                    listener.activeKey == otherKey
+                }
+            }
+            let next = FakeGuest(port: port)
+            defer { next.connection.cancel() }
+            next.start()
+            try next.send(.hello(.init(contract: Contract.revision, side: "guest",
+                version: "0.2.0", build: Self.newBuild, name: "PowerBook 1400c",
+                os: "9.1", chunk: 8192)))
+            try await waitUntil("late reconnect") { listener.guests.count == 2 }
+            XCTAssertEqual(listener.activeKey, otherKey)
+            other.connection.cancel()
+            try await waitUntil("ordinary promotion after switch") {
+                listener.activeKey?.machine == original.machine
+            }
+        }
+    }
+
+    @MainActor
+    func testAutomaticRelaunchDoesNotRedirectCommandsToAnotherMac() async throws {
+        let (listener, guest, model) = try await connectedRig(relaunch: true)
+        defer { listener.stop() }
+        let row = try XCTUnwrap(model.snapshot.driving)
+        let original = try XCTUnwrap(row.key)
+        let port = try XCTUnwrap(listener.boundPort)
+        func dial(_ name: String) throws -> FakeGuest {
+            let mac = FakeGuest(port: port)
+            mac.start()
+            try mac.send(.hello(.init(contract: Contract.revision, side: "guest",
+                version: "0.2.0", build: Self.newBuild, name: name, os: "9.1", chunk: 8192)))
+            return mac
+        }
+        let other = try dial("Other Mac")
+        defer { other.connection.cancel() }
+        try await waitUntil("both connected") { listener.guests.count == 2 }
+        let otherKey = try XCTUnwrap(listener.guests.first { $0.key != original }?.key)
+        guest.onMessage = { message in
+            guard case .commandRequest(let command) = message else { return }
+            try? guest.send(.commandResult(.init(id: command.id, ok: true)))
+            try? guest.send(.updateResult(.init(id: 1, component: "application",
+                ok: true, action: "relaunch", code: nil, reason: nil)))
+        }
+        model.installUpdate(for: row, component: .application, relaunch: true)
+        try await waitUntil("install result") {
+            !model.updateIsPending(for: row, component: .application)
+        }
+        guest.connection.cancel()
+        try await waitUntil("only the other guest remains") { listener.guests.count == 1 }
+        XCTAssertNil(listener.activeKey, "an unattended relaunch must not redirect commands")
+        XCTAssertNil(model.snapshot.driving)
+        let next = try dial("PowerBook 1400c")
+        defer { next.connection.cancel() }
+        try await waitUntil("successor connected") { listener.guests.count == 2 }
+        XCTAssertEqual(listener.activeKey?.machine, original.machine)
+        XCTAssertNotEqual(listener.activeKey, original)
+        XCTAssertFalse(model.isAwaitingRelaunch(for: row, component: .application))
+        next.connection.cancel()
+        try await waitUntil("ordinary disconnect promotes the other Mac") {
+            listener.activeKey == otherKey
+        }
     }
 
     @MainActor
