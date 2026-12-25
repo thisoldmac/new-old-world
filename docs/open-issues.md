@@ -7,6 +7,15 @@ search:
 
 # Open issues
 
+## Desktop Remote Control (2026-12-24)
+
+The opt-in host test `CodexRemoteControlTests` received a controller
+enrollment challenge from the relay. This only verifies the first request.
+The installed app-server exposes host pairing and client management.
+Its schema has no controller enrollment approval method. Browser approval
+under an authorized client identity, device enrollment and pairing to the
+running Desktop remain unverified. No guest behavior has changed.
+
 ## Desktop model and reasoning (2026-12-24)
 
 A second app-server can read saved settings and queue a prompt. It
