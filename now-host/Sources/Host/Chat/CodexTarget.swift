@@ -110,11 +110,11 @@ extension CodexAppServerClient {
         try CodexTarget.recent(await historyData(target, cursor: nil))
     }
 
-    func workspaceClient(_ target: CodexTarget) async throws -> CodexAppServerClient {
+    func workspaceClient(_ target: CodexTarget, mode: CodexMode = .ask, review: CodexReview? = nil) async throws -> CodexAppServerClient {
         let config = try await configuration(target.cwd)
         let servers = config["mcp_servers"] as? [String: Any] ?? [:]
         let args = try CodexTarget.workspaceArguments(servers: Array(servers.keys))
-        return CodexAppServerClient(transport: SystemCodexAppServerTransport(arguments: args))
+        return CodexAppServerClient(transport: SystemCodexAppServerTransport(arguments: args), mode: mode, review: review)
     }
 
     private func configuration(_ cwd: String) async throws -> [String: Any] {
@@ -140,7 +140,8 @@ extension CodexAppServerClient {
         try Task.checkCancellation()
         let data = try await request(method: "thread/resume", params: [
             "threadId": target.id, "cwd": target.cwd, "excludeTurns": true, "model": model,
-            "approvalPolicy": "never", "sandbox": "workspace-write",
+            "approvalPolicy": mode.policy, "approvalsReviewer": mode.reviewer,
+            "sandbox": mode == .bypass ? "danger-full-access" : "workspace-write",
             "config": ["sandbox_workspace_write": [
                 "network_access": false, "writable_roots": [String](),
             ] as [String: Any]],
@@ -148,11 +149,12 @@ extension CodexAppServerClient {
         let result = try CodexJSON.object(data)
         guard let thread = result["thread"] as? [String: Any],
               thread["id"] as? String == target.id, result["cwd"] as? String == target.cwd,
-              result["approvalPolicy"] as? String == "never",
+              result["approvalPolicy"] as? String == mode.policy,
+              result["approvalsReviewer"] as? String == mode.reviewer,
               let sandbox = result["sandbox"] as? [String: Any],
-              sandbox["type"] as? String == "workspaceWrite",
-              sandbox["networkAccess"] as? Bool == false,
-              sandbox["writableRoots"] as? [String] == []
+              sandbox["type"] as? String == mode.sandbox,
+              mode == .bypass || (sandbox["networkAccess"] as? Bool == false &&
+                  sandbox["writableRoots"] as? [String] == [])
         else { throw CodexTarget.unavailable }
     }
 }

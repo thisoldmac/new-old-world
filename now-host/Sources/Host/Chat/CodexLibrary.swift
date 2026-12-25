@@ -5,35 +5,31 @@ import Foundation
 @MainActor
 final class CodexLibrary {
     let key: GuestKey
-    let target: CodexTarget
-    let ref = mint()
-    let browse: Bool
-    let resumeAll: Bool
     private(set) var selection: CodexTarget?
     private var directory: [ChatRosterRow]?
     private var archives: [String: CodexTarget] = [:]
     private var tokens: [String: String] = [:]
-    private var stack: [String?] = []
-    private var next: String?
+    private var projects: [String: CodexProject] = [:]
+    private var pages: [CodexDirectory] = []
+    private var following: CodexDirectory?
+    private var navigating = false
     private var history: [ChatTranscriptRow] = []
     private var older: String?
     private var generation = 0
-    private static func mint() -> String { "x" + UUID().uuidString.prefix(7) }
-
-    init(key: GuestKey, target: CodexTarget, browse: Bool, resumeAll: Bool) {
-        self.key = key
-        self.target = target
-        self.browse = browse
-        self.resumeAll = browse && resumeAll
-        if self.resumeAll { tokens[target.id] = ref }
+    private var serial = Int.random(in: 1...1_000_000_000)
+    private func mint() -> String {
+        serial += 1
+        return "x" + String(serial, radix: 36)
     }
 
-    var pinned: [ChatRosterRow] {
-        var rows = [ChatRosterRow(ref: ref, label: target.title ?? ChatWireText.label(target.project),
-            origin: "codex", detail: ChatWireText.label(target.project), current: writableRef == ref ? true : nil)]
-        if browse { rows.append(ChatRosterRow(ref: "browse", label: "All Codex threads...", origin: "browse")) }
-        return rows
-    }
+    init(key: GuestKey) { self.key = key }
+
+    private(set) var mode: CodexMode = .ask
+    var home: [ChatRosterRow] { [
+        ChatRosterRow(ref: "browse", label: "Codex threads...", origin: "browse"),
+        ChatRosterRow(ref: "projects", label: "Codex projects...", origin: "browse"),
+        ChatRosterRow(ref: "modes", label: "Permissions: " + mode.rawValue, origin: "browse")
+    ] }
 
     var listing: [ChatRosterRow]? {
         directory?.map { row in
@@ -43,47 +39,88 @@ final class CodexLibrary {
         }
     }
 
+    func canNavigate(_ action: String) -> Bool {
+        (directory ?? home).contains { $0.origin == "browse" && $0.ref == action }
+    }
+
     func navigate(_ action: String, reader: CodexAppServerClient) async throws {
-        guard browse else { throw CodexTarget.unavailable }
-        var path = stack
+        guard !navigating, canNavigate(action) else { throw CodexTarget.unavailable }
+        navigating = true
+        defer { navigating = false }
+        var path = pages
         switch action {
+        case "modes":
+            directory = [("home", "Back to Chats"), ("ask", "Ask on this Mac"),
+                         ("auto", "Auto - Codex reviews"), ("bypass", "Bypass safeguards...")].map {
+                ChatRosterRow(ref: $0.0, label: $0.1, origin: "browse")
+            }
+            return
+        case "bypass":
+            directory = [("modes", "Cancel"), ("full", "Allow full host + network")].map {
+                ChatRosterRow(ref: $0.0, label: $0.1, origin: "browse")
+            }
+            return
+        case "ask", "auto", "full":
+            mode = action == "ask" ? .ask : action == "auto" ? .auto : .bypass
+            fallthrough
         case "home":
             directory = nil
             archives = [:]
-            stack = []
-            next = nil
+            projects = [:]
+            pages = []
+            following = nil
             return
-        case "browse": path = [nil]
-        case "back" where path.count > 1: path.removeLast()
-        case "next" where next != nil: path.append(next)
-        default: throw CodexTarget.unavailable
+        case "browse": path = [.threads(nil)]
+        case "projects": path = [.projects(nil)]
+        case "back", "parent": path.removeLast()
+        case "next":
+            guard let following else { throw CodexTarget.unavailable }
+            path.append(following)
+        default:
+            guard let project = projects[action] else { throw CodexTarget.unavailable }
+            path.append(.threads(project))
         }
-        let data = try await reader.threadList(cursor: path.last ?? nil)
-        let result = try CodexJSON.object(data)
-        guard let threads = result["data"] as? [[String: Any]] else { throw CodexTarget.unavailable }
+        guard var page = path.last else { throw CodexTarget.unavailable }
+        let entries = try await page.read(reader)
+        let parent = path.dropLast().last
+        let nested = page.project != nil
         var rows = [ChatRosterRow(ref: "home", label: "Back to Chats", origin: "browse")]
-        if path.count > 1 { rows.append(ChatRosterRow(ref: "back", label: "Newer threads", origin: "browse")) }
-        archives = [:]
-        for thread in threads {
-            guard let id = thread["id"] as? String, let cwd = thread["cwd"] as? String else { continue }
-            if id == target.id && cwd != target.cwd { continue }
-            let token = tokens[id] ?? Self.mint()
-            tokens[id] = token
-            let title = CodexTarget.displayTitle(thread) ?? "Untitled"
-            let project = URL(fileURLWithPath: cwd).lastPathComponent
-            guard cwd.hasPrefix("/"), URL(fileURLWithPath: cwd).standardizedFileURL.path != "/" else { continue }
-            archives[token] = CodexTarget(id: id, cwd: cwd, title: title)
-            rows.append(ChatRosterRow(ref: token, label: title, origin: resumeAll ? "codex" : "archive", detail: ChatWireText.label(project)))
+        if let parent {
+            if nested && parent.isProjects {
+                rows.append(ChatRosterRow(ref: "parent", label: "Back to projects", origin: "browse"))
+            } else {
+                rows.append(ChatRosterRow(ref: "back", label: page.isProjects ? "Previous projects" : "Newer threads", origin: "browse"))
+            }
         }
-        next = result["nextCursor"] as? String
-        if next != nil { rows.append(ChatRosterRow(ref: "next", label: "Older threads", origin: "browse")) }
-        stack = path
+        archives = [:]
+        projects = [:]
+        for entry in entries {
+            switch entry {
+            case .project(let project):
+                let token = mint()
+                projects[token] = project
+                rows.append(ChatRosterRow(ref: token, label: ChatWireText.label(project.name), origin: "browse"))
+            case .thread(let target):
+                let token = tokens[target.id] ?? mint()
+                tokens[target.id] = token
+                archives[token] = target
+                rows.append(ChatRosterRow(ref: token, label: target.title ?? "Untitled",
+                    origin: "codex", detail: ChatWireText.label(page.project?.name ?? target.project)))
+            }
+        }
+        following = page.hasMore ? page : nil
+        if page.hasMore {
+            rows.append(ChatRosterRow(ref: "next", label: page.isProjects ? "More projects" : "Older threads", origin: "browse"))
+        } else if entries.isEmpty {
+            rows[rows.count - 1].label = page.isProjects ? "No projects - Back" : "No threads - Back"
+        }
+        pages = path
         directory = rows
     }
 
     private(set) var writableRef: String?
     func resolve(_ token: String) -> CodexTarget? {
-        token == ref ? target : archives[token]
+        archives[token]
     }
 
     func select(_ token: String?) -> Bool {
@@ -91,7 +128,7 @@ final class CodexLibrary {
         guard token == nil || selected != nil else { return false }
         generation += 1
         selection = selected
-        writableRef = token == ref || resumeAll ? token : nil
+        writableRef = token
         history = []
         older = nil
         return true
@@ -119,12 +156,6 @@ final class CodexLibrary {
 }
 
 extension CodexAppServerClient {
-    func threadList(cursor: String?) async throws -> Data {
-        var params: [String: Any] = ["limit": 9, "archived": false, "sortKey": "updated_at"]
-        params["cursor"] = cursor
-        return try await request(method: "thread/list", params: params)
-    }
-
     func historyData(_ target: CodexTarget, cursor: String?) async throws -> Data {
         var params: [String: Any] = ["threadId": target.id, "limit": 6,
                                      "sortDirection": "desc", "itemsView": "summary"]

@@ -1,0 +1,100 @@
+import Foundation
+
+enum CodexMode: String, Sendable {
+    case ask = "Ask", auto = "Auto", bypass = "Bypass"
+    var policy: String { self == .bypass ? "never" : "on-request" }
+    var reviewer: String { self == .auto ? "auto_review" : "user" }
+    var sandbox: String { self == .bypass ? "dangerFullAccess" : "workspaceWrite" }
+    var turnSandbox: [String: Any] {
+        if self == .bypass { return ["type": sandbox] }
+        return ["type": sandbox, "networkAccess": false, "writableRoots": [String]()]
+    }
+}
+
+/// Decisions belong to one live turn, including while it is parked.
+@MainActor
+final class CodexReview {
+    private let deliver: (ChatStatus) -> Void
+    private let request: Int
+    private var pending: ChatStatus?
+    private var reply: CheckedContinuation<Bool, Never>?
+    private var stopped = false
+
+    init(request: Int, deliver: @escaping (ChatStatus) -> Void) {
+        self.request = request
+        self.deliver = deliver
+    }
+
+    func ask(_ detail: String) async -> Bool {
+        guard !stopped, pending == nil, detail.utf8.count <= 768,
+              detail.utf8.allSatisfy({ (32...126).contains($0) }) else { return false }
+        return await withCheckedContinuation { continuation in
+            reply = continuation
+            pending = ChatStatus(id: request, text: "Codex needs approval", approval: detail,
+                allowRef: "a" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
+            present()
+        }
+    }
+
+    func present() { if let pending { deliver(pending) } }
+
+    func answer(_ ref: String) -> Bool {
+        guard let pending, ref == pending.allowRef || ref == pending.denyRef else { return false }
+        finish(ref == pending.allowRef)
+        return true
+    }
+
+    func stop() { stopped = true; finish(false) }
+
+    private func finish(_ allowed: Bool) {
+        pending = nil
+        reply?.resume(returning: allowed)
+        reply = nil
+    }
+}
+
+struct CodexDecision: Sendable {
+    let detail: String
+    let permissions: Data?
+
+    init?(method: String, params: [String: Any]) {
+        var fields: [String: Any] = [:]
+        var permissions: Data?
+        let action: String
+        switch method {
+        case "item/commandExecution/requestApproval":
+            action = "Run command"
+            for name in ["command", "cwd", "networkApprovalContext", "additionalPermissions"] {
+                if let value = params[name], !(value is NSNull) { fields[name] = value }
+            }
+            guard fields["command"] != nil || fields["networkApprovalContext"] != nil else { return nil }
+        case "item/fileChange/requestApproval":
+            action = "Allow file changes"
+            fields["grantRoot"] = params["grantRoot"]
+        case "item/permissions/requestApproval":
+            action = "Grant for this turn"
+            guard let profile = params["permissions"] as? [String: Any],
+                  let data = try? CodexJSON.data(profile) else { return nil }
+            permissions = data
+            fields["permissions"] = profile
+            fields["cwd"] = params["cwd"]
+        default: return nil
+        }
+        if let reason = params["reason"] as? String { fields["reason"] = reason }
+        guard !fields.isEmpty, let data = try? JSONSerialization.data(withJSONObject: fields,
+            options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
+        self.permissions = permissions
+        // Preserve non-Roman paths without substituting lookalike '?' characters.
+        let json = String(decoding: data, as: UTF8.self)
+        detail = action + " " + json.utf16.map { unit in
+            unit < 127 ? String(UnicodeScalar(unit)!) : String(format: "\\u%04X", unit)
+        }.joined()
+    }
+
+    func result(_ allowed: Bool) -> [String: Any] {
+        if let permissions {
+            return ["permissions": allowed ? ((try? CodexJSON.object(permissions)) ?? [:]) : [:], "scope": "turn"]
+        }
+        return ["decision": allowed ? "accept" : "decline"]
+    }
+}

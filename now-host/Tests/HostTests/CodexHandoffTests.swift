@@ -11,7 +11,7 @@ final class CodexHandoffTests: XCTestCase {
                 ]]],
                 "model/list": [["data": [["id": "test", "isDefault": true]]]],
                 "thread/resume": [["thread": ["id": "one"], "cwd": cwd,
-                    "approvalPolicy": "never", "sandbox": [
+                    "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": [
                         "type": "workspaceWrite", "networkAccess": network,
                         "writableRoots": [String](),
                     ]]],
@@ -27,6 +27,90 @@ final class CodexHandoffTests: XCTestCase {
                 XCTAssertFalse(methods.contains("turn/start"))
             }
         }
+    }
+
+    @MainActor
+    func testLiveLibraryMetadata() async throws {
+        guard ProcessInfo.processInfo.environment["NOW_CODEX_DIRECTORY_QA"] == "1"
+        else { throw XCTSkip("Requires local projects and threads") }
+        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+        let library = CodexLibrary(key: key)
+        let reader = CodexAppServerClient(projectsEnabled: true)
+        defer { Task { await reader.stopServer() } }
+        try await library.navigate("browse", reader: reader)
+        XCTAssertTrue(library.listing?.contains { $0.origin == "codex" } == true)
+        try await library.navigate("home", reader: reader)
+        try await library.navigate("projects", reader: reader)
+        var count = 0
+        var found = false
+        repeat {
+            let rows = try XCTUnwrap(library.listing)
+            let projects = rows.filter { !["home", "back", "next"].contains($0.ref) }
+            count += projects.count
+            if !found, let project = projects.first {
+                try await library.navigate(project.ref, reader: reader)
+                found = library.listing?.contains { $0.origin == "codex" } == true
+                try await library.navigate("parent", reader: reader)
+            }
+            if !library.canNavigate("next") { break }
+            try await library.navigate("next", reader: reader)
+        } while count < 100
+        print("Directory QA project count", count)
+        XCTAssertGreaterThan(count, 0)
+        XCTAssertTrue(found)
+    }
+
+    @MainActor
+    func testApprovalRoundTripAndSessionModes() async throws {
+        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+        let library = CodexLibrary(key: key)
+        let reader = CodexAppServerClient(transport: ScriptedCodexTransport())
+        XCTAssertFalse(library.canNavigate("full"))
+        for action in ["modes", "auto", "modes", "bypass"] {
+            try await library.navigate(action, reader: reader)
+        }
+        XCTAssertEqual(library.mode.reviewer, "auto_review")
+        try await library.navigate("full", reader: reader)
+        XCTAssertEqual(library.mode.sandbox, "dangerFullAccess")
+        XCTAssertEqual(CodexLibrary(key: key).mode.policy, "on-request")
+
+        var sent: ChatStatus?
+        let review = CodexReview(request: 12) { sent = $0 }
+        let ready = expectation(description: "Command decision")
+        let transport = ScriptedCodexTransport(responses: [
+            "config/read": [["config": [
+                "web_search": "disabled", "mcp_servers": [String: Any](),
+                "features": ["plugins": false, "hooks": false, "apps": false],
+            ]]],
+            "model/list": [["data": [["id": "test", "isDefault": true]]]],
+            "thread/resume": [["thread": ["id": "one"], "cwd": "/fixture",
+                "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": [
+                    "type": "workspaceWrite", "networkAccess": false, "writableRoots": [String](),
+                ]]],
+            "turn/start": [["turn": ["id": "turn"]]]
+        ])
+        let client = CodexAppServerClient(transport: transport, review: review)
+        let stream = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"), prompt: "test")
+        defer { withExtendedLifetime(stream) {} }
+        transport.emit(["id": 200, "method": "item/commandExecution/requestApproval",
+            "params": ["turnId": "turn", "threadId": "one", "command": "build"]])
+        for _ in 0..<100 where sent == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        let message = try XCTUnwrap(sent)
+        XCTAssertTrue(message.approval?.contains("build") == true)
+        XCTAssertFalse(review.answer("wrong"))
+        let ref = try XCTUnwrap(message.allowRef)
+        XCTAssertTrue(review.answer(ref))
+        XCTAssertFalse(review.answer(ref))
+        for _ in 0..<100 {
+            if transport.snapshot().contains(where: { $0["id"] as? Int == 200 &&
+                ($0["result"] as? [String: String])?["decision"] == "accept" }) {
+                ready.fulfill()
+                break
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        await fulfillment(of: [ready], timeout: 1)
+        await client.stopServer()
     }
 
     func testLogicalLinesAndWorkspaceActivity() throws {

@@ -56,6 +56,8 @@ final class ChatServingTests: XCTestCase {
     private func installChat(
         script: [[ChatStreamEvent]], hangsWhenDry: Bool = false,
         saved: Bool = true,
+        permissions: UserDefaults? = nil,
+        reader: CodexAppServerClient = CodexAppServerClient(projectsEnabled: true),
         openWorkspace: ChatWireService.OpenWorkspace? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
         providers: [ChatCatalogProvider] = [
@@ -87,6 +89,7 @@ final class ChatServingTests: XCTestCase {
             store: store,
             heartbeatInterval: heartbeatInterval,
             openWorkspace: openWorkspace,
+            permissions: permissions, reader: reader,
             mintLinkedProject: mintLinkedProject)
         listener.chatService = chatService
     }
@@ -536,7 +539,7 @@ final class ChatServingTests: XCTestCase {
         let target = try await chatService.reader.lookup(id)
         guard target.cwd == root else { return XCTFail("Wrong fixture") }
         defer { chatService.revoke() }
-        chatService.share(target, with: key, browse: true, resumeAll: true)
+        chatService.allowLibrary(key)
         try guest.send(.chatChats(ChatChats(id: 1)))
         let home = try await roster(on: guest, id: 1)
         let directory = try XCTUnwrap(home.chats.first { $0.origin == "browse" })
@@ -546,7 +549,7 @@ final class ChatServingTests: XCTestCase {
         try guest.send(.chatChats(ChatChats(id: 3)))
         let page = try await roster(on: guest, id: 3)
         XCTAssertTrue(page.chats.contains { $0.origin == "codex" })
-        let ref = try XCTUnwrap(home.chats.first?.ref)
+        let ref = try XCTUnwrap(page.chats.first { chatService.handoff?.resolve($0.ref) == target }?.ref)
         try guest.send(.chatOpen(ChatOpen(id: 4, ref: ref)))
         let opened = try await result(on: guest, id: 4)
         XCTAssertTrue(opened.ok)
@@ -573,7 +576,7 @@ final class ChatServingTests: XCTestCase {
         let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
         let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
         defer { output.finish() }
-        installChat(script: [], openWorkspace: { _, selected, _ in
+        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, _, _ in
             XCTAssertEqual(selected, target)
             return .init(events: stream, stop: {})
         })
@@ -581,11 +584,12 @@ final class ChatServingTests: XCTestCase {
         _ = try saved.createChat(title: "Other", origin: .host)
         let guest = try await connectedGuest()
         let key = try XCTUnwrap(listener.guests.first?.key)
-        chatService.share(target, with: key)
+        chatService.allowLibrary(key)
         defer { chatService.revoke() }
         try guest.send(.chatChats(ChatChats(id: 1)))
         let list = try await roster(on: guest, id: 1)
-        let first = try XCTUnwrap(list.chats.first { $0.origin == "codex" })
+        try await chatService.handoff?.navigate("browse", reader: chatService.reader)
+        let first = try XCTUnwrap(chatService.handoff?.listing?.first { $0.origin == "codex" })
         let second = try XCTUnwrap(list.chats.first { $0.label == "Other" })
         func open(_ id: Int, _ ref: String, background: Bool = true) async throws -> ChatResult {
             try guest.send(.chatOpen(ChatOpen(id: id, ref: ref, background: background)))
@@ -617,23 +621,87 @@ final class ChatServingTests: XCTestCase {
         })
     }
 
+    func testLibraryPermissionRequiresLiveDecisionAndSurvivesRestart() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        installChat(script: [], permissions: defaults)
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        var decide: ((Bool) -> Void)?
+        chatService.requestAccess = { _, _, callback in decide = callback }
+        func open(_ id: Int) async throws {
+            try guest.send(.chatOpen(ChatOpen(id: id, ref: "access")))
+            let answer = try await result(on: guest, id: id)
+            XCTAssertTrue(answer.ok)
+        }
+        try await open(1)
+        chatService.sessionClosed(key: key)
+        try XCTUnwrap(decide)(true)
+        XCTAssertNil(chatService.approvedMachine)
+        try await open(2)
+        try XCTUnwrap(decide)(false)
+        XCTAssertNil(chatService.approvedMachine)
+        try await open(3)
+        try XCTUnwrap(decide)(true)
+        chatService.sessionClosed(key: key)
+        installChat(script: [], permissions: defaults)
+        XCTAssertEqual(chatService.approvedMachine, key.machine.slug)
+        try guest.send(.chatChats(ChatChats(id: 4)))
+        let home = try await roster(on: guest, id: 4)
+        XCTAssertEqual(home.chats.prefix(2).map(\.ref), ["browse", "projects"])
+        chatService.revoke()
+        installChat(script: [], permissions: defaults)
+        XCTAssertNil(chatService.approvedMachine)
+    }
+
+    func testProjectCombinesNativeMembershipAndLegacyWorkspace() async throws {
+        let transport = ScriptedCodexTransport(responses: [
+            "project/list": [["data": [["id": "p", "name": "Tools", "roots": [["path": "/tools"]]]]]],
+            "thread/list": [
+                ["data": [["id": "a", "cwd": "/other", "projectId": "p", "updatedAt": 2, "name": "Native"]]],
+                ["data": [["id": "b", "cwd": "/tools", "updatedAt": 4, "name": "Legacy"],
+                          ["id": "c", "cwd": "/tools", "updatedAt": 3, "projectId": "x", "name": "Foreign"]]]
+            ]
+        ])
+        let reader = CodexAppServerClient(transport: transport, projectsEnabled: true)
+        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+        let library = CodexLibrary(key: key)
+        try await library.navigate("projects", reader: reader)
+        let ref = try XCTUnwrap(library.listing?.first { $0.label == "Tools" }?.ref)
+        try await library.navigate(ref, reader: reader)
+        XCTAssertEqual(library.listing?.filter { $0.origin == "codex" }.map(\.label), ["Legacy", "Native"])
+        XCTAssertFalse(library.canNavigate(ref))
+        let params = try XCTUnwrap(transport.messages.last?["params"] as? [String: Any])
+        XCTAssertTrue(params["projectId"] is NSNull)
+        XCTAssertEqual(params["cwd"] as? [String], ["/tools"])
+        await reader.stopServer()
+    }
+
+    private func directoryReader(_ target: CodexTarget) -> CodexAppServerClient {
+        let transport = ScriptedCodexTransport(responses: [
+            "thread/list": [["data": [["id": target.id, "cwd": target.cwd, "updatedAt": 12]]]]
+        ])
+        return CodexAppServerClient(transport: transport)
+    }
+
     func testCodexGrantBindsSessionModeAndRef() async throws {
-        installChat(script: [])
+        let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
+        installChat(script: [], reader: directoryReader(target))
         let guest = try await connectedGuest()
         let key = try XCTUnwrap(listener.guests.first?.key)
         let other = GuestKey(machine: key.machine, session: UUID())
-        let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
-        chatService.share(target, with: other, browse: true)
+        chatService.allowLibrary(other)
         try guest.send(.chatChats(ChatChats(id: 1)))
         let denied = try await roster(on: guest, id: 1)
         XCTAssertTrue(denied.chats.isEmpty)
         chatService.sessionClosed(key: other)
         XCTAssertNil(chatService.handoff)
-        chatService.share(target, with: key, browse: true)
         try guest.send(.chatChats(ChatChats(id: 2)))
         let granted = try await roster(on: guest, id: 2)
-        XCTAssertEqual(granted.chats.map(\.origin), ["codex", "browse"])
-        let ref = try XCTUnwrap(granted.chats.first?.ref)
+        XCTAssertEqual(granted.chats.map(\.ref), ["browse", "projects", "modes"])
+        try await chatService.handoff?.navigate("browse", reader: chatService.reader)
+        let ref = try XCTUnwrap(chatService.handoff?.listing?.first { $0.origin == "codex" }?.ref)
         try guest.send(.chatOpen(ChatOpen(id: 3, ref: ref)))
         let opened = try await result(on: guest, id: 3)
         XCTAssertTrue(opened.ok)

@@ -1,5 +1,6 @@
 #include "chat_module.h"
 #include "chat_editor.h"
+#include "../workshop/confirm.h"
 #include "control_kind.h"
 
 #include <stdio.h>
@@ -166,8 +167,7 @@ static char g_saved_prompt[kChatPromptMax + 1];
 static short g_saved_start, g_saved_end;
 static void find_in_page(void);
 static Boolean g_reattached;
-static char g_seen_handoff[kChatRefMax + 1];
-static Boolean g_want_handoff;
+static char g_review[769], g_allow[9], g_deny[9];
 static ChatRosterRow g_thread;  /* Snapshot independent of directory paging. */
 
 static Boolean in_codex(void)
@@ -937,18 +937,6 @@ static void ask_when_free(void)
         }
         return;
     }
-    if (g_want_handoff) {
-        /* A newly shared thread may claim a blank page once. Never
-           interrupt a draft, a selection or a restored queue. */
-        g_want_handoff = false;
-        if (g_chat_count > 0 && g_chat_sel < 0 && !in_codex()
-            && !g_pending_prompt.pending && prompt_size() == 0
-            && chat_transcript_count(&g_transcript) == 0
-            && strcmp(g_chats[0].ref, g_seen_handoff) == 0) {
-            open_chat(0);
-            return;
-        }
-    }
     if (g_want_history) {
         /* First: the person just opened a chat and is looking at an
            empty transcript. */
@@ -1232,11 +1220,6 @@ static void chat_note(int kind, const char *reply)
             chat_sessions_view_replace(g_chats, g_chat_count, g_chat_sel);
             if (g_chat_sel >= 0 && !in_codex())
                 chat_editor_bind(g_chats[g_chat_sel].ref);
-            if (g_chat_count > 0 && strcmp(g_chats[0].origin, "codex") == 0
-                && strcmp(g_chats[0].ref, g_seen_handoff) != 0) {
-                strcpy(g_seen_handoff, g_chats[0].ref);
-                g_want_handoff = true;
-            }
             /* The roster is done, so the slot is free: now the projects.
                Chained rather than parallel, for the reason stated at the
                ask site. */
@@ -1334,6 +1317,11 @@ static void chat_note(int kind, const char *reply)
         break;
     }
     case kChatAnswerStatus:
+        if (in_codex() && !g_review[0] &&
+            now_json_find_string(reply, "allowRef", g_allow, sizeof g_allow) &&
+            now_json_find_string(reply, "denyRef", g_deny, sizeof g_deny)) {
+            now_json_find_text(reply, "approval", g_review, sizeof g_review);
+        }
         if (chat_parse_activity(reply, &g_activity)) {
             char marker[128];
 
@@ -1405,6 +1393,7 @@ static void chat_note(int kind, const char *reply)
     case kChatAnswerSwitch: {
         int row = g_opening;
         g_opening = -1;
+        if (row >= 0) g_review[0] = 0;
         if (row < 0 || row >= g_chat_count) break;
         if (!now_json_find_bool(reply, "ok", 0)) {
             chat_sessions_view_select(g_chat_sel);
@@ -1433,6 +1422,7 @@ static void chat_note(int kind, const char *reply)
     }
     case kChatAnswerResult: {
         int ok = 0;
+        g_review[0] = 0;
         char code[24];
         char message[96];
         int parsed = chat_parse_result(reply, &ok, code, sizeof code,
@@ -3029,10 +3019,47 @@ static void chat_activate(Boolean active)
     }
 }
 
+/* A modal pumps the wire. Keep the displayed action and both one-use
+   refs together even if the host cancels the turn during review. */
+static void review_codex(void)
+{
+    char action[sizeof g_review], allow[9], deny[9], err[128];
+    char page[64], heading[64];
+    int offset = 0, length;
+    Boolean approved = false;
+
+    strcpy(action, g_review);
+    strcpy(allow, g_allow);
+    strcpy(deny, g_deny);
+    length = (int)strlen(action);
+    while (offset < length) {
+        int n = length - offset;
+        if (n > 42) n = 42;
+        memcpy(page, action + offset, n);
+        page[n] = 0;
+        snprintf(heading, sizeof heading, "Codex request (%d of %d)",
+                 offset / 42 + 1, (length + 41) / 42);
+        offset += n;
+        if (offset < length) {
+            if (now_choose(heading, page, "Next", "Deny") != kNowChoiceAction) break;
+        } else {
+            approved = now_choose(heading, page, "Deny", "Allow") == kNowChoiceAlternative;
+        }
+    }
+    if (!g_review[0] || strcmp(allow, g_allow)) return;
+    g_review[0] = 0;
+    if (now_wire_chat_switch(approved ? allow : deny, true, err, sizeof err) != 0) {
+        strcpy(g_status, "Decision not sent. Stop and retry.");
+        inval_status();
+    }
+}
+
 static void chat_idle(void)
 {
     int count;
 
+    if (g_visible && g_review[0] && g_opening < 0 && !now_wire_chat_ask_pending())
+        review_codex();
     /* Nearly free: compare the caches, invalidate only what moved. */
     if (!g_visible) {
         return;
@@ -3105,8 +3132,7 @@ static void chat_idle(void)
             finish_search();
             chat_editor_reset();
             g_reattached = false;
-            g_seen_handoff[0] = 0;
-            g_want_handoff = false;
+            g_review[0] = 0;
             g_chats_state = kChatListIdle;
             chat_sessions_view_replace(g_chats, 0, -1);
             g_want_lists = true;
@@ -3117,7 +3143,7 @@ static void chat_idle(void)
                 reset_page();
                 prompt_clear();
                 show_settings();
-                strcpy(g_status, "Disconnected. Share Codex again on the host.");
+                strcpy(g_status, "Disconnected. Reopen the thread after reconnecting.");
                 finish_turn();
                 inval(&g_body);
             }

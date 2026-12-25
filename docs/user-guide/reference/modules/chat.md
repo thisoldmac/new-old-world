@@ -179,7 +179,7 @@ In an ordinary chat, choose the model and mode below your draft.
 **More** switches that row to provider, project and skills. Choose
 **Done** to return to the model and mode. Changing the provider fetches
 a fresh model list. The header shows the provider and selected project.
-Shared Codex threads use the host workspace settings and put **Send**
+Codex threads use the host workspace settings and put **Send**
 beside the draft. **Stop** takes its place during a turn.
 
 The page groups consecutive lines by speaker. A blue inset marks your
@@ -190,7 +190,7 @@ including their markup. The extra breaks used to fit the window stay on
 screen.
 
 The prompt grows from two to six lines. **Return** sends and **Shift-Return** adds
-a line. **Stop** appears during a turn. In a shared Codex thread, history
+a line. **Stop** appears during a turn. In a Codex thread, history
 controls appear beside its title.
 
 Classic-origin rows start with **Mac**. With an empty prompt, Up and Down
@@ -199,16 +199,22 @@ Control-9 open the corresponding rows.
 
 ### Continue a Codex thread
 
-1. Pause work in the desktop thread. In **Connections**, select the connected
-   Mac, enter the local Codex thread ID and choose **Check Thread**.
-2. Check the workspace path. Optionally enable browsing across projects and,
-   separately, resuming threads in their own workspaces. Choose **Share This
-   Thread**. Only use this on a trusted LAN. The transport is plaintext.
-3. Reopen **Chat** on the PowerPC. A new share opens automatically on a
-   blank page. Choose the pinned thread by title to return to it,
-   or **All Codex threads** for the directory. The directory
-   lists non-archived conversations by activity. **Back to Chats** returns
-   to the pinned thread and saved NOW chats.
+1. Choose **Request Codex access** in Chat. Check the requesting Mac's
+   machine ID on the host and choose **Allow and Remember**. Then select
+   **Check host approval** in Chat. Connections also offers **Allow Codex
+   Access** and **Revoke Codex Access**. Use only on a trusted LAN. Traffic
+   is plaintext and machine IDs are not credentials.
+2. Choose **Codex threads** for recent non-archived conversations or
+   **Codex projects** to pick a project. Each project includes assigned
+   threads and unassigned threads whose working directory exactly matches
+   one of its roots. Codex and NOW maintain separate project lists.
+3. Pause desktop work in the thread before continuing it. Choose
+   **Permissions** on the home list to change how future turns run.
+   **Ask** sends approval requests to the PowerPC. Read each page before
+   choosing **Allow**. Return on the final page or Escape denies the action.
+   **Auto** uses the Codex reviewer. **Bypass** grants unrestricted host
+   and network access after a second selection. Each connection starts in
+   **Ask**. The machine's library permission survives reconnection.
 4. Use **Earlier** for older pages and **Latest** to return to the newest
    messages before replying. Return sends the new prompt. Stop interrupts
    a turn. Check the desktop thread before retrying an interrupted request.
@@ -226,13 +232,11 @@ thread to resume live output. Once the turn finishes, the guest reloads
 history to fill in what you missed. Choose **Show activity** to inspect
 completed steps. Click an expanded step to fold them again. Errors stay
 visible. The live activity list is temporary. Codex owns saved history,
-which shows user text and final responses. Disconnecting or stopping the
-share requests cancellation of active Codex turns. Check the desktop
-thread before retrying. **New Chat** starts an ordinary NOW conversation.
-The host uses the CLI catalog's default model, allows workspace edits and
-local tests, and denies escalation and tool network access. Inference still
-requires the host connection. The provider, project, queue and skill controls
-apply to ordinary NOW chats. Sharing ends at disconnect or **Stop Sharing**.
+which shows user text and final responses. Disconnecting or revoking access
+requests cancellation of active turns. Check the desktop thread before
+retrying. **New Chat** starts an ordinary NOW conversation.
+Codex uses the CLI catalog's default model. The provider, project, queue
+and skill controls apply to ordinary NOW chats.
 Previously displayed text may remain visible on the guest.
 
 In an ordinary NOW chat, **Send** becomes **Queue** during a turn.

@@ -7,6 +7,17 @@ search:
 
 # Open issues
 
+## Codex library and approval modes (2026-12-24)
+
+The host lists projects and non-archived threads without a pinned thread.
+The live directory test reached the local project list and a project feed.
+A disposable thread resumed and ran a file test. The PowerPC emulator
+returned the denial ref after Escape on a synthetic approval request.
+The host accepts one remembered machine ID on a trusted plaintext LAN.
+Project fallback uses exact root matches. Nested directories without
+project IDs only appear in the global list. Requests beyond 768 printable
+bytes are refused. Live Auto and Bypass execution remain unverified.
+
 ## Platinum composer (2026-12-24)
 
 Build `ff19366b1cb1` reconnected after Install and Relaunch on the

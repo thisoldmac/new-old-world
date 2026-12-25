@@ -3859,6 +3859,12 @@ components:
       properties:
         type: { const: chat.status }
         id: { type: integer, description: Echoes the chat.send id. }
+        approval:
+          type: string
+          maxLength: 768
+          description: Full printable action for explicit review. Never truncate.
+        allowRef: { type: string, maxLength: 8 }
+        denyRef: { type: string, maxLength: 8 }
         text:
           type: string
           description: >
@@ -4071,13 +4077,16 @@ components:
               origin:
                 enum: [guest, host, codex, archive, browse]
                 description: >
-                  codex is a temporary host-authorized continuation,
+                  codex is a session-bound host-authorized continuation,
                   outside the saved chat store. Open it for recent visible
                   text only. Its opaque ref also selects the thread on send.
                   archive opens a read-only Codex thread. browse opens
                   a directory page: repeat chat.chats from cursor zero,
-                  leaving the active conversation unchanged. Both require
-                  explicit host approval to browse across workspaces.
+                  leaving the active conversation unchanged. A browse row
+                  may request access, check a pending decision or navigate
+                  projects and threads. The host can remember explicit
+                  library approval for a machine across connections.
+                  Directory refs and selections expire on disconnect.
                   For ordinary saved chats this records
                   WHERE THIS CHAT WAS TYPED. guest means at a classic
                   machine, host means at the modern Mac. Carried rather
@@ -4123,7 +4132,11 @@ components:
           type: string
           maxLength: 8
           description: >
-            A roster ref. Unknown or stale refs are answered chat.result
+            A roster ref or a one-use allowRef or denyRef from chat.status.
+            Decisions answer only the requesting session and foreground
+            turn, without selecting a conversation. Permission mode rows
+            set Ask, Auto or explicitly confirmed Bypass for future turns
+            on this connection. Unknown or stale refs are answered chat.result
             ok:false unknown-model — the catalog rule, one refusal
             vocabulary for every stale ref in this family.
       description: >

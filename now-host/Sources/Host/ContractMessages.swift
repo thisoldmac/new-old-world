@@ -928,6 +928,9 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// One transient line of what the model is doing; also the
     /// family's keep-alive. Empty clears.
     var text: String
+    var approval: String? = nil
+    var allowRef: String? = nil
+    var denyRef: String? = nil
     /// Stable for one bounded activity across its lifecycle updates.
     var call: String? = nil
     var phase: ChatActivityPhase? = nil

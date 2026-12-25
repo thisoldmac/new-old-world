@@ -76,18 +76,24 @@ enum ChatDeltaChunking {
 @MainActor
 final class ChatWireService: ObservableObject {
     @Published private(set) var handoff: CodexLibrary?
-    let reader = CodexAppServerClient()
+    let reader: CodexAppServerClient
+    private let permissions: UserDefaults?
+    private static let permissionKey = "Chat.CodexApprovedMachine"
+    @Published private(set) var approvedMachine: String?
+    @Published private(set) var pendingAccess: GuestKey?
+    private var deniedAccess: Set<GuestKey> = []
+    var requestAccess: (@MainActor (GuestKey, String, @escaping (Bool) -> Void) -> Void)?
     struct WorkspaceStream {
         let events: AsyncThrowingStream<ChatStreamEvent, Error>
         let stop: @Sendable () async -> Void
     }
-    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String) async throws -> WorkspaceStream
+    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, CodexMode, CodexReview) async throws -> WorkspaceStream
     private let openWorkspace: OpenWorkspace
 
     private static func resumeWorkspace(reader: CodexAppServerClient, target: CodexTarget,
-                                        prompt: String) async throws -> WorkspaceStream {
+                                        prompt: String, mode: CodexMode, review: CodexReview) async throws -> WorkspaceStream {
         guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
-        let client = try await reader.workspaceClient(target)
+        let client = try await reader.workspaceClient(target, mode: mode, review: review)
         do {
             try Task.checkCancellation()
             let stream = try await client.continueThread(target, prompt: prompt)
@@ -101,22 +107,50 @@ final class ChatWireService: ObservableObject {
     // Only the front thread owns a wire stream. Suspended delivery never
     // suspends inference or redirects its output into another transcript.
     private struct WorkspaceJob {
+        let review: CodexReview
         let request: Int
         let task: Task<Void, Never>
     }
     private var jobs: [String: WorkspaceJob] = [:]
     private var parked: [String: ActiveTurn] = [:]
 
-    func share(_ target: CodexTarget, with key: GuestKey, browse: Bool = false,
-               resumeAll: Bool = false) {
-        guard handoff == nil, jobs.isEmpty else { return }
-        handoff = CodexLibrary(key: key, target: target, browse: browse, resumeAll: resumeAll)
+    func allowLibrary(_ key: GuestKey) {
+        guard approvedMachine == nil || approvedMachine == key.machine.slug,
+              handoff == nil || handoff?.key == key else { return }
+        pendingAccess = nil
+        approvedMachine = key.machine.slug
+        permissions?.set(key.machine.slug, forKey: Self.permissionKey)
+        attachLibrary(key)
+    }
+
+    private func attachLibrary(_ key: GuestKey) {
+        if handoff == nil, approvedMachine == key.machine.slug {
+            handoff = CodexLibrary(key: key)
+        }
+    }
+
+    private func requestLibrary(_ key: GuestKey, name: String) {
+        guard pendingAccess == nil, approvedMachine == nil, let requestAccess else { return }
+        pendingAccess = key
+        requestAccess(key, name) { [weak self] allowed in
+            guard let self, self.pendingAccess == key else { return }
+            self.pendingAccess = nil
+            if allowed { self.allowLibrary(key) }
+            else { self.deniedAccess.insert(key) }
+        }
     }
 
     func revoke() {
+        pendingAccess = nil
+        approvedMachine = nil
+        permissions?.removeObject(forKey: Self.permissionKey)
+        detachLibrary()
+    }
+
+    private func detachLibrary() {
         _ = handoff?.select(nil)
         handoff = nil
-        for job in jobs.values { job.task.cancel() }
+        for job in jobs.values { job.review.stop(); job.task.cancel() }
         parked.removeAll()
     }
 
@@ -124,20 +158,27 @@ final class ChatWireService: ObservableObject {
         guard let grant = handoff, grant.key == key, request.ref == grant.writableRef,
               let target = grant.selection, request.mode == "build", jobs[target.id] == nil else {
             asker.send(.chatResult(ChatResult(id: request.id, ok: false,
-                code: "unknown-model", message: "Reopen the shared thread in Chat")))
+                code: "unknown-model", message: "Reopen the Codex thread in Chat")))
             return
         }
         active[key] = ActiveTurn(requestID: request.id)
         beat(key: key, on: asker, requestID: request.id)
         handle(.activity("Resuming Codex"), key: key, on: asker)
+        let mode = grant.mode
+        let review = CodexReview(request: request.id) { [weak self, weak asker] status in
+            guard self?.handoff === grant, grant.selection == target,
+                  self?.active[key]?.requestID == request.id else { return }
+            asker?.send(.chatStatus(status))
+        }
         let task = Task { @MainActor in
             defer {
+                review.stop()
                 jobs[target.id] = nil
                 parked[target.id] = nil
             }
             var ok = false
             do {
-                let workspace = try await openWorkspace(reader, target, request.prompt)
+                let workspace = try await openWorkspace(reader, target, request.prompt, mode, review)
                 defer { Task { await workspace.stop() } }
                 let stream = workspace.events
                 for try await event in stream {
@@ -169,7 +210,7 @@ final class ChatWireService: ObservableObject {
                 message: ok ? nil : "Turn stopped. Check Codex before retrying."),
                 key: key, on: asker, clearActive: true)
         }
-        jobs[target.id] = WorkspaceJob(request: request.id, task: task)
+        jobs[target.id] = WorkspaceJob(review: review, request: request.id, task: task)
     }
 
     private func switchStream(from old: CodexTarget?, to target: CodexTarget?,
@@ -188,6 +229,7 @@ final class ChatWireService: ObservableObject {
         asker.send(.chatResult(answer))
         if let id = answer.runningID {
             beat(key: key, on: asker, requestID: id)
+            if let target { jobs[target.id]?.review.present() }
         }
     }
 
@@ -298,9 +340,14 @@ final class ChatWireService: ObservableObject {
             ChatSessionRuntimeRegistry? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
         openWorkspace: OpenWorkspace? = nil,
+        permissions: UserDefaults? = nil,
+        reader: CodexAppServerClient = CodexAppServerClient(projectsEnabled: true),
         mintLinkedProject: ((String, ProjectHome, String?) async
             -> Result<ProjectID, ProjectGround.Refusal>)? = nil
     ) {
+        self.reader = reader
+        self.permissions = permissions
+        approvedMachine = permissions?.string(forKey: Self.permissionKey)
         self.harness = harness
         self.skills = harness.skills
         self.providers = providers
@@ -410,7 +457,9 @@ final class ChatWireService: ObservableObject {
            disk. What goes is this connection's view of it: the working
            copy and every ref minted for it, because a ref is a promise
            about one connection's listing and nothing else. */
-        if handoff?.key == key { revoke() }
+        if pendingAccess == key { pendingAccess = nil }
+        deniedAccess.remove(key)
+        if handoff?.key == key { detachLibrary() }
         conversations[key] = nil
         currentChat[key] = nil
         loadedSkills[key] = nil
@@ -577,6 +626,7 @@ final class ChatWireService: ObservableObject {
             return
         }
         if opened == key, let target = handoff?.selection {
+            jobs[target.id]?.review.stop()
             jobs[target.id]?.task.cancel()
             return
         }
@@ -885,13 +935,20 @@ final class ChatWireService: ObservableObject {
                 message: "The saved chats could not be read")))
             return
         }
+        attachLibrary(key)
         let grant = handoff.flatMap { $0.key == key ? $0 : nil }
         let offset = max(0, request.cursor ?? 0)
         if let listing = grant?.listing {
             asker.send(.chatRoster(ChatRoster(id: request.id, chats: listing, more: false)))
             return
         }
-        let pinned = grant?.pinned ?? []
+        var pinned = grant?.home ?? []
+        if approvedMachine == nil, requestAccess != nil {
+            let waiting = pendingAccess == key
+            let label = deniedAccess.contains(key) ? "Codex denied - Retry" : "Request Codex access..."
+            pinned = [ChatRosterRow(ref: waiting ? "check" : "access",
+                label: waiting ? "Check host approval..." : label, origin: "browse")]
+        }
         var rows = offset == 0 ? pinned : []
         let start = min(max(0, offset - pinned.count), all.count)
         let page = all[start..<min(start + Self.rosterRows - rows.count, all.count)]
@@ -919,6 +976,11 @@ final class ChatWireService: ObservableObject {
     private func serveOpen(_ request: ChatOpen, on asker: Session) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
+        if requestAccess != nil, ["access", "check"].contains(request.ref) {
+            if request.ref == "access" { requestLibrary(key, name: asker.guestName) }
+            asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+            return
+        }
         let previous = opened == key ? handoff?.selection : nil
         guard active[key] == nil || (previous != nil && request.background == true) else {
             asker.send(.chatResult(ChatResult(
@@ -927,13 +989,18 @@ final class ChatWireService: ObservableObject {
             return
         }
         if let grant = handoff, grant.key == key {
+            if let target = grant.selection, let job = jobs[target.id],
+               active[key]?.requestID == job.request, job.review.answer(request.ref) {
+                asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
+                return
+            }
             if request.background != true, let target = grant.resolve(request.ref),
                jobs[target.id] != nil {
                 asker.send(.chatResult(ChatResult(id: request.id, ok: false,
                     code: "busy", message: "This thread is running")))
                 return
             }
-            if grant.browse && ["browse", "home", "next", "back"].contains(request.ref) {
+            if grant.canNavigate(request.ref) {
                 Task {
                     do {
                         try await grant.navigate(request.ref, reader: reader)
@@ -982,7 +1049,7 @@ final class ChatWireService: ObservableObject {
                     asker.send(.chatTranscript(page))
                 } catch {
                     asker.send(.chatResult(ChatResult(id: request.id, ok: false,
-                        code: "provider-error", message: "Reopen Codex from the host")))
+                        code: "provider-error", message: "Reopen the thread in Chat")))
                 }
             }
             return

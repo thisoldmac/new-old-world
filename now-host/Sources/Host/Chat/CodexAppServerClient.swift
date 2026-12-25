@@ -26,7 +26,15 @@ actor CodexAppServerClient {
     private var turnByToken: [UUID: String] = [:]
     private var earlyTurnEvents: [String: [(String, [String: Any])]] = [:]
 
-    init(transport: CodexAppServerTransport = SystemCodexAppServerTransport()) {
+    private let projectsEnabled: Bool
+    let mode: CodexMode
+    private let review: CodexReview?
+
+    init(transport: CodexAppServerTransport = SystemCodexAppServerTransport(),
+         projectsEnabled: Bool = false, mode: CodexMode = .ask, review: CodexReview? = nil) {
+        self.mode = mode
+        self.review = review
+        self.projectsEnabled = projectsEnabled
         self.transport = transport
     }
 
@@ -119,7 +127,7 @@ actor CodexAppServerClient {
                         "title": "New Old World",
                         "version": "1",
                     ],
-                    "capabilities": [String: Any](),
+                    "capabilities": self.projectsEnabled ? ["experimentalApi": true] : [:],
                 ], timeout: 15)
             try await self.sendNotification(method: "initialized", params: [:])
             await self.markInitialized()
@@ -205,6 +213,20 @@ actor CodexAppServerClient {
         guard let method = object["method"] as? String else { return }
         let params = object["params"] as? [String: Any] ?? [:]
         if let id = object["id"] as? Int {
+            if mode == .ask, let review,
+               let turnID = params["turnId"] as? String,
+               let threadID = params["threadId"] as? String,
+               turns[turnID]?.threadID == threadID,
+               let decision = CodexDecision(method: method, params: params) {
+                Task {
+                    let allowed = await review.ask(decision.detail)
+                    guard turns[turnID]?.threadID == threadID else { return }
+                    do {
+                        try transport.send(CodexJSON.data(["id": id, "result": decision.result(allowed)]))
+                    } catch { failTurn(turnID, reason: "Could not send approval") }
+                }
+                return
+            }
             refuseServerRequest(id: id, method: method, params: params)
         } else {
             handleNotification(method: method, params: params)
@@ -340,9 +362,8 @@ actor CodexAppServerClient {
         let data = try await request(method: "turn/start", params: [
             "threadId": target.id, "cwd": target.cwd,
             "input": [["type": "text", "text": prompt]],
-            "approvalPolicy": "never",
-            "sandboxPolicy": ["type": "workspaceWrite", "networkAccess": false,
-                              "writableRoots": [String]()] as [String: Any],
+            "approvalPolicy": mode.policy, "approvalsReviewer": mode.reviewer,
+            "sandboxPolicy": mode.turnSandbox,
         ])
         guard let turn = try CodexJSON.object(data)["turn"] as? [String: Any],
               let id = turn["id"] as? String else { throw CodexTarget.unavailable }

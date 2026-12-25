@@ -35,6 +35,8 @@ final class ScriptedCodexTransport: CodexAppServerTransport,
         if let response { emit(response) }
     }
 
+    func snapshot() -> [[String: Any]] { lock.withLock { messages } }
+
     func stop() { lock.withLock { stopped = true } }
 
     func emit(_ object: [String: Any]) {
