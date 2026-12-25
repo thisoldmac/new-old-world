@@ -23,6 +23,10 @@ struct CodexHandoffView: View {
             Text("Codex library").font(.headline)
             if service.approvedMachine == key.machine.slug {
                 Text("Remembered for this Mac · All projects and threads")
+                Toggle("Always use Desktop model and permissions for Desktop-owned threads", isOn: Binding(
+                    get: { service.automaticDesktop },
+                    set: { service.setAutomaticDesktop($0, for: key) }
+                ))
                 Button("Revoke Codex Access") { service.revoke() }
             } else if service.approvedMachine != nil {
                 Text("Another Mac has access to Codex.")

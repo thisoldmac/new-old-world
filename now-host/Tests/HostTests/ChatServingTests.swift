@@ -817,6 +817,53 @@ final class ChatServingTests: XCTestCase {
         }
     }
 
+    func testAutomaticDesktopHandoffFollowsMachineGrantOnly() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let open: CodexWorkspace.Open = { _, _, _, _, review in
+            guard await review.askDesktop() else { throw CodexNotSubmitted() }
+            _ = await review.ask("Run command?")
+            return .init(events: AsyncThrowingStream { $0.yield(.finished(.endTurn)); $0.finish() },
+                         stop: {}, createdThreadID: nil)
+        }
+        installChat(script: [], permissions: defaults, openWorkspace: open)
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        chatService.allowLibrary(key)
+        XCTAssertFalse(chatService.automaticDesktop)
+        chatService.setAutomaticDesktop(true, for: key)
+        chatService.sessionClosed(key: key)
+        installChat(script: [], permissions: defaults, openWorkspace: open)
+        XCTAssertTrue(chatService.automaticDesktop)
+        try guest.send(.chatChats(ChatChats(id: 1)))
+        _ = try await roster(on: guest, id: 1)
+        let library = try XCTUnwrap(chatService.handoff)
+        for id in [10, 20, 30] {
+            if id == 30 { chatService.setAutomaticDesktop(false, for: key) }
+            let ref = library.register(CodexTarget(id: String(id), cwd: "/kit"))
+            XCTAssertTrue(library.select(ref))
+            try guest.send(.chatSend(ChatSend(id: id, ref: ref, mode: "build", prompt: "test")))
+            func question() -> ChatStatus? {
+                guest.received.compactMap { frame -> ChatStatus? in
+                    guard case .chatStatus(let row) = frame, row.id == id, row.approval != nil else { return nil }
+                    return row
+                }.first
+            }
+            try await waitUntil("review") { question() != nil }
+            let row = try XCTUnwrap(question())
+            if id == 30 { XCTAssertTrue(row.approval?.contains("Desktop") == true) }
+            else { XCTAssertEqual(row.approval, "Run command?") }
+            try guest.send(.chatOpen(ChatOpen(id: id + 1, ref: try XCTUnwrap(row.denyRef), background: true)))
+            _ = try await result(on: guest, id: id)
+        }
+        chatService.setAutomaticDesktop(true, for: key)
+        chatService.revoke()
+        installChat(script: [], permissions: defaults)
+        chatService.allowLibrary(key)
+        XCTAssertFalse(chatService.automaticDesktop)
+    }
+
     func testDesktopChoiceLastsOnlyForOpenThreadAndNeverApprovesCommands() async throws {
         let reader = directoryReader(CodexTarget(id: "one", cwd: "/kit"))
         installChat(script: [], reader: reader, openWorkspace: { _, _, _, _, review in
@@ -832,7 +879,9 @@ final class ChatServingTests: XCTestCase {
         let ref = try XCTUnwrap(library.listing?.first { $0.origin == "codex" }?.ref)
         for id in [10, 20, 30, 40] {
             if id == 40 { XCTAssertTrue(library.select(nil)) }
-            if id == 10 || id == 40 { XCTAssertTrue(library.select(ref)) }
+            try guest.send(.chatOpen(ChatOpen(id: id - 1, ref: ref, background: true)))
+            let opened = try await result(on: guest, id: id - 1)
+            XCTAssertTrue(opened.ok)
             try guest.send(.chatSend(ChatSend(id: id, ref: ref, mode: "build", prompt: "test")))
             func prompts() -> [ChatStatus] {
                 guest.received.compactMap {

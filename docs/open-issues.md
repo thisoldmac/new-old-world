@@ -52,11 +52,13 @@ single usable root. The first send retains its reference and leaves a
 fresh draft action. Wire tests cover returning home, continuing the
 created thread and a directory exceeding one roster frame.
 
-The Desktop handoff choice lasts for the open thread on its current
-connection. A denial is never remembered. Reopening after leaving or
-resuming locally requires another decision on the next handoff.
-Command approvals remain independent. Repeated handoff on the
-physical PowerBook still needs verification.
+By default a Desktop handoff approval lasts for the open thread on
+its current connection. A denial is never remembered. Connections
+offers automatic use of Desktop model and permissions for all threads
+owned by Desktop on the approved Mac. This opt-in survives reconnects
+and host restarts. Revoking Codex access clears it. Command approvals
+remain independent. Repeated handoff on the physical PowerBook still
+needs verification.
 
 ## Guest-initiated tool use (2026-12-24)
 

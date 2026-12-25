@@ -18,6 +18,7 @@ final class CodexReview {
     // turn can never grant handoff for the newly selected conversation.
     final class DesktopChoice { var allowed = false }
     private let desktop: DesktopChoice
+    private let automaticDesktop: () -> Bool
     private let deliver: (ChatStatus) -> Void
     private let request: Int
     var awaitingDecision: Bool { pending != nil }
@@ -26,15 +27,17 @@ final class CodexReview {
     private var stopped = false
 
     init(request: Int, desktop: DesktopChoice = DesktopChoice(),
+         automaticDesktop: @escaping () -> Bool = { false },
          deliver: @escaping (ChatStatus) -> Void) {
         self.desktop = desktop
+        self.automaticDesktop = automaticDesktop
         self.request = request
         self.deliver = deliver
     }
 
     func askDesktop() async -> Bool {
         guard !stopped else { return false }
-        if desktop.allowed { return true }
+        if automaticDesktop() || desktop.allowed { return true }
         desktop.allowed = await ask("Desktop model & access for this open chat?")
         return desktop.allowed
     }

@@ -3909,10 +3909,12 @@ components:
           maxLength: 768
           description: >
             Full printable action for explicit review. Never truncate.
-            For an active writer, ask before first using its settings.
-            Approval covers handoff only while this thread stays open
-            on this connection. Leaving the thread or resuming native
-            execution ends it. Tool approvals remain separate. Only
+            For an active writer, ask before first using its settings
+            unless the host has enabled automatic Desktop handoff for
+            this approved machine across threads and reconnects.
+            Revoking library access clears that setting. A guest dialog
+            grants handoff only for the open thread on this connection
+            until native execution resumes. Tool approvals remain separate. Only
             a matching client message ID may supply the final reply.
             Stop can withdraw a pending submission. Once accepted, the
             original writer owns execution and cancellation.

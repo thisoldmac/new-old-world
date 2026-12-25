@@ -79,6 +79,15 @@ final class ChatWireService: ObservableObject {
     let reader: CodexAppServerClient
     private let permissions: UserDefaults?
     private static let permissionKey = "Chat.CodexApprovedMachine"
+    private static let desktopKey = "Chat.CodexDesktopMachine"
+    @Published private(set) var automaticDesktop = false
+
+    func setAutomaticDesktop(_ enabled: Bool, for key: GuestKey) {
+        guard approvedMachine == key.machine.slug else { return }
+        automaticDesktop = enabled
+        permissions?.set(enabled ? key.machine.slug : nil, forKey: Self.desktopKey)
+    }
+
     @Published private(set) var approvedMachine: String?
     @Published private(set) var pendingAccess: GuestKey?
     private var deniedAccess: Set<GuestKey> = []
@@ -126,6 +135,8 @@ final class ChatWireService: ObservableObject {
 
     func revoke() {
         pendingAccess = nil
+        automaticDesktop = false
+        permissions?.removeObject(forKey: Self.desktopKey)
         approvedMachine = nil
         permissions?.removeObject(forKey: Self.permissionKey)
         detachLibrary()
@@ -157,7 +168,10 @@ final class ChatWireService: ObservableObject {
         beat(key: key, on: asker, requestID: request.id)
         handle(.activity(target.newProject == nil ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
         let replay = ChatTurnReplay(history: grant.recentRows, prompt: request.prompt)
-        let review = CodexReview(request: request.id, desktop: grant.desktopChoice) { [weak self, weak asker] status in
+        let review = CodexReview(request: request.id, desktop: grant.desktopChoice,
+                                 automaticDesktop: { [weak self] in
+            self?.handoff === grant && self?.automaticDesktop == true
+        }) { [weak self, weak asker] status in
             guard self?.handoff === grant, grant.selection == target,
                   self?.active[key]?.requestID == request.id else { return }
             asker?.send(.chatStatus(status))
@@ -378,7 +392,11 @@ final class ChatWireService: ObservableObject {
     ) {
         self.reader = reader
         self.permissions = permissions
-        approvedMachine = permissions?.string(forKey: Self.permissionKey)
+        let remembered = permissions?.string(forKey: Self.permissionKey)
+        approvedMachine = remembered
+        if let machine = remembered {
+            automaticDesktop = permissions?.string(forKey: Self.desktopKey) == machine
+        }
         self.harness = harness
         self.skills = harness.skills
         self.providers = providers
