@@ -24,6 +24,7 @@ final class CodexReview {
     var awaitingDecision: Bool { pending != nil }
     private var pending: ChatStatus?
     private var reply: CheckedContinuation<Bool, Never>?
+    private var expiry: Task<Void, Never>?
     private var stopped = false
     private var question: CodexQuestion?
     private var response: CheckedContinuation<String?, Never>?
@@ -35,6 +36,7 @@ final class CodexReview {
             response = continuation
             pending = ChatStatus(id: request, text: "Waiting for your answer", question: item.prompt,
                 allowRef: "q" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
+            scheduleExpiry()
             present()
         }
     }
@@ -66,7 +68,17 @@ final class CodexReview {
             reply = continuation
             pending = ChatStatus(id: request, text: "Codex needs approval", approval: detail,
                 allowRef: "a" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
+            scheduleExpiry()
             present()
+        }
+    }
+
+    private func scheduleExpiry() {
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(300)) } catch { return }
+            guard let self, let ref = pending?.allowRef else { return }
+            finish(false)
+            deliver(ChatStatus(id: request, text: "Request expired", expiredRef: ref))
         }
     }
 
@@ -87,6 +99,8 @@ final class CodexReview {
     func stop() { stopped = true; finish(false) }
 
     private func finish(_ allowed: Bool, value: String? = nil) {
+        expiry?.cancel()
+        expiry = nil
         question = nil
         response?.resume(returning: value)
         response = nil

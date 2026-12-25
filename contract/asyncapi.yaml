@@ -3806,6 +3806,12 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.send }
+        questions:
+          type: boolean
+          description: >
+            Guest can present a non-secret question during this turn, answer once
+            via chat.open, or skip. Omit to disable the NOW Chat question tool.
+            A pending request expires after five minutes or on disconnect.
         submission:
           type: string
           maxLength: 64
@@ -3907,6 +3913,10 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        expiredRef:
+          type: string
+          maxLength: 8
+          description: Allow ref of an expired request. Clear only that matching prompt.
         question:
           type: string
           maxLength: 768

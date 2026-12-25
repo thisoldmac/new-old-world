@@ -73,4 +73,32 @@ final class WorkbenchFlowTests: XCTestCase {
             XCTAssertEqual(target.newProject, project.id)
         }
     }
+
+    @MainActor
+    func testTransferNeedsScopedApprovalForEachCall() async throws {
+        var pending: ChatStatus?
+        let review = CodexReview(request: 73) { pending = $0 }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transfer = ChatArtifactTransfer(directory: root.path, machine: "guest-1", review: review)
+        func call(_ path: String) -> ChatToolCall {
+            ChatToolCall(id: "app", name: "now_guest_files_upload_file",
+                         argumentsJSON: #"{"localPath":"\#(path)","destinationPath":"Lab:Ink","container":"macbinary"}"#)
+        }
+        let outside = await transfer.authorize(call("../Other.bin"))
+        XCTAssertNil(outside)
+        XCTAssertNil(pending)
+        let request = call("Ink.bin")
+        for allow in [false, true] {
+            pending = nil
+            let task = Task { await transfer.authorize(request) }
+            for _ in 0..<500 where pending == nil { try await Task.sleep(for: .milliseconds(1)) }
+            guard let row = pending else { review.stop(); return XCTFail("no approval") }
+            XCTAssertTrue(row.approval?.contains("guest-1 at Lab:Ink") == true)
+            XCTAssertTrue(review.answer(try XCTUnwrap(allow ? row.allowRef : row.denyRef)))
+            let grant = await task.value
+            XCTAssertEqual(grant?.canonicalRoot.path, allow ? root.resolvingSymlinksInPath().path : nil)
+        }
+    }
 }

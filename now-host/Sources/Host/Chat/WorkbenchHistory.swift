@@ -21,11 +21,12 @@ enum WorkbenchHistory {
             FileManager.default.isExecutableFile(atPath: String($0) + "/powerpc-apple-macos-gcc")
         } == true
         lines.append(compiler ? "Retro68 compiler on host PATH" : "Retro68 not on host PATH. Check workspace.")
-        let names = tools.filter { $0.contains("development") || $0.contains("launch") ||
-            $0.contains("upload") || $0.contains("capture") || $0.contains("projects") }
+        let actions = [("now_projects", "Projects"), ("now_development", "Build"),
+                       ("now_guest_files_upload_file", "Transfer"), ("now_launch_software", "Launch"),
+                       ("now_capture_screen", "Capture")]
+        let names = actions.compactMap { tools.contains($0.0) ? $0.1 : nil }
         lines.append("Build catalog (subject to access)")
-        lines.append(names.isEmpty ? "No development tools advertised" :
-            names.map(ChatToolSession.toolLabel).joined(separator: ", "))
+        lines.append(names.isEmpty ? "No development tools advertised" : names.joined(separator: " / "))
         return lines.flatMap { CodexTarget.lines($0, kind: "model") }
     }
 

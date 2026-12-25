@@ -442,6 +442,37 @@ final class ChatServingTests: XCTestCase {
         XCTAssertNil(pendingAfterRun.pending)
     }
 
+    func testNOWQuestionAnswerIsSingleUseAndSubmissionDoesNotRepeat() async throws {
+        let call = ChatToolCall(id: "shade", name: "chat_ask_user",
+            argumentsJSON: #"{"question":"Choose a color","choices":["Red","Blue"]}"#)
+        installChat(script: [[.finished(.toolUse([call]))], [.textDelta("ok"), .finished(.endTurn)]])
+        let guest = try await connectedGuest()
+        let ref = try await mintedRef(on: guest)
+        var request = ChatSend(questions: true, submission: "ink-1", id: 70, ref: ref,
+                               mode: "build", prompt: "Choose")
+        try guest.send(.chatSend(request))
+        func pending() -> ChatStatus? {
+            guest.received.compactMap { frame -> ChatStatus? in
+                if case .chatStatus(let row) = frame, row.question != nil { return row }
+                return nil
+            }.first
+        }
+        try await waitUntil("guest question") { pending() != nil }
+        let token = try XCTUnwrap(pending()?.allowRef)
+        try guest.send(.chatOpen(ChatOpen(answer: "2", id: 71, ref: token)))
+        let accepted = try await result(on: guest, id: 71)
+        XCTAssertTrue(accepted.ok)
+        _ = try await result(on: guest, id: 70)
+        try guest.send(.chatOpen(ChatOpen(answer: "1", id: 72, ref: token)))
+        let repeated = try await result(on: guest, id: 72)
+        XCTAssertFalse(repeated.ok)
+        request.id = 73
+        try guest.send(.chatSend(request))
+        let duplicate = try await result(on: guest, id: 73)
+        XCTAssertEqual(duplicate.code, "busy")
+        XCTAssertEqual(provider.requests.count, 2)
+    }
+
     func testBrowseAndRejoinRunningNOWChat() async throws {
         installChat(script: [], hangsWhenDry: true)
         let other = try XCTUnwrap(store).createChat(title: "Another chat")

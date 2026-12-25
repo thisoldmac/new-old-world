@@ -196,6 +196,8 @@ static char g_search;
 /* Only text survives a disconnect. Recovery is explicit so no stale
    thread, destination or authority can follow the draft to a new host. */
 static char g_recovery[kChatPromptMax + 1];
+static Boolean g_uncertain;
+static char g_last_sent[kChatPromptMax + 1];
 static Boolean g_offline;
 static char g_saved_prompt[kChatPromptMax + 1];
 static char g_codex_prompt[kChatPromptMax + 1];
@@ -1652,7 +1654,16 @@ static void chat_note(int kind, const char *reply)
                 sync_workbench_controls();
             }
         }
-        if (in_codex() && (now_json_value(reply, "approval") || now_json_value(reply, "question"))
+        if (*g_review) {
+            char expired[9];
+            if (now_json_find_string(reply, "expiredRef", expired, sizeof expired) && !strcmp(expired, g_allow)) {
+                g_review[0] = 0;
+                chat_transcript_add(&g_transcript, kChatLineMarker, "", "Request expired.");
+                sync_workbench_controls();
+                inval(&g_r.transcript);
+            }
+        }
+        if (((in_codex() && now_json_value(reply, "approval")) || now_json_value(reply, "question"))
             && now_json_find_string(reply, "allowRef", g_allow, sizeof g_allow)
             && now_json_find_string(reply, "denyRef", g_deny, sizeof g_deny)) {
             g_question = now_json_find_text(reply, "question", g_review, sizeof g_review);
@@ -1769,7 +1780,11 @@ static void chat_note(int kind, const char *reply)
                 if (*g_answer && !g_search && !strcmp(g_answer, draft)) prompt_clear();
                 if (!strcmp(g_decision_ref, g_allow)) g_review[0] = 0;
                 strcpy(g_status, "Response delivered");
-            } else strcpy(g_status, "Response refused. Check the question or choice.");
+            } else {
+                strcpy(g_status, "Response refused. Check the question or choice.");
+                chat_transcript_add(&g_transcript, kChatLineMarker, "", g_status);
+                inval(&g_r.transcript);
+            }
             g_answer[0] = 0;
             sync_workbench_controls();
             break;
@@ -1799,6 +1814,7 @@ static void chat_note(int kind, const char *reply)
             break;
         }
         g_review[0] = 0;
+        g_last_sent[0] = 0;
         g_streaming = now_wire_chat_turn_active();
         g_reattached = g_streaming;
         g_follow_up[0] = 0;
@@ -1853,6 +1869,7 @@ static void chat_note(int kind, const char *reply)
                 g_want_history = true;
             }
         }
+        if (parsed) g_last_sent[0] = 0;
         if (parsed && ok) commit_running_queue_prompt();
         if (g_queue_op != 0) {
             g_queue_op = 0;
@@ -1976,6 +1993,7 @@ static void send_prompt(void)
         strcpy(g_codex_prompt, prompt);
         strcpy(g_codex_ref, g_thread.ref);
     }
+    strcpy(g_last_sent, prompt);
     chat_transcript_add(&g_transcript, kChatLinePerson, "> ", prompt);
     chat_transcript_begin_answer(&g_transcript);
     prompt_clear();
@@ -2724,7 +2742,10 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
             int kind = chat_transcript_line_kind(&g_transcript, source);
             int style = chat_page_text(&g_page, &g_transcript, &g_widths, line, text);
             if (style == kChatSpeaker)
-                strcpy(text, kind == kChatLinePerson ? "You"
+                strcpy(text, g_view && !strcmp(g_view, "changes") ? "Patch"
+                             : g_view && !strcmp(g_view, "output") ? "Output"
+                             : g_view && !strcmp(g_view, "setup") ? "Development"
+                             : kind == kChatLinePerson ? "You"
                              : in_codex() ? "Codex" : "Assistant");
             if (writer != NULL) {
                 workshop_scene_add(writer, kWorkshopSceneStaticText, text,
@@ -3743,6 +3764,7 @@ Boolean chat_edit(char key)
     if (key == 'd') {
         prompt_set(g_recovery);
         g_recovery[0] = 0;
+        g_uncertain = false;
         prompt_grew_or_shrank();
         sync_workbench_controls();
         return true;
@@ -4124,6 +4146,11 @@ static void chat_idle(void)
                 prompt_text(g_recovery, sizeof g_recovery);
                 prompt_clear();
             }
+            else if (*g_last_sent && !*g_recovery) {
+                strcpy(g_recovery, g_last_sent);
+                g_uncertain = true;
+            }
+            g_last_sent[0] = 0;
             g_offline = true;
             g_view = NULL;
             chat_editor_reset();
@@ -4195,7 +4222,7 @@ static void chat_status_text(char *out, long cap)
     }
     if (*g_review) {
         snprintf(out, (size_t)cap, "%s", g_deciding ? "Sending decision..."
-            : g_question ? "Answer the question in the conversation"
+            : g_question ? "Answer in the composer. Requests expire in five minutes."
                          : "Permission needed. Read the action, then choose Review.");
         return;
     }
@@ -4206,7 +4233,9 @@ static void chat_status_text(char *out, long cap)
         return;
     }
     if (*g_recovery) {
-        snprintf(out, (size_t)cap, "Unsent text saved. Open its chat and choose Edit > Recover Draft.");
+        snprintf(out, (size_t)cap, "%s", g_uncertain
+            ? "Outcome unknown. Check history before using Edit > Recover Draft."
+            : "Unsent text saved. Open its chat and choose Edit > Recover Draft.");
         return;
     }
     if (in_codex()) {
