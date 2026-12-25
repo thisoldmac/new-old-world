@@ -7527,6 +7527,13 @@ components:
       args:
         type: object
         properties:
+          controlFormat:
+            type: string
+            enum: [tuple-v1]
+            description: >
+              Opt into compact control rows to fit more controls in a
+              single bounded walk. Omission preserves object rows. Older
+              guests may ignore this preference and return objects.
           serialHi:
             type: integer
             description: The process to observe. Omit for the frontmost.
@@ -8854,22 +8861,32 @@ components:
                       controls:
                         type: array
                         items:
-                          type: object
-                          properties:
-                            ref:
-                              type: string
+                          oneOf:
+                            - type: array
                               description: >
-                                The opaque reference, "now-element-" and
-                                a UUID.
-                            title: { type: string }
-                            occurrence: { type: integer }
-                            visible: { type: boolean }
-                            enabled: { type: boolean }
-                            bounds:
-                              $ref: "#/components/x-commands/observe/x-bounds"
-                            value: { type: integer }
-                            min: { type: integer }
-                            max: { type: integer }
+                                Only for elements with controlFormat tuple-v1.
+                                In order, ref, title, occurrence, visible, enabled,
+                                left, top, right, bottom, value, min, max.
+                                Same types and meaning as the object form.
+                              minItems: 12
+                              maxItems: 12
+                              items: {}
+                            - type: object
+                              properties:
+                                ref:
+                                  type: string
+                                  description: >
+                                    The opaque reference, "now-element-" and
+                                    a UUID.
+                                title: { type: string }
+                                occurrence: { type: integer }
+                                visible: { type: boolean }
+                                enabled: { type: boolean }
+                                bounds:
+                                  $ref: "#/components/x-commands/observe/x-bounds"
+                                value: { type: integer }
+                                min: { type: integer }
+                                max: { type: integer }
     handle:
       description: >
         Take ONE reference back to a live element, or refuse — precisely.

@@ -542,6 +542,24 @@ final class ProjectStoreTests: XCTestCase {
                        Data("resource".utf8))
     }
 
+    func testImportPreservesManifestBytesWithMeasuredFinderMetadata() throws {
+        for (separator, end) in [("\r", "\r"), ("\r\n", "\r\n"), ("\n", "")] {
+            let store = try ProjectStore(root: try root())
+            let manifest = Data(String(decoding: document, as: UTF8.self)
+                .replacingOccurrences(of: "\n", with: separator).appending(end).utf8)
+            let path = "Sources/Main.c"
+            let source = Data("int main(void) { return 0; }\r".utf8)
+            let digest = try snapshotDigest(document: manifest, path: path, data: source)
+            let imported = try store.importGuestSnapshot(
+                projectDocument: manifest,
+                files: [.init(path: path, type: "TEXT", creator: "MPS ",
+                              finderFlags: 0, contents: source)],
+                guestDigest: digest)
+            XCTAssertEqual(try store.read(projectID: imported.projectID, path: "Project.ckp"),
+                           manifest)
+        }
+    }
+
     func testGuestImportCreatesVerifiedMirrorAndPreservesWorkspaceOnRefresh() throws {
         let store = try ProjectStore(root: try root())
         let first = Data("guest one".utf8)

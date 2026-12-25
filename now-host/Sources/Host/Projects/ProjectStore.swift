@@ -159,10 +159,9 @@ final class ProjectStore {
                                   options: .atomic)
         try preflight(files, under: staging, allowMissingExpected: true)
         try apply(files, to: staging)
-        try updateProjectDocument(for: files, under: staging)
-        let installedProject = try CKProjectDocument.parse(Data(contentsOf:
-            staging.appendingPathComponent("Project.ckp")))
-        try applyDeclaredIdentities(installedProject, under: staging)
+        // The manifest itself is in the guest digest. Even a metadata-only
+        // rewrite would normalize CR/CRLF and insert a final newline.
+        try applyDeclaredIdentities(parsed, under: staging)
         let measured = try ProjectDigest.tree(at: staging, fileManager: fileManager)
         guard measured == guestDigest else {
             throw ProjectStoreError.unavailable(

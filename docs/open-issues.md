@@ -36,9 +36,64 @@ session-bound work and clears pending decisions. Older history can lack
 patches, tool output or duration. A recorded patch does not identify
 pre-existing changes in the working tree.
 
-**Still unverified.** A live model driving the whole development cycle,
-MPW builds on a qualified guest, the new controls on physical hardware,
-and recovery from an interrupted deployment need independent runs.
+**Wallstreet follow-up.** A guest-initiated Codex conversation built and
+qualified a calculator with MPW on the Wallstreet. The follow-up tests
+below ran on a separate branch. The combined workbench build still needs
+a physical run covering the Work menu and interrupted deployment recovery.
+
+## Development and control receipts on PowerPC (2026-12-25)
+
+On Mac OS 9.2.2 the first MPW action finished in ToolServer while the
+build still reported zero actions complete. Only created Workshop pages
+received idle calls. The PowerPC outer loop now advances the service before
+the Workshop reads its state. After a fresh launch into Chat, without
+opening Projects, the guest completed an active build, reported an
+intentional MrC error from an inactive candidate, then built a corrected
+candidate. Promotion and the active rebuild agreed on the source digest.
+The typed launch test matched the resulting process.
+
+Two host operations lost information during conversion. Import rewrote
+the file identity records before measuring the tree, normalizing line
+endings. The original host rejected a CR-only manifest and the fixed host
+imported the same bytes unchanged with the same guest. Also, listing two
+projects trapped on a duplicate Project key. The host now keeps the ordered
+rows and reads individual receipt fields only when unique. The same
+two-project catalog returned both entries after the fix.
+
+The host previously accepted only the literal dispatched verdict. It now
+recognizes both PowerPC control verdicts and keeps settlement separate.
+Ten push-button receipts reported dispatch with unconfirmed settlement.
+Screen captures independently showed 42 for both 1 + 41 and 36 + 6.
+The moved-control verdict has loopback coverage only.
+
+After a network interruption and reboot, host build `0cd7715c9ae5` and
+guest build `e38808b7ec22` reconnected. The promoted project reimported
+with its CR-only manifest byte-for-byte intact. A cold ToolServer build
+with Finder initially in front produced `product-50d53820eb0b17a3`.
+The launch test, keyboard arithmetic, divide-by-zero recovery, Quit and
+relaunch passed.
+
+## Direct control observation on PowerPC (2026-12-25)
+
+The original guest returned 11 of 19 controls in the same calculator
+window for both frontmost and explicit process requests. Its 3,072-byte
+command result buffer reached the 512-byte reserve before the 24-control
+walk limit. Repeating with the new host and old guest confirmed the same
+truncated object reply.
+
+Host `90b5c3c47ac4` requests tuple-v1 from the guest. Guest `7006f515bffb`
+returned all 19 controls with distinct references and no truncation in
+both modes, twice, on the Wallstreet running Mac OS 9.2.2. The title,
+visibility, enabled state, value and translated rectangle of each matched
+the semantic snapshot. All eight previously omitted buttons were exercised
+through direct references. The screen showed 14 after 98 divided by 7,
+then -1.26 after multiplying by 9, changing sign and applying percent.
+All Clear returned the display to zero.
+
+The walk remains bounded. Longer titles, more windows or larger control
+lists can still produce a partial reply. Check the truncation flag before
+inferring that a control is absent. Callers omitting the preference still
+receive object rows.
 
 ## Focus during an automatic application relaunch (2026-12-24)
 

@@ -31,6 +31,7 @@
 #include "workshop_drop.h"
 #include "workshop_layout.h"
 #include "workshop_window.h"
+#include "development_runtime.h"
 #include "receive_progress.h"
 #include "update_install.h"
 #include "about_box.h"
@@ -737,6 +738,9 @@ int main(void)
            can ripen without waiting a whole loop. */
         now_continuity_dragmgr_service();
         dispatch_pending_menu_choice();
+        /* ToolServer may be serving the wire before Projects has ever
+           opened. Advance once per outer loop, before pages read status. */
+        now_development_runtime_idle();
         workshop_idle();
         /* Whether or not the Workshop is open: a file the host pushes
            arrives without anyone here having asked for it, so its
