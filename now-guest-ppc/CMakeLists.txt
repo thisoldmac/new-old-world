@@ -241,6 +241,7 @@ add_application(now-guest-ppc
     # machine, and deliberately NOT a second registry (see obsmint.h).
     src/observe/obsmint.c
     src/observe/observe.c
+    src/observe/obscontrol.c
 
     # P4, the act plane's application half. act_args.c is Toolbox-free
     # and natively tested; act_client.c is the thin Toolbox layer;

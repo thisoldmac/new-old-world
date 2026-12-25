@@ -456,7 +456,9 @@ final class AgentIntegrationActControl {
         guard let sessionID = currentSessionID() else {
             return .unavailable(.guest)
         }
-        var args: [String: CommandArg] = [:]
+        // One bounded walk, even for a dense keypad. Older guests ignore
+        // the preference and return named controls.
+        var args: [String: CommandArg] = ["controlFormat": .text("tuple-v1")]
         if let process {
             /* Numbers as NUMBERS, for the reason `winact` states above at
                length: `String(left)` sent `"left": "40"` and the classic
@@ -502,9 +504,11 @@ final class AgentIntegrationActControl {
                 let observation = try JSONDecoder().decode(
                     AgentIntegrationElementObservation.self,
                     from: try JSONEncoder().encode(tree))
+                let windows = observation.processes.flatMap(\.windows)
+                let controlCount = windows.reduce(0) { $0 + $1.controls.count }
                 audit(.info, "elements walked "
                           + "\(observation.processes.count) process(es), "
-                          + "\(observation.count) reference(s)"
+                          + "\(windows.count) window(s), \(controlCount) control(s)"
                           + (observation.truncated ? ", truncated" : ""))
                 return .completed(observation)
             } catch {

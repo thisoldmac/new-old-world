@@ -67,6 +67,38 @@ public struct AgentIntegrationElementTreeControl:
     public let min: Int
     public let max: Int
 
+    // Only the guest link uses tuple-v1. Synthesized encoding keeps
+    // the local protocol and agent-facing representation keyed.
+    public init(from decoder: Decoder) throws {
+        if var row = try? decoder.unkeyedContainer() {
+            ref = try row.decode(String.self)
+            title = try row.decode(String.self)
+            occurrence = try row.decode(Int.self)
+            visible = try row.decode(Bool.self)
+            enabled = try row.decode(Bool.self)
+            bounds = try .init(left: row.decode(Int.self), top: row.decode(Int.self),
+                               right: row.decode(Int.self), bottom: row.decode(Int.self))
+            value = try row.decode(Int.self)
+            min = try row.decode(Int.self)
+            max = try row.decode(Int.self)
+            guard row.isAtEnd else {
+                throw DecodingError.dataCorruptedError(
+                    in: row, debugDescription: "Unexpected trailing control fields")
+            }
+            return
+        }
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        ref = try fields.decode(String.self, forKey: .ref)
+        title = try fields.decode(String.self, forKey: .title)
+        occurrence = try fields.decode(Int.self, forKey: .occurrence)
+        visible = try fields.decode(Bool.self, forKey: .visible)
+        enabled = try fields.decode(Bool.self, forKey: .enabled)
+        bounds = try fields.decode(AgentIntegrationElementTreeBounds.self, forKey: .bounds)
+        value = try fields.decode(Int.self, forKey: .value)
+        min = try fields.decode(Int.self, forKey: .min)
+        max = try fields.decode(Int.self, forKey: .max)
+    }
+
     public init(ref: String, title: String, occurrence: Int,
                 visible: Bool, enabled: Bool,
                 bounds: AgentIntegrationElementTreeBounds,
@@ -192,7 +224,7 @@ public struct AgentIntegrationElementObservation:
     Codable, Equatable, Sendable {
     /// What was walked: the frontmost application, or every process.
     public let scope: String
-    /// How many elements the walk minted a reference for.
+    /// Number of process records returned by the walk.
     public let count: Int
     public let truncated: Bool
     public let live: Int
