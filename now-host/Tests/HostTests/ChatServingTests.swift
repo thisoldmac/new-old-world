@@ -772,6 +772,80 @@ final class ChatServingTests: XCTestCase {
         })
     }
 
+    func testCodexConnectRequiresApprovalToReplaceRememberedMachine() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        installChat(script: [], permissions: defaults)
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        let prior = GuestKey(machine: try XCTUnwrap(GuestID("previous-mac")), session: UUID())
+        chatService.allowLibrary(prior)
+        chatService.setAutomaticDesktop(true, for: prior)
+        var decisions: [(Bool) -> Void] = []
+        chatService.requestAccess = { _, _, previous, callback in
+            XCTAssertEqual(previous, prior.machine.slug)
+            decisions.append(callback)
+        }
+        func sidebar(_ id: Int) async throws -> [ChatRosterRow] {
+            try guest.send(.chatChats(ChatChats(id: id, navigator: "codex")))
+            return try await roster(on: guest, id: id).chats
+        }
+        func connect(_ id: Int) async throws {
+            try guest.send(.chatOpen(ChatOpen(id: id, ref: "access")))
+            let reply = try await result(on: guest, id: id)
+            XCTAssertTrue(reply.ok)
+        }
+        let busy = try await sidebar(1)
+        XCTAssertEqual(busy.first?.role, "empty")
+        try await connect(2)
+        XCTAssertTrue(decisions.isEmpty)
+        chatService.sessionClosed(key: prior)
+        let offer = try await sidebar(3)
+        XCTAssertEqual(offer.map(\.ref), ["access"])
+        XCTAssertEqual(offer.first?.label, "Connect to Codex")
+        XCTAssertTrue(decisions.isEmpty)
+        try await connect(4)
+        try await connect(5)
+        XCTAssertEqual(decisions.count, 1)
+        let waiting = try await sidebar(6)
+        XCTAssertEqual(waiting.map(\.ref), ["check"])
+        _ = try XCTUnwrap(store).createChat(title: "Saved NOW conversation")
+        try guest.send(.chatChats(ChatChats(id: 7, navigator: "now")))
+        let saved = try await roster(on: guest, id: 7)
+        XCTAssertEqual(saved.chats.map(\.label), ["Saved NOW conversation"])
+        try XCTUnwrap(decisions.last)(false)
+        XCTAssertEqual(chatService.approvedMachine, prior.machine.slug)
+        XCTAssertTrue(chatService.automaticDesktop)
+        let retry = try await sidebar(8)
+        XCTAssertEqual(retry.map(\.ref), ["access"])
+        try await connect(9)
+        try XCTUnwrap(decisions.last)(true)
+        XCTAssertEqual(chatService.handoff?.key, key)
+        XCTAssertEqual(defaults.string(forKey: "Chat.CodexApprovedMachine"), key.machine.slug)
+        XCTAssertNil(defaults.string(forKey: "Chat.CodexDesktopMachine"))
+        XCTAssertFalse(chatService.automaticDesktop)
+    }
+
+    func testCodexConnectCannotReplaceReattachedLibrary() async throws {
+        installChat(script: [])
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        let other = GuestKey(machine: try XCTUnwrap(GuestID("other-mac")), session: UUID())
+        chatService.allowLibrary(key)
+        chatService.sessionClosed(key: key)
+        var decide: ((Bool) -> Void)?
+        chatService.requestAccess = { _, _, _, callback in decide = callback }
+        chatService.requestLibrary(other, name: "Other Mac")
+        try guest.send(.chatChats(ChatChats(id: 1)))
+        _ = try await roster(on: guest, id: 1)
+        XCTAssertEqual(chatService.handoff?.key, key)
+        try XCTUnwrap(decide)(true)
+        XCTAssertEqual(chatService.approvedMachine, key.machine.slug)
+        XCTAssertEqual(chatService.handoff?.key, key)
+        XCTAssertNil(chatService.pendingAccess)
+    }
+
     func testLibraryPermissionRequiresLiveDecisionAndSurvivesRestart() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -780,7 +854,7 @@ final class ChatServingTests: XCTestCase {
         let guest = try await connectedGuest()
         let key = try XCTUnwrap(listener.guests.first?.key)
         var decide: ((Bool) -> Void)?
-        chatService.requestAccess = { _, _, callback in decide = callback }
+        chatService.requestAccess = { _, _, _, callback in decide = callback }
         func open(_ id: Int) async throws {
             try guest.send(.chatOpen(ChatOpen(id: id, ref: "access")))
             let answer = try await result(on: guest, id: id)

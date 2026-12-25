@@ -199,11 +199,20 @@ Control-9 open the corresponding rows.
 
 ### Continue a Codex thread
 
-1. Choose **Request Codex access** in Chat. Check the requesting Mac's
-   machine ID on the host and choose **Allow and Remember**. Then select
-   **Check host approval** in Chat. Connections also offers **Allow Codex
-   Access** and **Revoke Codex Access**. Use only on a trusted LAN. Traffic
-   is plaintext and machine IDs are not credentials.
+Choose **NOW Chat** above the conversation list to use saved chats and
+configured providers without granting Codex access. You can switch while
+a Codex request is waiting for approval.
+
+1. Choose **Connect to Codex** in Chat or in the host's Connections panel.
+   Check the requesting Mac's machine ID on the host and choose **Allow
+   and Remember**. If a different ID has access, **Replace and Remember**
+   moves access to the new ID and resets automatic Desktop permissions.
+   A change of network address can give the same Mac a new ID. If another
+   session is using the library, disconnect it first. Denying a request
+   keeps the previous approval. Select **Check host approval** in Chat to
+   refresh. Use **Revoke Codex Access** in Connections to remove approval.
+   Use only on a trusted LAN. Traffic is plaintext and machine IDs are
+   not credentials.
 2. Choose **Codex**. Expand **Projects** to browse by folder, or
    choose a thread under **Pinned** or **Recent**. Option-click a
    project to start a draft. A new project thread needs one usable

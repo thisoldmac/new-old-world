@@ -7,6 +7,18 @@ search:
 
 # Open issues
 
+## Codex access after an address change (2026-12-25)
+
+A PowerBook returned on a different LAN address with a new automatic
+machine ID. The old ID still held the single library grant, leaving
+the new ID without a way to request access. Connect to Codex now asks
+the host to replace an inactive grant explicitly. An attached session
+keeps its grant. The harness picker is restored when Chat reopens so
+NOW Chat remains reachable without Codex approval.
+
+The registry still treats the new address as a separate machine. Moving
+a grant on physical hardware after an address change needs verification.
+
 ## PowerPC Chat workbench (2026-12-25)
 
 **Tested in a Mac OS 9.1 emulator with scripted providers.** The Work

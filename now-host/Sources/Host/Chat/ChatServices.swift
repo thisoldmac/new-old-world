@@ -91,7 +91,7 @@ final class ChatWireService: ObservableObject {
     @Published private(set) var approvedMachine: String?
     @Published private(set) var pendingAccess: GuestKey?
     private var deniedAccess: Set<GuestKey> = []
-    var requestAccess: (@MainActor (GuestKey, String, @escaping (Bool) -> Void) -> Void)?
+    var requestAccess: (@MainActor (GuestKey, String, String?, @escaping (Bool) -> Void) -> Void)?
     private let openWorkspace: CodexWorkspace.Open
     private var opened: GuestKey? { handoff?.selection == nil ? nil : handoff?.key }
     // Only the front thread owns a wire stream. Suspended delivery never
@@ -122,14 +122,20 @@ final class ChatWireService: ObservableObject {
         }
     }
 
-    private func requestLibrary(_ key: GuestKey, name: String) {
-        guard pendingAccess == nil, approvedMachine == nil, let requestAccess else { return }
+    func requestLibrary(_ key: GuestKey, name: String) {
+        guard pendingAccess == nil, handoff == nil, approvedMachine != key.machine.slug,
+              let requestAccess else { return }
+        let previous = approvedMachine
         pendingAccess = key
-        requestAccess(key, name) { [weak self] allowed in
+        requestAccess(key, name, previous) { [weak self] allowed in
             guard let self, self.pendingAccess == key else { return }
             self.pendingAccess = nil
-            if allowed { self.allowLibrary(key) }
-            else { self.deniedAccess.insert(key) }
+            guard allowed else { self.deniedAccess.insert(key); return }
+            // The previous machine may have reattached while the sheet was open.
+            guard self.approvedMachine == previous, self.handoff == nil else { return }
+            if previous != nil { self.revoke() }
+            self.deniedAccess.remove(key)
+            self.allowLibrary(key)
         }
     }
 
@@ -1150,15 +1156,16 @@ final class ChatWireService: ObservableObject {
             return
         }
         var pinned = grant?.home ?? []
-        if approvedMachine == nil, requestAccess != nil {
+        if handoff == nil, approvedMachine != key.machine.slug, requestAccess != nil {
             let waiting = pendingAccess == key
-            let label = deniedAccess.contains(key) ? "Codex denied - Retry" : "Request Codex access..."
+            let label = deniedAccess.contains(key) ? "Retry Codex access" : "Connect to Codex"
             pinned = [ChatRosterRow(ref: waiting ? "check" : "access",
                 label: waiting ? "Check host approval..." : label, origin: "browse")]
         }
         if scope == "codex" {
             if pinned.isEmpty {
-                pinned = [ChatRosterRow(ref: "empty", label: "Codex unavailable", origin: "browse", role: "empty")]
+                let label = handoff == nil ? "Codex unavailable" : "Codex in use on another Mac"
+                pinned = [ChatRosterRow(ref: "empty", label: label, origin: "browse", role: "empty")]
             }
             asker.send(.chatRoster(ChatRoster(id: request.id, chats: pinned, more: false, navigator: "codex")))
             return

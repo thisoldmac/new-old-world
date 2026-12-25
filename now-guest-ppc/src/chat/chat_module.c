@@ -2451,6 +2451,7 @@ static void chat_show(Boolean visible)
             g_want_skills = true;
         }
         ShowControl(g_sidebar_toggle);
+        set_visible(g_harness, g_r.sidebar_visible > 0, true);
         ShowControl(g_new_btn);
         sync_workbench_controls();
         ShowControl(g_scroll);
@@ -2784,7 +2785,7 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
                           ? "Loading Codex history..." : "No messages on this page.");
         } else if (codex_sidebar()) {
             strcpy(empty, g_chat_count == 1 && !strcmp(g_chats[0].ref, "access")
-                   ? "Choose Request Codex access, then approve on the host."
+                   ? "Choose Connect to Codex or switch to NOW Chat above the list."
                    : "Open a thread or choose a project for a new chat.");
         } else if (g_model_count > 0) {
             snprintf(empty, sizeof empty, "Start a conversation on %.24s or open a saved chat.",
