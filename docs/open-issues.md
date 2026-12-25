@@ -7,6 +7,39 @@ search:
 
 # Open issues
 
+## PowerPC Chat workbench (2026-12-25)
+
+**Tested in a Mac OS 9.1 emulator with scripted providers.** The Work
+menu opens recorded activity, changes, command output and development
+setup. Discuss Selection quotes selected rows into an empty composer.
+Build, Run and Rollback prepare editable requests. Sending one uses the
+selected model and access mode. Tool availability depends on the runtime
+that owns the thread. An existing Desktop conversation can have different
+tools from the host catalog.
+
+The emulator showed a saved NOW conversation accepting a question after
+switching away and back. The Codex fixture exercised a numbered choice,
+denial and a search outside the loaded page. A scripted workspace called
+the real upload, launch and screen capture tools for two versions of a
+small cross-compiled application. Both launches matched the foreground
+process and both copies retained their data and resource fork sizes,
+type and creator. A separate staging test relaunched the previous copy.
+The compiler ran on the host outside Chat. The guest had no registered
+MPW toolchain.
+
+**Recovery limits.** Edit > Recover Draft restores a single in-memory
+buffer. Reopen the intended conversation first. A receipt records the
+outcome NOW observed, which cannot establish the state of an external
+edit. Inspect history before repeating interrupted work. Browsing while
+a saved NOW job runs keeps that job active. Losing the connection cancels
+session-bound work and clears pending decisions. Older history can lack
+patches, tool output or duration. A recorded patch does not identify
+pre-existing changes in the working tree.
+
+**Still unverified.** A live model driving the whole development cycle,
+MPW builds on a qualified guest, the new controls on physical hardware,
+and recovery from an interrupted deployment need independent runs.
+
 ## Focus during an automatic application relaunch (2026-12-24)
 
 The host panel installed build `fab79141908d` on a Wallstreet running
@@ -51,7 +84,8 @@ More in NOW Chat still controls filing of the current conversation.
 
 A Codex draft without a project gets a separate directory under
 `~/Lab/NOW/Chats` on first send. It starts without a project ID.
-Folders without one usable root remain visible but disabled. The
+For a project with multiple roots, choose a specific root in the composer.
+A project with no roots cannot start a draft. The
 picker uses the same Codex inventory as the navigator even during a
 search or with Projects closed. NOW Chat lists existing chat folders and code projects. Selecting
 an unlinked code project creates its associated chat folder on demand.

@@ -51,6 +51,13 @@ final class WorkbenchFlowTests: XCTestCase {
         let receipts = ChatReceipts(defaults: defaults)
         XCTAssertTrue(receipts.reserve("a-1", machine: "one"))
         XCTAssertFalse(ChatReceipts(defaults: defaults).reserve("a-1", machine: "one"))
+        receipts.mark("a-1", on: "one", conversation: "now/a", outcome: .unknown)
+        let restored = ChatReceipts(defaults: defaults)
+        XCTAssertEqual(restored.latest(on: "one", conversation: "now/a"), .unknown)
+        XCTAssertNil(restored.latest(on: "two", conversation: "now/a"))
+        XCTAssertNil(restored.latest(on: "one", conversation: "codex/a"))
+        restored.mark("a-1", on: "one", conversation: "now/a", outcome: .completed)
+        XCTAssertEqual(ChatReceipts(defaults: defaults).latest(on: "one", conversation: "now/a"), .completed)
         XCTAssertTrue(receipts.reserve("a-1", machine: "two"))
         XCTAssertFalse(receipts.reserve("", machine: "one"))
         for id in 1...64 { XCTAssertTrue(receipts.reserve(String(id), machine: "one")) }

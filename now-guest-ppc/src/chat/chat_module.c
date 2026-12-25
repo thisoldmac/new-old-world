@@ -1658,6 +1658,7 @@ static void chat_note(int kind, const char *reply)
             char expired[9];
             if (now_json_find_string(reply, "expiredRef", expired, sizeof expired) && !strcmp(expired, g_allow)) {
                 g_review[0] = 0;
+                g_want_lists = true;
                 chat_transcript_add(&g_transcript, kChatLineMarker, "", "Request expired.");
                 sync_workbench_controls();
                 inval(&g_r.transcript);
@@ -1669,7 +1670,9 @@ static void chat_note(int kind, const char *reply)
             g_question = now_json_find_text(reply, "question", g_review, sizeof g_review);
             if (!g_question) now_json_find_text(reply, "approval", g_review, sizeof g_review);
             if (*g_review) {
+                g_want_lists = true;
                 if (g_question && prompt_size() && !g_search) {
+                    g_uncertain = false;
                     prompt_text(g_recovery, sizeof g_recovery);
                     prompt_clear();
                     prompt_grew_or_shrank();
@@ -1779,6 +1782,7 @@ static void chat_note(int kind, const char *reply)
                 prompt_text(draft, sizeof draft);
                 if (*g_answer && !g_search && !strcmp(g_answer, draft)) prompt_clear();
                 if (!strcmp(g_decision_ref, g_allow)) g_review[0] = 0;
+                g_want_lists = true;
                 strcpy(g_status, "Response delivered");
             } else {
                 strcpy(g_status, "Response refused. Check the question or choice.");
@@ -1892,11 +1896,11 @@ static void chat_note(int kind, const char *reply)
             if (strcmp(code, "cancelled") || !g_last_failure_marker[0])
                 chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
         }
+        if (g_streaming && parsed) g_want_lists = true;
         if (in_codex() && g_streaming && parsed && ok) {
             strcpy(g_thread.role, "thread");
             /* A first turn gives a project draft its durable title. */
             want_models();
-            g_want_lists = true;
         }
         finish_turn();
         g_status[0] = '\0';
@@ -4112,7 +4116,7 @@ static void chat_idle(void)
            dimmed until somebody leaves the page and comes back. */
         g_want_skills = true;
     }
-    if (codex_sidebar() && (long)(TickCount() - g_activity_check) >= 0) {
+    if ((long)(TickCount() - g_activity_check) >= 0) {
         int i;
         g_activity_check = TickCount() + 300;
         for (i = 0; i < g_chat_count; ++i)
@@ -4143,6 +4147,7 @@ static void chat_idle(void)
             g_chat_sel = g_opening = -1;
             finish_search();
             if (prompt_size()) {
+                g_uncertain = false;
                 prompt_text(g_recovery, sizeof g_recovery);
                 prompt_clear();
             }
@@ -4234,7 +4239,7 @@ static void chat_status_text(char *out, long cap)
     }
     if (*g_recovery) {
         snprintf(out, (size_t)cap, "%s", g_uncertain
-            ? "Outcome unknown. Check history before using Edit > Recover Draft."
+            ? "Previous connection: check history before using Edit > Recover Draft."
             : "Unsent text saved. Open its chat and choose Edit > Recover Draft.");
         return;
     }
