@@ -35,8 +35,8 @@ import NOWAgentIntegration
 /// ## What the guest's reply is allowed to be turned into
 ///
 /// **`dispatched` is read off the machine's own rows, never assumed.** The
-/// guest writes a `Dispatch` row saying `dispatched` after its act plane
-/// withdrew; this side finds that row or refuses. A host that filled the
+/// guest writes a verb-specific `Dispatch` row after its act plane
+/// withdraws. This side validates that row. A host that filled the
 /// field in from its own request would be reporting a call it composed as a
 /// thing that happened — the exact defect the one-case
 /// `AgentIntegrationActDispatch` exists to make unspellable, and the one a
@@ -603,9 +603,7 @@ final class AgentIntegrationActControl {
             let rows = Self.rows(from: result, verb: verb)
             let correlation = rows["Correlation"]
             let settlement = rows["Settlement"] ?? "unknown"
-            guard let claimed = rows["Dispatch"],
-                  let dispatch = AgentIntegrationActDispatch(
-                    rawValue: claimed) else {
+            guard let dispatch = Self.dispatchClaim(verb: verb, value: rows["Dispatch"]) else {
                 /* THE LINE THIS WHOLE FILE IS BUILT AROUND. An `ok` with no
                    dispatch row is not a success: nothing on this side knows
                    that the event was handed to anything, and filling the
@@ -626,6 +624,18 @@ final class AgentIntegrationActControl {
                       correlation: correlation, settlement: settlement,
                       rows: rows)))
         }
+    }
+
+    private static func dispatchClaim(verb: String, value: String?)
+        -> AgentIntegrationActDispatch? {
+        guard let value else { return nil }
+        // ctlact reports its position verdict in Dispatch. Both verdicts
+        // imply dispatch. Only the separate Settlement row describes effect.
+        if verb == "ctlact",
+           value == "confirmed - the control moved" || value == "dispatched-but-unconfirmed" {
+            return .dispatched
+        }
+        return AgentIntegrationActDispatch(rawValue: value)
     }
 
     // MARK: - dragpress / dragmove / dragrelease

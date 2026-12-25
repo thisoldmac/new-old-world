@@ -186,6 +186,33 @@ final class AgentIntegrationActLaneTests: XCTestCase {
         XCTAssertEqual(failure.code, "now-window-act-outcome-unknown")
     }
 
+    func testControlDispatchRecognizesGuestVerdictsWithoutInventingEffect() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer { guest.connection.cancel(); listener.stop() }
+        let control = adapter(listener)
+        for (verdict, settlement) in [
+            ("dispatched-but-unconfirmed", "dispatched-but-unconfirmed"),
+            ("confirmed - the control moved", "confirmed"),
+            ("dispatched", "unknown"),
+            ("unexpected", "confirmed")
+        ] {
+            installResponder(on: guest, verb: "ctlact") { id in
+                .init(id: id, ok: true, output: ["ctlact": [
+                    ["Dispatch", verdict], ["Settlement", settlement]
+                ]], error: nil)
+            }
+            let result = await control.controlAct(.init(element: Self.element, part: 10))
+            if verdict == "unexpected" {
+                guard case .refused = result else { return XCTFail("Unknown verdict accepted") }
+            } else if case .completed(let receipt) = result {
+                XCTAssertEqual(receipt.dispatch, .dispatched)
+                XCTAssertEqual(receipt.settlement, settlement)
+            } else {
+                XCTFail("Rejected guest verdict \(verdict)")
+            }
+        }
+    }
+
     /// The same gate on the other three dispatching acts, so a fix applied
     /// to one of them cannot leave the others reporting from their own
     /// arguments.
