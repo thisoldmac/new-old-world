@@ -46,6 +46,11 @@ if [ "$#" -gt 1 ]; then
     exit 64
 fi
 
+# A full test-all run can reuse the same external SwiftPM and Xcode
+# caches as a targeted run. An explicit directory takes precedence.
+if [ "$#" -eq 0 ] && [ -n "${NOW_HOST_SCRATCH_ROOT:-}" ]; then
+    set -- "$NOW_HOST_SCRATCH_ROOT"
+fi
 keep_scratch=yes
 if [ "$#" -eq 1 ]; then
     case "$1" in
@@ -71,7 +76,7 @@ cleanup() {
     # registrations before its scratch tree goes away.
     lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
     for configuration in Debug Release; do
-        app="$scratch_root/xcode-$configuration/Build/Products/$configuration/New Old World.app"
+        app="$scratch_root/Build/Products/$configuration/New Old World.app"
         if [ -d "$app" ] && [ -x "$lsregister" ]; then
             "$lsregister" -u "$app" >/dev/null 2>&1 || true
         fi
@@ -199,7 +204,7 @@ for configuration in $configurations; do
             -project "$repo_root/now-host/NewOldWorld.xcodeproj" \
             -scheme "New Old World" \
             -configuration "$configuration" \
-            -derivedDataPath "$scratch_root/xcode-$configuration" \
+            -derivedDataPath "$scratch_root" \
             DEVELOPMENT_TEAM="$release_team" \
             build \
             > "$scratch_root/xcodebuild-$configuration.log" 2>&1
@@ -208,7 +213,7 @@ for configuration in $configurations; do
             -project "$repo_root/now-host/NewOldWorld.xcodeproj" \
             -scheme "New Old World" \
             -configuration "$configuration" \
-            -derivedDataPath "$scratch_root/xcode-$configuration" \
+            -derivedDataPath "$scratch_root" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build \
@@ -223,7 +228,7 @@ for configuration in $configurations; do
         "$repo_root/now-host" "$scratch_root/xcodebuild-$configuration.log"
     if [ "$signing" = release ]; then
         "$script_dir/verify-host-signature" \
-            "$scratch_root/xcode-$configuration/Build/Products/$configuration/New Old World.app"
+            "$scratch_root/Build/Products/$configuration/New Old World.app"
     else
         echo "==> unsigned $configuration app compiled; release signature not claimed"
     fi
