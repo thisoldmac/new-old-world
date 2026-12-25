@@ -1291,6 +1291,11 @@ static void chat_note(int kind, const char *reply)
         for (i = 0; i < n; ++i) {
             if (g_chats[g_chat_count + i].current) {
                 g_chat_sel = g_chat_count + i;
+                if (in_codex() && !strcmp(g_thread.ref, g_chats[g_chat_sel].ref)
+                    && strcmp(g_thread.label, g_chats[g_chat_sel].label)) {
+                    g_thread = g_chats[g_chat_sel];
+                    inval_status();
+                }
             }
         }
         g_chat_count += n;
@@ -1545,7 +1550,11 @@ static void chat_note(int kind, const char *reply)
             }
             chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
         }
-        if (in_codex() && g_streaming && parsed && ok) want_models();
+        if (in_codex() && g_streaming && parsed && ok) {
+            /* A first turn gives a project draft its durable title. */
+            want_models();
+            g_want_lists = true;
+        }
         finish_turn();
         g_status[0] = '\0';
         inval_status();

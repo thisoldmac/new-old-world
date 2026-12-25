@@ -83,47 +83,7 @@ final class ChatWireService: ObservableObject {
     @Published private(set) var pendingAccess: GuestKey?
     private var deniedAccess: Set<GuestKey> = []
     var requestAccess: (@MainActor (GuestKey, String, @escaping (Bool) -> Void) -> Void)?
-    struct WorkspaceStream {
-        let events: AsyncThrowingStream<ChatStreamEvent, Error>
-        let stop: @Sendable () async -> Void
-        var created: CodexTarget? = nil
-    }
-    typealias OpenWorkspace = @MainActor (CodexAppServerClient, CodexTarget, String, String?, String?, CodexMode, CodexReview, ChatToolSession) async throws -> WorkspaceStream
-    private let openWorkspace: OpenWorkspace
-
-    private static func resumeWorkspace(reader: CodexAppServerClient, target: CodexTarget,
-                                        prompt: String, model: String?, effort: String?, mode: CodexMode, review: CodexReview,
-                                        tools: ChatToolSession) async throws -> WorkspaceStream {
-        if target.newProject == nil {
-            guard try await reader.lookup(target.id) == target else { throw CodexTarget.unavailable }
-        } else {
-            var directory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: target.cwd, isDirectory: &directory),
-                  directory.boolValue,
-                  URL(fileURLWithPath: target.cwd).resolvingSymlinksInPath().path != "/" else {
-                throw CodexNotSubmitted(reason: "Project folder unavailable")
-            }
-        }
-        let client = try await reader.workspaceClient(target, mode: mode, review: review)
-        do {
-            try Task.checkCancellation()
-            let ready = try await client.prepareWorkspace(target, selectedModel: model, effort: effort, tools: tools)
-            let stream = try await client.runWorkspaceTurn(ready, prompt: prompt, effort: effort, tools: tools)
-            return WorkspaceStream(events: stream, stop: { await client.stopServer() },
-                                   created: target.newProject == nil ? nil : ready)
-        } catch is CodexWriterBusy {
-            await client.stopServer()
-            guard await review.ask("Use Desktop model and permissions instead?") else {
-                throw CodexNotSubmitted()
-            }
-            try Task.checkCancellation()
-            guard try await reader.lookup(target.id) == target else { throw CodexNotSubmitted() }
-            return WorkspaceStream(events: await reader.ownerStream(target, prompt: prompt), stop: {})
-        } catch {
-            await client.stopServer()
-            throw error
-        }
-    }
+    private let openWorkspace: CodexWorkspace.Open
     private var opened: GuestKey? { handoff?.selection == nil ? nil : handoff?.key }
     // Only the front thread owns a wire stream. Suspended delivery never
     // suspends inference or redirects its output into another transcript.
@@ -220,8 +180,11 @@ final class ChatWireService: ObservableObject {
                         self.handle(event, key: key, on: asker)
                     }
                 }
-                let workspace = try await openWorkspace(reader, target, request.prompt, model, effort, mode, review, tools)
-                created = workspace.created
+                let input = AgentTurnInput(prompt: request.prompt, model: model, effort: effort, tools: tools)
+                let workspace = try await openWorkspace(reader, target, input, mode, review)
+                if let id = workspace.createdThreadID {
+                    created = CodexTarget(id: id, cwd: target.cwd)
+                }
                 defer { Task { await workspace.stop() } }
                 let stream = workspace.events
                 for try await event in stream {
@@ -389,7 +352,7 @@ final class ChatWireService: ObservableObject {
         runtimeRegistry suppliedRuntimeRegistry:
             ChatSessionRuntimeRegistry? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
-        openWorkspace: OpenWorkspace? = nil,
+        openWorkspace: CodexWorkspace.Open? = nil,
         permissions: UserDefaults? = nil,
         reader: CodexAppServerClient = CodexAppServerClient(projectsEnabled: true),
         mintLinkedProject: ((String, ProjectHome, String?) async
@@ -407,7 +370,7 @@ final class ChatWireService: ObservableObject {
             ChatSessionRuntimeRegistry(store: $0, defaults: .standard)
         }
         self.heartbeatInterval = heartbeatInterval
-        self.openWorkspace = openWorkspace ?? Self.resumeWorkspace
+        self.openWorkspace = openWorkspace ?? CodexWorkspace.open
         self.mintLinkedProject = mintLinkedProject
     }
 
@@ -652,7 +615,7 @@ final class ChatWireService: ObservableObject {
                 project: project
             ) { [weak self, weak asker] event in
                 Task { @MainActor [weak self, weak asker] in
-                    guard let self, let asker else { return }
+                    guard let self, let asker, self.active[key]?.requestID == id else { return }
                     self.handle(event, key: key, on: asker)
                 }
             }
@@ -1336,8 +1299,12 @@ final class ChatWireService: ObservableObject {
             status(isError ? "\(name) failed" : "", call: ref,
                    phase: isError ? .failed : .completed,
                    verb: "Using \(name)",
-                   outcome: isError ? text : nil, key: key, on: asker)
+                   outcome: isError ? text : Self.toolLabel(name), key: key, on: asker)
         case .skillLoaded(let name):
+            if opened == key {
+                status("Loaded skill \(name)", key: key, on: asker)
+                return
+            }
             try? runtime?.loadSkill(name)
             /* Recorded so the NEXT turn's system prompt carries the
                body; this turn already read it as the tool result. */
@@ -1414,6 +1381,14 @@ final class ChatWireService: ObservableObject {
             outcome: outcome.map {
                 String(CloudText.displayable($0).prefix(96))
             })))
+    }
+
+    // Keep visible activity useful on a small screen. Raw tool results
+    // (often an entire process table or image) belong to the agent.
+    static func toolLabel(_ name: String) -> String {
+        let title = name.hasPrefix("now_") ? String(name.dropFirst(4)) : name
+        let words = title.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     private func remember(_ line: String, key: GuestKey) {

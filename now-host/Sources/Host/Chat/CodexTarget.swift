@@ -12,6 +12,19 @@ struct CodexTarget: Equatable, Sendable {
         lhs.id == rhs.id && lhs.cwd == rhs.cwd && lhs.newProject == rhs.newProject
     }
 
+    // thread/list and thread/read can use different spellings of the same
+    // directory (notably /var and /private/var). Only resolve aliases at
+    // the app-server boundary. UI equality must stay cheap and stable.
+    func matchesDirectory(_ path: String?) -> Bool {
+        guard let path, path.hasPrefix("/"), cwd.hasPrefix("/") else { return false }
+        if path == cwd { return true }
+        guard let left = realpath(path, nil) else { return false }
+        defer { free(left) }
+        guard let right = realpath(cwd, nil) else { return false }
+        defer { free(right) }
+        return strcmp(left, right) == 0
+    }
+
     static func displayTitle(_ thread: [String: Any]) -> String? {
         for field in ["name", "preview"] {
             if let text = thread[field] as? String,
@@ -121,7 +134,7 @@ struct CodexThreadSettings: Sendable {
 extension CodexAppServerClient {
     func settings(_ target: CodexTarget) async throws -> CodexThreadSettings? {
         let thread = try await metadata(target.id)
-        guard thread["cwd"] as? String == target.cwd,
+        guard target.matchesDirectory(thread["cwd"] as? String),
               let model = thread["model"] as? String else { return nil }
         return CodexThreadSettings(model: model, effort: thread["reasoningEffort"] as? String,
                                    desktop: CodexThreadSettings.writerPresent(target.id))
@@ -141,6 +154,13 @@ extension CodexAppServerClient {
         guard let cwd = thread["cwd"] as? String,
               cwd.hasPrefix("/"), cwd != "/" else { throw CodexTarget.unavailable }
         return CodexTarget(id: id, cwd: cwd, title: CodexTarget.displayTitle(thread))
+    }
+
+    func validateWorkspace(_ target: CodexTarget) async throws {
+        let current = try await lookup(target.id)
+        guard target.matchesDirectory(current.cwd) else {
+            throw CodexNotSubmitted(reason: "Workspace changed. Reopen the thread.")
+        }
     }
 
     func recentHistory(_ target: CodexTarget) async throws -> [ChatTranscriptRow] {
@@ -207,7 +227,7 @@ extension CodexAppServerClient {
         guard let thread = result["thread"] as? [String: Any],
               let id = thread["id"] as? String, !id.isEmpty,
               target.newProject == nil ? id == target.id : thread["projectId"] as? String == target.newProject,
-              result["cwd"] as? String == target.cwd,
+              target.matchesDirectory(result["cwd"] as? String),
               result["approvalPolicy"] as? String == mode.policy,
               result["approvalsReviewer"] as? String == mode.reviewer,
               let sandbox = result["sandbox"] as? [String: Any],

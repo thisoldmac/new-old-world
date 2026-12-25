@@ -102,9 +102,17 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   builds are tested; the Open Transport listener remains runtime-unverified.
   Optional model weights are not distributed.
 - Development is PowerPC-only. The host-owned MPW build/run loop is metal-verified; guest-home promotion, typed tests, positive CodeKitten handoff receipts, semantic settlement, and authenticated HTTP MCP loops are tested or emulator-verified but have not been repeated together on metal. MPW is an optional onboarding dependency on CarbonLib's terms — one checksum-pinned download the host fetches and builds into a personalized setup image, never into a release output; the guest qualifies whatever a person registers, and it must be the copy on the hard disk rather than the mounted image.
+- **New NOW Chat** keeps the conversation in NOW. Selecting Codex here
+  gives the model NOW's guest tools and bundled skills. Chat and Plan
+  offer read-only operations. Build also offers actions subject to the
+  existing NOW permissions. This mode uses an isolated Codex turn with
+  no host workspace shell.
 - **Codex library** remembers approval for one PowerPC by machine ID.
-  Browse non-archived threads or open a Codex project in Chat. Resume
-  work in the original workspace, outside NOW's tool audit. Ask routes
+  In Chat, choose Codex projects, a single-root project, then New Codex
+  thread. The first prompt starts a durable thread with native workspace
+  commands and NOW tools bound to the requesting guest. Older threads
+  keep the tools they started with. NOW audits its own operations.
+  Codex governs local commands and file edits. Ask routes
   approval requests to the guest. Auto uses Codex review. Bypass allows
   full host and network access. When another Codex window owns the
   thread, you can approve sending through its queue with that window's

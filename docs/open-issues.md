@@ -7,6 +7,21 @@ search:
 
 # Open issues
 
+## Guest-initiated tool use (2026-12-24)
+
+A PowerPC emulator running Mac OS 9.1 exercised both paths with a live
+Codex runtime. An ordinary NOW chat inspected processes and the front
+window. A new Codex project thread used the guest process count in a
+workspace file, checked it with a shell command and repeated the check
+in a second turn. The audit, files and Codex history agreed. The second
+turn initially refused the same directory under its /private/var alias.
+
+New project threads require one workspace root. Existing threads do
+not gain a new tool catalog on resume. Desktop-owned turns retain the
+queue limitations below. Cross-harness approval UI, structured agent
+questions, disconnect recovery and physical hardware remain unverified
+or incomplete. None of these tests certify deployment to a PowerBook.
+
 ## Desktop Remote Control (2026-12-24)
 
 The opt-in host test `CodexRemoteControlTests` received a controller

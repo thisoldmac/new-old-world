@@ -13,6 +13,22 @@ final class CodexHandoffTests: XCTestCase {
         XCTAssertEqual(ChatRuntimeLocator.codex(applications: root) { fallback }, cli)
     }
 
+    func testSettingsAcceptTheSameProjectViaItsFilesystemAlias() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("source")
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let response = ["thread": ["id": "one", "cwd": alias.path, "model": "test"]]
+        let transport = ScriptedCodexTransport(responses: ["thread/read": [response, response]])
+        let reader = CodexAppServerClient(transport: transport)
+        let settings = try await reader.settings(CodexTarget(id: "one", cwd: folder.path))
+        XCTAssertEqual(settings?.model, "test")
+        let other = try await reader.settings(CodexTarget(id: "one", cwd: root.path))
+        XCTAssertNil(other)
+    }
+
     func testResumeRefusesNetworkOrAnotherWorkspaceBeforeStarting() async throws {
         for (cwd, network) in [("/other", false), ("/fixture", true)] {
             let transport = ScriptedCodexTransport(responses: [

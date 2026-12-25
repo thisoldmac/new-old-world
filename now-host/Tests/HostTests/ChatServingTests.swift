@@ -58,7 +58,7 @@ final class ChatServingTests: XCTestCase {
         saved: Bool = true,
         permissions: UserDefaults? = nil,
         reader: CodexAppServerClient = CodexAppServerClient(projectsEnabled: true),
-        openWorkspace: ChatWireService.OpenWorkspace? = nil,
+        openWorkspace: CodexWorkspace.Open? = nil,
         heartbeatInterval: TimeInterval = ChatWireService.heartbeat,
         providers: [ChatCatalogProvider] = [
             ChatCatalogProvider(
@@ -646,10 +646,10 @@ final class ChatServingTests: XCTestCase {
         let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
         let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
         defer { output.finish() }
-        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, _, model, effort, mode, _, _ in
+        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, selected, input, mode, _ in
             XCTAssertEqual(selected, target)
-            XCTAssertEqual(model, "chosen")
-            XCTAssertEqual(effort, "high")
+            XCTAssertEqual(input.model, "chosen")
+            XCTAssertEqual(input.effort, "high")
             XCTAssertEqual(mode, .auto)
             return .init(events: stream, stop: {})
         }, models: ["codex": [ChatModel(providerID: "codex", modelID: "chosen", displayName: "Chosen")]])
@@ -732,6 +732,47 @@ final class ChatServingTests: XCTestCase {
         chatService.revoke()
         installChat(script: [], permissions: defaults)
         XCTAssertNil(chatService.approvedMachine)
+    }
+
+    func testProjectDraftCreatesOnlyOnSendAndContinuesWithSameGuestRef() async throws {
+        let transport = ScriptedCodexTransport(responses: [
+            "project/list": [["data": [["id": "p", "name": "Kit", "roots": [["path": "/kit"]]]]]],
+            "thread/list": [["data": []], ["data": []]],
+        ])
+        let reader = CodexAppServerClient(transport: transport, projectsEnabled: true)
+        var calls = [CodexTarget]()
+        installChat(script: [], reader: reader, openWorkspace: { _, selected, input, _, _ in
+            calls.append(selected)
+            XCTAssertTrue(input.tools.descriptors.contains { $0.name == "now_list_processes" })
+            let stream = AsyncThrowingStream<ChatStreamEvent, Error> { sink in
+                sink.yield(.textDelta("Done"))
+                sink.yield(.finished(.endTurn))
+                sink.finish()
+            }
+            return .init(events: stream, stop: {}, createdThreadID: selected.newProject == nil ? nil : "durable")
+        })
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        chatService.allowLibrary(key)
+        let library = try XCTUnwrap(chatService.handoff)
+        try await library.navigate("projects", reader: reader)
+        let kit = try XCTUnwrap(library.listing?.first { $0.label == "Kit" })
+        try await library.navigate(kit.ref, reader: reader)
+        let draft = try XCTUnwrap(library.listing?.first { $0.origin == "codex" })
+        try guest.send(.chatOpen(ChatOpen(id: 1, ref: draft.ref)))
+        let opened = try await result(on: guest, id: 1)
+        XCTAssertTrue(opened.ok)
+        XCTAssertTrue(calls.isEmpty)
+        for id in 2...3 {
+            try guest.send(.chatSend(ChatSend(id: id, ref: draft.ref, mode: "build", prompt: "Count")))
+            let answer = try await result(on: guest, id: id)
+            XCTAssertTrue(answer.ok)
+        }
+        XCTAssertEqual(calls.map(\.newProject), ["p", nil])
+        XCTAssertEqual(calls.last?.id, "durable")
+        XCTAssertEqual(library.resolve(draft.ref)?.id, "durable")
+        XCTAssertEqual(library.listing?.first { $0.ref == draft.ref }?.label, "Count")
+        await reader.stopServer()
     }
 
     func testProjectCombinesNativeMembershipAndLegacyWorkspace() async throws {
