@@ -135,6 +135,78 @@ final class CodexHandoffTests: XCTestCase {
         await client.stopServer()
     }
 
+    func testOwnerProgressPrecedesFinalAndDoesNotReplayPollingSnapshots() async throws {
+        let items: [[String: Any]] = [
+            ["type": "userMessage", "clientId": "mine"],
+            ["id": "r", "type": "reasoning", "text": "private"],
+            ["id": "c", "type": "agentMessage", "phase": "commentary", "text": "Checking files"],
+            ["id": "a", "type": "commandExecution", "status": "completed", "exitCode": 0,
+             "command": "private", "aggregatedOutput": "private"],
+            ["id": "b", "type": "mcpToolCall", "status": "completed", "tool": "now_list_processes"]
+        ]
+        let final = ["id": "f", "type": "agentMessage", "phase": "final_answer", "text": "Done"]
+        let transport = ScriptedCodexTransport(responses: [
+            "thread/queue/add": [["queuedSubmission": ["id": "q", "clientUserMessageId": "mine"]]],
+            "thread/queue/list": [["data": []]],
+            "thread/turns/list": [
+                ["data": [["status": "interrupted", "items": items]]],
+                ["data": [["status": "completed", "items": items + [final]]]]
+            ]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let stream = await client.ownerStream(CodexTarget(id: "one", cwd: "/fixture"),
+                                              prompt: "check", clientID: "mine")
+        var steps: [String] = []
+        for try await event in stream {
+            switch event {
+            case .textDelta(let text): steps.append(text)
+            case .workSummary(let line, let failed):
+                XCTAssertFalse(failed)
+                steps.append(line)
+            case .activity(let line):
+                XCTAssertFalse(line.contains("private"))
+                if line == "Thinking..." { steps.append(line) }
+            case .finished: break
+            }
+        }
+        XCTAssertEqual(steps, ["Thinking...", "Checking files\n", "Local command - exit 0",
+                               "List processes", "Done"])
+        let polls = transport.snapshot().filter { $0["method"] as? String == "thread/turns/list" }
+        XCTAssertEqual(polls.compactMap { ($0["params"] as? [String: Any])?["itemsView"] as? String },
+                       ["full", "full"])
+        await client.stopServer()
+    }
+
+    func testOwnerUsesSummaryWhenADifferentTurnIsNewest() async throws {
+        func page(_ client: String) -> [String: Any] {
+            ["data": [["status": "completed", "items": [
+                ["type": "userMessage", "clientId": client],
+                ["id": "a", "type": "agentMessage", "phase": "commentary", "text": "other activity"],
+                ["type": "agentMessage", "phase": "final_answer", "text": client]
+            ]]]]
+        }
+        let transport = ScriptedCodexTransport(responses: [
+            "thread/queue/add": [["queuedSubmission": ["id": "q", "clientUserMessageId": "mine"]]],
+            "thread/queue/list": [["data": []]],
+            "thread/turns/list": [page("other"), ["data": [["status": "completed", "items": [
+                ["type": "userMessage", "clientId": "mine"],
+                ["type": "agentMessage", "phase": "final_answer", "text": "mine"]
+            ]]]]]
+        ])
+        let client = CodexAppServerClient(transport: transport)
+        let stream = await client.ownerStream(CodexTarget(id: "one", cwd: "/fixture"),
+                                              prompt: "check", clientID: "mine")
+        var text = ""
+        for try await event in stream {
+            if case .textDelta(let delta) = event { text += delta }
+        }
+        XCTAssertEqual(text, "mine")
+        let polls = transport.snapshot().filter { $0["method"] as? String == "thread/turns/list" }
+        XCTAssertEqual(polls.compactMap { ($0["params"] as? [String: Any])?["itemsView"] as? String },
+                       ["full", "summary"])
+        await client.stopServer()
+    }
+
     func testOwnerReplyMatchesOnlyOurClientMessage() throws {
         func turn(_ client: String, _ text: String) -> [String: Any] {
             ["status": "completed", "items": [

@@ -8,11 +8,12 @@ struct CodexNotSubmitted: Error {
 }
 
 extension CodexAppServerClient {
-    func ownerStream(_ target: CodexTarget, prompt: String) -> AsyncThrowingStream<ChatStreamEvent, Error> {
+    func ownerStream(_ target: CodexTarget, prompt: String,
+                     clientID: String = UUID().uuidString.lowercased()) -> AsyncThrowingStream<ChatStreamEvent, Error> {
         AsyncThrowingStream { sink in
             let task = Task {
                 do {
-                    try await self.submitToOwner(target, prompt: prompt, sink: sink)
+                    try await self.submitToOwner(target, prompt: prompt, clientID: clientID, sink: sink)
                     sink.yield(.finished(.endTurn))
                     sink.finish()
                 } catch {
@@ -23,9 +24,8 @@ extension CodexAppServerClient {
         }
     }
 
-    private func submitToOwner(_ target: CodexTarget, prompt: String,
+    private func submitToOwner(_ target: CodexTarget, prompt: String, clientID: String,
                                sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
-        let clientID = UUID().uuidString.lowercased()
         try Task.checkCancellation()
         // Even on Stop, collect the receipt so cleanup can address only
         // this submission. Never resend a request with an unknown outcome.
@@ -40,6 +40,8 @@ extension CodexAppServerClient {
               let submission = queued["id"] as? String else { throw CodexTarget.unavailable }
         sink.yield(.activity("Queued in Codex. Approvals appear on the host."))
         var accepted = false
+        var detailed = true
+        var progress = OwnerProgress()
         do {
             let deadline = ContinuousClock.now.advanced(by: .seconds(600))
             while ContinuousClock.now < deadline {
@@ -55,10 +57,23 @@ extension CodexAppServerClient {
                 }
                 if !accepted {
                     accepted = true
-                    sink.yield(.activity("In Codex. Stop here ends monitoring."))
+                    sink.yield(.activity("Working in Codex. Stop here ends monitoring."))
                 }
-                let history = try await historyData(target, cursor: nil)
-                if let match = try Self.ownerTurn(history, clientID: clientID) {
+                var match: OwnerTurn?
+                if detailed {
+                    do {
+                        match = try Self.ownerTurn(await latestOwnerHistory(target.id), clientID: clientID)
+                    } catch {
+                        try Task.checkCancellation()
+                        detailed = false
+                    }
+                }
+                // A newer Desktop turn may already be ahead of ours.
+                if match == nil {
+                    match = try Self.ownerTurn(await historyData(target, cursor: nil), clientID: clientID)
+                }
+                if let match {
+                    for event in progress.consume(match.items) { sink.yield(event) }
                     if match.status == "completed" {
                         guard !match.text.isEmpty else { break }
                         sink.yield(.textDelta(match.text))
@@ -89,7 +104,13 @@ extension CodexAppServerClient {
         }.value
     }
 
-    static func ownerTurn(_ data: Data, clientID: String) throws -> (status: String, text: String)? {
+    struct OwnerTurn {
+        let status: String
+        let text: String
+        let items: [[String: Any]]
+    }
+
+    static func ownerTurn(_ data: Data, clientID: String) throws -> OwnerTurn? {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]] else {
             throw CodexTarget.unavailable
         }
@@ -103,8 +124,46 @@ extension CodexAppServerClient {
                       item["phase"] as? String == "final_answer" else { return nil }
                 return item["text"] as? String
             }.joined(separator: "\n")
-            return (status, text)
+            return OwnerTurn(status: status, text: text, items: items)
         }
         return nil
+    }
+}
+
+// The reader sees repeated snapshots of a persisted turn, not live deltas.
+// A tool may first appear as running and then finish under the same ID.
+private struct OwnerProgress {
+    private var started = Set<String>()
+    private var finished = Set<String>()
+
+    mutating func consume(_ items: [[String: Any]]) -> [ChatStreamEvent] {
+        var events: [ChatStreamEvent] = []
+        for item in items {
+            guard let id = item["id"] as? String, !id.isEmpty, !finished.contains(id),
+                  let type = item["type"] as? String else { continue }
+            if item["status"] as? String == "inProgress" {
+                if started.insert(id).inserted { events.append(.activity("Running a tool...")) }
+                continue
+            }
+            finished.insert(id)
+            switch type {
+            case "reasoning":
+                events.append(.activity("Thinking..."))
+            case "agentMessage":
+                if item["phase"] as? String == "commentary",
+                   let text = item["text"] as? String, !text.isEmpty {
+                    events.append(.textDelta(text + "\n"))
+                }
+            case "dynamicToolCall", "mcpToolCall":
+                let name = ChatToolSession.toolLabel(item["tool"] as? String ?? "Tool")
+                let failed = item["status"] as? String == "failed" || item["success"] as? Bool == false
+                events.append(.workSummary(String(name.prefix(90)), failed: failed))
+            default:
+                if let summary = CodexAppServerClient.workSummary(item) {
+                    events.append(.workSummary(summary.text, failed: summary.failed))
+                }
+            }
+        }
+        return events
     }
 }

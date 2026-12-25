@@ -157,8 +157,19 @@ actor CodexAppServerClient {
         return try await rawRequest(method: method, params: params, timeout: 20)
     }
 
+    // A full turn can exceed the transport line limit. Abandon only this
+    // optional read so the summary and other clients can still use the server.
+    func latestOwnerHistory(_ id: String) async throws -> Data {
+        try await ensureStarted()
+        return try await rawRequest(method: "thread/turns/list", params: [
+            "threadId": id, "limit": 1, "sortDirection": "desc",
+            "itemsView": "full", "deferImages": true
+        ], timeout: 3, optionalRead: true)
+    }
+
     private func rawRequest(
-        method: String, params: [String: Any], timeout: TimeInterval
+        method: String, params: [String: Any], timeout: TimeInterval,
+        optionalRead: Bool = false
     ) async throws -> Data {
         let id = nextID
         nextID += 1
@@ -171,7 +182,8 @@ actor CodexAppServerClient {
                     try? await Task.sleep(nanoseconds:
                         UInt64(timeout * 1_000_000_000))
                     guard !Task.isCancelled else { return }
-                    await self?.requestTimedOut(id)
+                    if optionalRead { await self?.cancelRequest(id) }
+                    else { await self?.requestTimedOut(id) }
                 }
                 pending[id] = PendingRequest(method: method,
                     continuation: continuation, timeout: timeoutTask)
@@ -326,6 +338,9 @@ actor CodexAppServerClient {
         case "item/started", "item/completed":
             let item = params["item"] as? [String: Any]
             let type = item?["type"] as? String ?? ""
+            if method == "item/started", type == "reasoning" {
+                active.continuation.yield(.activity("Thinking..."))
+            }
             var allowed = ["agentMessage", "reasoning", "userMessage"]
             if active.session != nil { allowed.append("dynamicToolCall") }
             if active.temporaryDirectory == nil {

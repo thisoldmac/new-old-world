@@ -54,7 +54,11 @@ reply by client message ID. A live disposable thread exercised denial
 and delivery through the Desktop app-server binary. The PowerPC emulator
 sent a model ref and Ask, then restored the draft after denial. Desktop
 owns approvals and cancellation after pickup. Monitoring is bounded to
-ten minutes and the latest six turns. Live cross-device streaming of
+ten minutes and the latest six turns. The latest turn now supplies
+persisted commentary, a thinking indicator and tool summaries. Snapshot
+polling can lag behind Desktop. If the detailed read fails or the turn
+moves off the top, only the summary reply is available. The PowerBook
+display of these updates still needs verification. Live cross-device streaming of
 individual Desktop deltas and interruption of its active turn remain
 unsupported. A no-traffic disconnect accompanied by packet loss remains
 unattributed. No Open Transport changes were made here.

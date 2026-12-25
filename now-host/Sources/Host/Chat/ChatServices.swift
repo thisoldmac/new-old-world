@@ -1299,7 +1299,7 @@ final class ChatWireService: ObservableObject {
             status(isError ? "\(name) failed" : "", call: ref,
                    phase: isError ? .failed : .completed,
                    verb: "Using \(name)",
-                   outcome: isError ? text : Self.toolLabel(name), key: key, on: asker)
+                   outcome: isError ? text : ChatToolSession.toolLabel(name), key: key, on: asker)
         case .skillLoaded(let name):
             if opened == key {
                 status("Loaded skill \(name)", key: key, on: asker)
@@ -1381,14 +1381,6 @@ final class ChatWireService: ObservableObject {
             outcome: outcome.map {
                 String(CloudText.displayable($0).prefix(96))
             })))
-    }
-
-    // Keep visible activity useful on a small screen. Raw tool results
-    // (often an entire process table or image) belong to the agent.
-    static func toolLabel(_ name: String) -> String {
-        let title = name.hasPrefix("now_") ? String(name.dropFirst(4)) : name
-        let words = title.replacingOccurrences(of: "_", with: " ")
-        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     private func remember(_ line: String, key: GuestKey) {

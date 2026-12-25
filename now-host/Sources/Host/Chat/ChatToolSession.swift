@@ -16,6 +16,14 @@ struct ChatToolSession: Sendable {
         self.execute = execute
     }
 
+    // Keep visible activity useful on a small screen. Raw tool results
+    // (often an entire process table or image) belong to the agent.
+    static func toolLabel(_ name: String) -> String {
+        let title = name.hasPrefix("now_") ? String(name.dropFirst(4)) : name
+        let words = title.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
     func respond(to call: ChatToolCall) async -> ChatContent {
         events(.toolStarted(callID: call.id, name: call.name, argumentsJSON: call.argumentsJSON))
         let result: ChatContent
