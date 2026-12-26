@@ -3811,7 +3811,7 @@ components:
           description: >
             Guest can present a non-secret question during this turn, answer once
             via chat.open, or skip. Omit to disable the NOW Chat question tool.
-            A pending request expires after five minutes or on disconnect.
+            A pending request expires after five minutes. Rejoining issues fresh decision refs.
         submission:
           type: string
           maxLength: 64
@@ -4093,7 +4093,8 @@ components:
         runningID:
           type: integer
           description: >
-            Original send id on reattaching an active Codex thread.
+            Original send id on reattaching a Codex or saved NOW Chat turn.
+            Reserve this id before allocating further request ids on a new connection.
             Optional rows are a bounded snapshot preceding nextSeq.
         nextSeq:
           type: integer
@@ -4261,15 +4262,18 @@ components:
           description: >
             The guest supports switching away from an active Codex or saved NOW Chat task.
             Only a successful conversation switch detaches the old stream.
-            Directory navigation keeps it attached. A task remains bound
-            to this grant and ends on cancellation, disconnect or revocation.
+            Directory navigation keeps it attached. Guest exit or link loss
+            detaches delivery without cancelling Codex or saved NOW Chat tasks. On the same
+            running host the approved machine can reopen the thread with
+            fresh refs and resume the original turn. Explicit cancellation
+            and revocation still stop host-owned work.
         ref:
           type: string
           maxLength: 8
           description: >
             A roster ref or a one-use allowRef or denyRef from chat.status.
-            Decisions answer only the requesting session and foreground
-            turn, without selecting a conversation.
+            Decisions answer only the attached session and foreground turn.
+            Reconnection invalidates old decision refs without renewing the deadline.
             Unknown or stale refs are answered chat.result
             ok:false unknown-model — the catalog rule, one refusal
             vocabulary for every stale ref in this family.

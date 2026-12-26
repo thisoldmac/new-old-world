@@ -7,6 +7,14 @@ search:
 
 # Open issues
 
+## Guest exit during Chat turns (2026-12-26)
+
+Loopback tests cover offline Codex completion, rejoining the first turn
+of a new thread, replacing pending approval references and stopping
+a rejoined NOW Chat provider. In-flight execution requires a running
+host. A guest-only tool may fail while disconnected. Verification on
+a physical PowerBook remains open.
+
 ## PowerPC Chat inline requests (2026-12-26)
 
 **Tested in Mac OS 9.1 QEMU with a scripted provider.** The guest

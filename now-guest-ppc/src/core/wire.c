@@ -3980,6 +3980,9 @@ static void chat_result_answer(const char *reply)
         if (!g_open_directory && now_json_find_bool(reply, "ok", 0)) {
             g_chat.pending = running >= 0;
             if (g_chat.pending) {
+                /* After a relaunch our counter can be below the old turn.
+                   A colliding approval ACK would end the stream. */
+                if (running > g.offer_seq) g.offer_seq = running;
                 g_chat.id = running;
                 g_chat.next_seq = now_json_find_int(reply, "nextSeq", 0);
                 g_chat.quiet_deadline = TickCount() + kChatQuietTimeoutTicks;

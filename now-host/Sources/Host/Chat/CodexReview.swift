@@ -74,6 +74,14 @@ final class CodexReview {
         }
     }
 
+    /// Rejoining presents fresh one-use references without restarting
+    /// the original timeout or treating a connection as consent.
+    func renewReferences() {
+        guard pending != nil else { return }
+        pending?.allowRef = (question == nil ? "a" : "q") + UUID().uuidString.prefix(7)
+        pending?.denyRef = "d" + UUID().uuidString.prefix(7)
+    }
+
     func present() { if let pending { deliver(pending) } }
 
     func answer(_ ref: String, text: String? = nil) -> Bool {

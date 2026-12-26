@@ -473,6 +473,28 @@ final class ChatServingTests: XCTestCase {
         XCTAssertEqual(provider.requests.count, 2)
     }
 
+    func testNOWRejoinsAfterExitAndStopsOriginalProvider() async throws {
+        installChat(script: [], hangsWhenDry: true)
+        let first = try await connectedGuest()
+        let ref = try await mintedRef(on: first)
+        try first.send(.chatSend(ChatSend(id: 71, ref: ref, prompt: "Run a build")))
+        try await waitUntil("provider began") { self.provider.requests.count == 1 }
+        first.connection.cancel()
+        try await waitUntil("guest exited") { self.listener.activeKey == nil }
+        let second = try await connectedGuest()
+        try second.send(.chatChats(ChatChats(id: 72, navigator: "now")))
+        let list = try await roster(on: second, id: 72)
+        let running = try XCTUnwrap(list.chats.first { $0.activity == "running" })
+        try second.send(.chatOpen(ChatOpen(id: 74, ref: running.ref, background: true)))
+        let joined = try await result(on: second, id: 74)
+        XCTAssertEqual(joined.runningID, 71)
+        XCTAssertTrue(joined.rows?.contains { $0.text == "Run a build" } == true)
+        try second.send(.chatCancel(ChatCancel(id: 71)))
+        let stopped = try await result(on: second, id: 71)
+        XCTAssertEqual(stopped.code, "cancelled")
+        XCTAssertEqual(provider.requests.count, 1)
+    }
+
     func testBrowseAndRejoinRunningNOWChat() async throws {
         installChat(script: [], hangsWhenDry: true)
         let other = try XCTUnwrap(store).createChat(title: "Another chat")
@@ -716,6 +738,98 @@ final class ChatServingTests: XCTestCase {
         XCTAssertEqual(refusal.code, "provider-error")
         XCTAssertEqual(refusal.notSubmitted, true)
         XCTAssertEqual(refusal.message, "Not sent. Check the workspace.")
+    }
+
+    func testCodexCompletesWhileGuestIsGone() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let thread = CodexTarget(id: UUID().uuidString, cwd: "/kit")
+        let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
+        defer { output.finish() }
+        installChat(script: [], permissions: defaults, openWorkspace: { _, _, _, _, _ in
+            .init(events: stream, stop: {})
+        })
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.activeKey)
+        chatService.allowLibrary(key)
+        let ref = try XCTUnwrap(chatService.handoff).register(thread)
+        try guest.send(.chatOpen(ChatOpen(id: 1, ref: ref, background: true)))
+        _ = try await result(on: guest, id: 1)
+        try guest.send(.chatSend(ChatSend(submission: "stay-1", id: 2, ref: ref, mode: "build", prompt: "Work")))
+        output.yield(.textDelta("started"))
+        try await waitUntil("provider started") {
+            guest.received.contains { if case .chatDelta = $0 { return true }; return false }
+        }
+        guest.connection.cancel()
+        try await waitUntil("guest gone") { self.chatService.handoff == nil }
+        output.yield(.textDelta("done"))
+        output.yield(.finished(.endTurn))
+        output.finish()
+        try await waitUntil("host recorded completion while offline") {
+            ChatReceipts(defaults: defaults).latest(on: key.machine.slug,
+                conversation: "codex/" + thread.id) == .completed
+        }
+    }
+
+    func testCodexRejoinsCreatedThreadAfterExit() async throws {
+        let thread = CodexTarget(id: UUID().uuidString, cwd: "/kit")
+        let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
+        defer { output.finish() }
+        var starts = 0
+        var pending: CodexReview?
+        installChat(script: [], openWorkspace: { _, _, _, _, review in
+            starts += 1
+            pending = review
+            return .init(events: stream, stop: { output.finish() }, createdThreadID: thread.id)
+        })
+        let first = try await connectedGuest()
+        let key = try XCTUnwrap(listener.activeKey)
+        chatService.allowLibrary(key)
+        defer { chatService.revoke() }
+        let draft = CodexTarget(id: UUID().uuidString, cwd: thread.cwd, newProject: "sample")
+        let ref = try XCTUnwrap(chatService.handoff).register(draft)
+        try first.send(.chatOpen(ChatOpen(id: 1, ref: ref, background: true)))
+        _ = try await result(on: first, id: 1)
+        try first.send(.chatSend(ChatSend(id: 42, ref: ref, mode: "build", prompt: "Build")))
+        output.yield(.textDelta("before"))
+        try await waitUntil("live delta") {
+            first.received.contains { if case .chatDelta = $0 { return true }; return false }
+        }
+        let review = try XCTUnwrap(pending)
+        let decision = Task { await review.ask("Run command?") }
+        func approval(_ guest: FakeGuest) -> String? {
+            guest.received.compactMap {
+                if case .chatStatus(let status) = $0 { return status.allowRef }
+                return nil
+            }.last
+        }
+        try await waitUntil("initial approval") { approval(first) != nil }
+        let stale = try XCTUnwrap(approval(first))
+        first.connection.cancel()
+        try await waitUntil("library detached") { self.chatService.handoff == nil }
+        output.yield(.textDelta(" offline"))
+        let second = try await connectedGuest()
+        try second.send(.chatChats(ChatChats(id: 3)))
+        _ = try await roster(on: second, id: 3)
+        let fresh = try XCTUnwrap(chatService.handoff).register(thread)
+        try second.send(.chatOpen(ChatOpen(id: 4, ref: fresh, background: true)))
+        let joined = try await result(on: second, id: 4)
+        XCTAssertEqual(joined.runningID, 42)
+        XCTAssertEqual(joined.rows?.map(\.text), ["Build", "before offline"])
+        guard joined.runningID == 42 else { return }
+        try await waitUntil("approval on replacement session") { approval(second) != nil }
+        XCTAssertNotEqual(approval(second), stale)
+        try second.send(.chatOpen(ChatOpen(id: 5, ref: stale, background: true)))
+        let rejected = try await result(on: second, id: 5)
+        XCTAssertFalse(rejected.ok)
+        XCTAssertTrue(review.awaitingDecision)
+        try second.send(.chatCancel(ChatCancel(id: 42)))
+        let end = try await result(on: second, id: 42)
+        XCTAssertFalse(end.ok)
+        let allowed = await decision.value
+        XCTAssertFalse(allowed)
+        XCTAssertEqual(starts, 1)
     }
 
     func testCodexSwitchParksAndReattachesOnlyTheOriginalStream() async throws {

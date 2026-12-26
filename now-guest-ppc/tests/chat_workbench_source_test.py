@@ -82,6 +82,9 @@ if "chat_turn_begin();" not in queue_fn:
 result_answer = wire.split("static void chat_result_answer(", 1)[1].split(
     "static void service_chat", 1
 )[0]
+if "if (running > g.offer_seq) g.offer_seq = running;" not in result_answer:
+    raise SystemExit("Rejoining a previous session can reuse the running id for a new ask")
+
 for required in ("g_chatask.kind == kChatAnswerQueued",
                  "!now_json_find_bool(reply, \"ok\", 1)",
                  "id == g_chatask.id",

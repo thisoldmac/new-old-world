@@ -239,7 +239,7 @@ a Codex request is waiting for approval.
    available. **Latest** returns to the tail if you are browsing older pages.
 5. During a turn, leave the prompt empty for **Stop**. Type a follow-up
    to **Steer** a running local turn or **Queue** it for Desktop when
-   available. Reopening a running turn on the same connection restores
+   available. Reopening a running turn from the same Mac restores
    recent activity. Older pages become available after completion.
 
 **Desktop** marks a thread controlled by another Codex window. The
@@ -286,9 +286,17 @@ thread to resume live output. Once the turn finishes, the guest reloads
 history to fill in what you missed. Choose **Show activity** to inspect
 completed steps. Click an expanded step to fold them again. Errors stay
 visible. The live activity list is temporary. Codex owns saved history,
-which shows user text and final responses. Disconnecting or revoking access
-requests cancellation of turns NOW runs directly. Check the desktop
-thread before retrying. **New Chat** starts an ordinary NOW conversation.
+which shows user text and final responses.
+
+You can quit the PowerPC app while a Codex or saved NOW Chat turn runs.
+Keep the modern Mac awake with NOW running. Reopen the thread from the
+same classic Mac to rejoin it. Tools that need the classic Mac can fail
+while it is offline. Pending questions and permission requests retain
+their original five-minute deadline. Reconnecting never grants permission.
+Choose **Stop** to cancel host-owned work. Revoking Codex access cancels
+host-owned Codex turns, including those running in the background.
+
+**New Chat** starts an ordinary NOW conversation.
 The provider, project, queue
 and skill controls apply to ordinary NOW chats.
 Previously displayed text may remain visible on the guest.

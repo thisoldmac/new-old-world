@@ -87,7 +87,32 @@ final class ChatWireService: ObservableObject {
     private var opened: GuestKey? { handoff?.selection == nil ? nil : handoff?.key }
     // Only the front thread owns a wire stream. Suspended delivery never
     // suspends inference or redirects its output into another transcript.
+    /// Execution belongs to the approved machine. Only delivery follows
+    /// the current wire connection, and only after an explicit reopen.
+    @MainActor private final class WorkspaceRoute {
+        var target: CodexTarget
+        let owner: GuestID
+        weak var session: Session?
+        var restoreWhenCreated = false
+
+        init(_ target: CodexTarget, key: GuestKey, session: Session) {
+            self.target = target
+            owner = key.machine
+            self.session = session
+        }
+    }
+
+    private func subscriber(_ route: WorkspaceRoute) -> (GuestKey, Session)? {
+        guard let session = route.session, let key = session.guestKey,
+              handoff?.key == key, key.machine == route.owner,
+              handoff?.selection?.id == route.target.id,
+              let job = jobs[route.target.id], job.route === route,
+              active[key]?.requestID == job.request else { return nil }
+        return (key, session)
+    }
+
     private struct WorkspaceJob {
+        let route: WorkspaceRoute
         var followUp: AgentFollowUp?
         var submitting = false
         let replay: ChatTurnReplay
@@ -142,15 +167,39 @@ final class ChatWireService: ObservableObject {
         detachLibrary()
     }
 
-    private func detachLibrary(disconnected: Bool = false) {
+    private func detachLibrary() {
+        if let target = handoff?.selection, let job = jobs[target.id],
+           let (key, session) = subscriber(job.route) {
+            result(ChatResult(id: job.request, ok: false, code: "cancelled",
+                              message: "Codex access revoked."),
+                   key: key, on: session, clearActive: true)
+        }
         _ = handoff?.select(nil)
         handoff = nil
         for job in jobs.values {
-            if disconnected { job.review.disconnect() } else { job.review.stop() }
+            job.review.stop()
             job.task.cancel()
         }
         jobs.removeAll()
         parked.removeAll()
+    }
+
+    private func parkLibrary(_ key: GuestKey) {
+        guard let grant = handoff, grant.key == key else { return }
+        if let target = grant.selection, let job = jobs[target.id],
+           var turn = active.removeValue(forKey: key) {
+            // The replay already includes the unsent coalesced tail.
+            turn.pendingText = ""
+            turn.flushScheduled = false
+            parked[target.id] = turn
+            job.route.restoreWhenCreated = target.isDraft
+        }
+        for job in jobs.values where job.route.owner == key.machine {
+            job.route.session = nil
+            job.review.renewReferences()
+        }
+        _ = grant.select(nil)
+        handoff = nil
     }
 
     private func continueCodex(_ request: ChatSend, key: GuestKey, on asker: Session) {
@@ -180,64 +229,71 @@ final class ChatWireService: ObservableObject {
         beat(key: key, on: asker, requestID: request.id)
         handle(.activity(!target.isDraft ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
         let replay = ChatTurnReplay(history: grant.recentRows, prompt: request.prompt)
+        let route = WorkspaceRoute(target, key: key, session: asker)
         let review = CodexReview(request: request.id, hasLibraryGrant: { [weak self] in
-            self?.handoff === grant && grant.key == key
-        }) { [weak self, weak asker] status in
-            guard self?.handoff === grant, grant.selection == target,
-                  self?.active[key]?.requestID == request.id else { return }
-            asker?.send(.chatStatus(status))
+            self?.approvedMachine == route.owner.slug && self?.jobs[route.target.id]?.route === route
+        }) { [weak self] status in
+            self?.subscriber(route)?.1.send(.chatStatus(status))
         }
-        let task = Task { @MainActor [self, asker] in
-            var created: CodexTarget?
+        let task = Task { @MainActor [self] in
             var ok = false
             var notSubmitted = false
             defer {
+                let id = route.target.id
                 receipts.mark(request.submission, on: key.machine.slug,
-                    conversation: "codex/" + (created ?? target).id,
+                    conversation: "codex/" + id,
                     outcome: notSubmitted ? .refused : (ok && !Task.isCancelled ? .completed : .unknown))
-                if ok {
-                    grant.remember(replay.rows, for: target)
-                    grant.sidebar.failed.remove(target.id)
-                } else if !Task.isCancelled { grant.sidebar.failed.insert(target.id) }
-                if let created {
-                    if handoff === grant && grant.selection == target { recovery(key).select(created) }
-                    grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
-                }
                 review.stop()
-                if handoff === grant, jobs[target.id]?.request == request.id {
-                    jobs[target.id] = nil
-                    parked[target.id] = nil
+                if jobs[id]?.route === route {
+                    if ok {
+                        handoff?.remember(replay.rows, for: route.target)
+                        handoff?.sidebar.failed.remove(id)
+                    } else if !Task.isCancelled { handoff?.sidebar.failed.insert(id) }
+                    jobs[id] = nil
+                    parked[id] = nil
                 }
             }
             var failure = "Turn stopped. Check Codex before retrying."
             do {
                 let effort = request.effort.flatMap { $0.isEmpty ? nil : $0 }
                 let transfer = ChatArtifactTransfer(directory: target.cwd, machine: key.machine.slug, review: review)
-                let tools = await harness.toolSession(selector: key.text, mode: .build, transfer: transfer) { [weak self, weak asker] event in
-                    Task { @MainActor [weak self, weak asker] in
-                        guard let self, let asker, self.handoff === grant,
-                              grant.selection == target, self.active[key]?.requestID == request.id else { return }
+                let tools = await harness.toolSession(selector: key.machine.slug, mode: .build, transfer: transfer) { [weak self] event in
+                    Task { @MainActor [weak self] in
+                        guard let self, let (key, asker) = self.subscriber(route) else { return }
                         self.handle(event, key: key, on: asker)
                     }
                 }
+                try Task.checkCancellation()
                 let input = AgentTurnInput(prompt: request.prompt, model: model, effort: effort, tools: tools)
                 let workspace = try await openWorkspace(reader, target, input, mode, review)
-                if let id = workspace.createdThreadID {
-                    created = CodexTarget(id: id, cwd: target.cwd)
-                }
                 defer { Task { await workspace.stop() } }
-                guard handoff === grant, jobs[target.id]?.request == request.id else { return }
-                jobs[target.id]?.followUp = workspace.followUp
-                if let action = workspace.followUp?.action, active[key]?.requestID == request.id {
-                    asker.send(.chatStatus(ChatStatus(followUp: action, id: request.id, text: "Working...")))
+                guard jobs[target.id]?.route === route else { return }
+                try Task.checkCancellation()
+                if let id = workspace.createdThreadID, target.isDraft {
+                    // A reconnect learns the real thread ID from Codex, not
+                    // the temporary draft ID minted by the old directory.
+                    guard id == target.id || jobs[id] == nil else { throw CodexTarget.unavailable }
+                    let created = CodexTarget(id: id, cwd: target.cwd)
+                    if grant.selection == target || route.restoreWhenCreated {
+                        recovery(key).select(created)
+                    }
+                    grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
+                    if id != target.id {
+                        jobs[id] = jobs.removeValue(forKey: target.id)
+                        parked[id] = parked.removeValue(forKey: target.id)
+                    }
+                    route.target = created
+                }
+                jobs[route.target.id]?.followUp = workspace.followUp
+                if let action = workspace.followUp?.action, let (_, session) = subscriber(route) {
+                    session.send(.chatStatus(ChatStatus(followUp: action, id: request.id, text: "Working...")))
                 }
                 let stream = workspace.events
                 for try await event in stream {
                     try Task.checkCancellation()
                     replay.record(event)
                     if case .finished = event { ok = true }
-                    guard handoff === grant, grant.selection == target,
-                          active[key]?.requestID == request.id else { continue }
+                    guard let (key, asker) = subscriber(route) else { continue }
                     switch event {
                     case .textDelta(let text): handle(.delta(text), key: key, on: asker)
                     case .activity(let line): handle(.activity(line), key: key, on: asker)
@@ -255,13 +311,14 @@ final class ChatWireService: ObservableObject {
                 ok = false
                 failure = CloudText.displayable(reason)
             } catch { ok = false }
-            if parked[target.id] != nil {
-                asker.send(.chatResult(ChatResult(id: request.id, ok: ok && !Task.isCancelled,
+            guard jobs[route.target.id]?.route === route else { return }
+            if parked[route.target.id] != nil {
+                route.session?.send(.chatResult(ChatResult(id: request.id, ok: ok && !Task.isCancelled,
                     code: ok && !Task.isCancelled ? nil : "provider-error",
                     message: "Background turn ended")))
                 return
             }
-            guard active[key]?.requestID == request.id else { return }
+            guard let (key, asker) = subscriber(route) else { return }
             if !Task.isCancelled { flush(key: key, on: asker) }
             ok = ok && !Task.isCancelled
             result(ChatResult(notSubmitted: notSubmitted ? true : nil, id: request.id, ok: ok,
@@ -269,7 +326,7 @@ final class ChatWireService: ObservableObject {
                 message: ok ? nil : failure),
                 key: key, on: asker, clearActive: true)
         }
-        jobs[target.id] = WorkspaceJob(replay: replay, review: review, request: request.id, task: task)
+        jobs[target.id] = WorkspaceJob(route: route, replay: replay, review: review, request: request.id, task: task)
     }
 
     private func switchStream(from old: CodexTarget?, to target: CodexTarget?,
@@ -279,15 +336,15 @@ final class ChatWireService: ObservableObject {
             parked[old.id] = active.removeValue(forKey: key)
         }
         var answer = ChatResult(id: request.id, ok: true)
-        if let target, let resumed = parked.removeValue(forKey: target.id) {
+        if let target, let job = jobs[target.id], job.route.owner == key.machine,
+           let resumed = parked.removeValue(forKey: target.id) {
+            job.route.session = asker
             active[key] = resumed
             active[key]?.heartbeatGeneration += 1
             answer.runningID = resumed.requestID
             answer.nextSeq = resumed.seq
-            if let job = jobs[target.id] {
-                answer.followUp = job.followUp?.action
-                job.replay.attach(to: &answer)
-            }
+            answer.followUp = job.followUp?.action
+            job.replay.attach(to: &answer)
         }
         asker.send(.chatResult(answer))
         if let id = answer.runningID {
@@ -356,9 +413,22 @@ final class ChatWireService: ObservableObject {
         var callRefs: [String: String] = [:]
         var callLabels: [String: String] = [:]
     }
-    /// The harness owns one local execution per session. A different
-    /// selection changes the subscriber, never the destination for events.
+    /// Harness cancellation needs the original conversation identifier
+    /// even after a replacement session has subscribed to the same chat.
+    @MainActor private final class LocalRoute {
+        let conversation: String
+        var key: GuestKey
+        weak var session: Session?
+
+        init(_ key: GuestKey, _ session: Session) {
+            conversation = key.text
+            self.key = key
+            self.session = session
+        }
+    }
+
     private struct LocalRun {
+        let route: LocalRoute
         let chat: ChatID
         let submission: String?
         let review: CodexReview?
@@ -457,6 +527,14 @@ final class ChatWireService: ObservableObject {
     }
 
     func serve(_ ask: GuestListener.ChatAsk, on asker: Session) {
+        if let key = asker.guestKey, localRuns[key] == nil,
+           let old = localRuns.first(where: {
+               $0.key.machine == key.machine && $0.value.route.session == nil
+           })?.key, let run = localRuns.removeValue(forKey: old) {
+            run.route.key = key
+            run.route.session = asker
+            localRuns[key] = run
+        }
         switch ask {
         case .models(let request):
             serveModels(request, on: asker)
@@ -568,12 +646,16 @@ final class ChatWireService: ObservableObject {
            about one connection's listing and nothing else. */
         if pendingAccess == key { pendingAccess = nil }
         deniedAccess.remove(key)
-        if handoff?.key == key { detachLibrary(disconnected: true) }
-        if let run = localRuns.removeValue(forKey: key) {
-            run.review?.stop()
-            try? runtimeRegistry?.runtime(for: run.chat).finish(
-                ok: false, code: "cancelled", message: "Disconnected. Check the work before retrying.")
-            if let parked = run.parked { active[key] = parked }
+        parkLibrary(key)
+        if var run = localRuns[key] {
+            run.route.session = nil
+            run.review?.renewReferences()
+            if run.parked == nil, var turn = active.removeValue(forKey: key) {
+                turn.pendingText = ""
+                turn.flushScheduled = false
+                run.parked = turn
+            }
+            localRuns[key] = run
         }
         conversations[key] = nil
         currentChat[key] = nil
@@ -737,9 +819,11 @@ final class ChatWireService: ObservableObject {
                 message: "Return to the running NOW chat first.")))
             return
         }
-        let review = questions && currentChat[key] != nil ? CodexReview(request: id) { [weak self, weak asker] status in
-            guard self?.active[key]?.requestID == id else { return }
-            asker?.send(.chatStatus(status))
+        let route = LocalRoute(key, asker)
+        let review = questions && currentChat[key] != nil ? CodexReview(request: id) { [weak self] status in
+            guard self?.active[route.key]?.requestID == id,
+                  self?.localRuns[route.key]?.parked == nil else { return }
+            route.session?.send(.chatStatus(status))
         } : nil
         active[key] = ActiveTurn(requestID: id)
         beat(key: key, on: asker, requestID: id)
@@ -749,16 +833,17 @@ final class ChatWireService: ObservableObject {
                 conversation: key.text,
                 wireModelID: wireModelID,
                 transcript: turns,
-                addressing: key.text,
+                addressing: key.machine.slug,
                 origin: .guestWire,
                 mode: mode,
                 loadedSkills: loadedSkills,
                 project: project, questions: review
-            ) { [weak self, weak asker] event in
-                Task { @MainActor [weak self, weak asker] in
-                    guard let self, let asker,
-                          (self.localRuns[key]?.parked ?? self.active[key])?.requestID == id else { return }
-                    self.handle(event, key: key, on: asker)
+            ) { [weak self] event in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let key = route.key
+                    guard (self.localRuns[key]?.parked ?? self.active[key])?.requestID == id else { return }
+                    self.handle(event, key: key, on: route.session)
                 }
             }
             guard started else {
@@ -779,7 +864,7 @@ final class ChatWireService: ObservableObject {
                 }
                 try accepted?()
                 if let chat = self.currentChat[key], case .text(let prompt) = turns.last?.content.first {
-                    self.localRuns[key] = LocalRun(chat: chat, submission: submission, review: review,
+                    self.localRuns[key] = LocalRun(route: route, chat: chat, submission: submission, review: review,
                         replay: ChatTurnReplay(history: [], prompt: prompt))
                 }
             } catch {
@@ -809,8 +894,9 @@ final class ChatWireService: ObservableObject {
             return
         }
         localRuns[key]?.review?.stop()
+        let conversation = localRuns[key]?.route.conversation ?? key.text
         Task { [harness] in
-            _ = await harness.cancel(conversation: key.text)
+            _ = await harness.cancel(conversation: conversation)
             // The cancelled run's finished(cancelled) event sends the
             // terminal chat.result - one result per send, exec's rule.
         }
@@ -1288,6 +1374,7 @@ final class ChatWireService: ObservableObject {
                 return
             }
             if grant.select(request.ref) {
+                for job in jobs.values { job.route.restoreWhenCreated = false }
                 recovery(key).select(grant.selection)
                 currentChat[key] = nil
                 conversations[key] = nil
@@ -1592,7 +1679,7 @@ final class ChatWireService: ObservableObject {
     // MARK: - Streaming back
 
     private func handle(
-        _ event: ChatHarnessEvent, key: GuestKey, on asker: Session
+        _ event: ChatHarnessEvent, key: GuestKey, on asker: Session?
     ) {
         let run = localRuns[key]
         let visible = run?.parked == nil
@@ -1604,7 +1691,7 @@ final class ChatWireService: ObservableObject {
         case .delta(let part):
             runtime?.receiveDelta(part)
             run?.replay.record(.textDelta(part))
-            guard visible else { return }
+            guard visible, let asker else { return }
             turn.pendingText += part
             active[key] = turn
             // Coalesce: token-sized frames would flood a 68030. Flush
@@ -1623,7 +1710,7 @@ final class ChatWireService: ObservableObject {
         case .activity(let line):
             try? runtime?.reportProviderActivity(line)
             run?.replay.add(line, kind: "note")
-            guard visible else { return }
+            guard visible, let asker else { return }
             flush(key: key, on: asker)
             remember(line, key: key)
             // Workspace providers report prose but no stable call identity.
@@ -1634,7 +1721,7 @@ final class ChatWireService: ObservableObject {
             try? runtime?.beginTool(
                 callID: ChatCallID(callID), name: name,
                 argumentsJSON: argumentsJSON)
-            if !visible {
+            guard visible, let asker else {
                 localRuns[key]?.parked?.callLabels[callID] = name
                 return
             }
@@ -1655,19 +1742,19 @@ final class ChatWireService: ObservableObject {
             let name = turn.callLabels[callID] ?? "Tool"
             let step = ChatStep.localTool(name, failed: isError)
             run?.replay.record(.workSummary(step))
-            guard visible else { return }
+            guard visible, let asker else { return }
             let ref = turn.callRefs[callID]
             status(isError ? "\(name) failed" : "", call: ref,
                    phase: isError ? .failed : .completed,
                    verb: "Using \(name)",
                    outcome: step.text, action: step.action, key: key, on: asker)
         case .skillLoaded(let name):
-            if run == nil && opened == key {
+            if run == nil && opened == key, let asker {
                 status("Loaded skill \(name)", key: key, on: asker)
                 return
             }
             try? runtime?.loadSkill(name)
-            guard visible else { return }
+            guard visible, let asker else { return }
             /* Recorded so the NEXT turn's system prompt carries the
                body; this turn already read it as the tool result. */
             var loaded = loadedSkills[key] ?? []
@@ -1683,7 +1770,7 @@ final class ChatWireService: ObservableObject {
                 run.review?.stop()
             }
             localRuns[key] = nil
-            if !visible {
+            guard visible, let asker else {
                 try? runtime?.finish(ok: outcome.ok, code: outcome.code, message: outcome.message)
                 return
             }
