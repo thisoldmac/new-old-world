@@ -3826,6 +3826,13 @@ components:
             selected Codex job only. A separate chat.result acknowledges
             the new id without changing the original stream or sequence.
             Never start a fresh turn on a mismatch or failed steer.
+        choiceLabels:
+          type: array
+          items: { type: string }
+          description: Optional display labels in numbered question order. Send the one-based index as answer text.
+        freeText:
+          type: boolean
+          description: True if the question also accepts a custom answer.
         followUp:
           enum: [steer, queue]
           description: >

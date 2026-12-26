@@ -7,6 +7,12 @@ search:
 
 # Open issues
 
+## PowerPC Chat inline requests (2026-12-26)
+
+The guest pins the current request above the prompt. Decision markers
+belong to the live transcript and can disappear when the host replaces
+history. Physical PowerBook verification is outstanding.
+
 ## Codex provider errors in PowerPC Chat (2026-12-26)
 
 **Tested in Mac OS 9.1 QEMU with scripted provider data.** The guest

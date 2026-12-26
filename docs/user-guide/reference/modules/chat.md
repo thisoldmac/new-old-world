@@ -219,8 +219,11 @@ a Codex request is waiting for approval.
    workspace root. Codex and NOW Chat keep separate project lists.
 3. For a thread you control, choose a model, reasoning level and permission
    mode below the prompt. Reasoning choices come from the selected model.
-   **Ask** sends approval requests to the PowerPC. Read each page before
-   choosing **Allow**. Return on the final page or Escape denies the action.
+   **Ask** shows requests above the prompt, even while you scroll.
+   Choose **Details** (Command-J) to inspect the complete action, then
+   **Allow** (Control-Y) or **Deny** (Control-N). Return never grants access.
+   For a question, select an option or type an answer and choose **Answer**.
+   **Skip** declines the question. Your draft returns when the question closes.
    **Auto** uses the Codex reviewer. **Bypass** grants unrestricted host
    and network access after a second selection. Each connection starts in
    **Ask**. The machine's library permission survives reconnection.

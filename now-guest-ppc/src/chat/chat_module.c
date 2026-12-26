@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "chat_layout.h"
+#include "chat_review.h"
 #include "chat_typeset.h"
 #include "chat_model.h"
 #include "chat_workbench.h"
@@ -216,10 +217,18 @@ static Boolean g_submitting;
 static Boolean g_submitted_queue;
 static char g_submitted[kChatPromptMax + 1];
 static ChatHistoryRow g_history_rows[kChatHistoryRows];
-static Boolean g_question, g_deciding;
+static ChatReview g_request;
+static ChatPanel g_panel;
+static Boolean g_deciding, g_accepted;
+static int g_detail_page, g_choices;
+enum { kDetails, kChoices, kDecline, kAccept, kPanelControls };
+static ControlRef g_panel_btn[kPanelControls];
+static void dismiss_request(const char *marker);
+static void sync_panel(void);
+static void detail_page(void);
+static void reply_request(Boolean allow);
 static char g_decision_ref[9], g_answer[513];
-static void review_codex(void);
-static char g_review[769], g_allow[9], g_deny[9];
+
 static ChatRosterRow g_thread;  /* Snapshot independent of directory paging. */
 
 static Boolean in_codex(void)
@@ -428,24 +437,25 @@ static void sync_workbench_controls(void)
 {
     Str255 title;
 
-    Boolean stop = chat_show_stop(g_streaming, g_search != 0, prompt_size() > 0) && !*g_review;
+    Boolean stop = chat_show_stop(g_streaming, g_search != 0, prompt_size() > 0) && !*g_request.text;
     Boolean live = g_streaming && in_codex();
 
+    sync_panel();
     if (g_stop_btn != NULL && !stop) set_visible(g_stop_btn, false, true);
     if (g_send_btn != NULL) {
-        set_hilite(g_send_btn, (short)(g_search ? 0 : g_view ? (g_history_loading ? 255 : 0) : *g_review ? (g_deciding ? 255 : 0) : g_offline || (codex_sidebar() && !in_codex()) || reading_only() || g_history.newer
+        set_hilite(g_send_btn, (short)(g_search ? 0 : g_view ? (g_history_loading ? 255 : 0) : g_offline || (codex_sidebar() && !in_codex()) || reading_only() || g_history.newer
                       || g_history_loading || g_submitting
                       || (live ? !g_follow_up[0] : (in_codex() && g_models_loading))
                       ? 255 : 0));
         CopyCStringToPascal((g_search == 'k' || g_search == 'K') ? "Search" : g_search ? "Find" :
-                            g_view ? "Back" : *g_review ? (g_question ? "Answer" : "Review") : live ? (!strcmp(g_follow_up, "steer") ? "Steer"
+                            g_view ? "Back" : live ? (!strcmp(g_follow_up, "steer") ? "Steer"
                                    : !strcmp(g_follow_up, "queue") ? "Queue" : "Send")
                                  : g_streaming ? "Queue"
                                         : (g_pending_prompt.pending
                                            && prompt_size() == 0
                                            ? "Run Queue" : "Send"), title);
         set_title(g_send_btn, title);
-        set_visible(g_send_btn, g_visible && !stop, true);
+        set_visible(g_send_btn, g_visible && !stop && (!*g_request.text || g_search || g_view), true);
     }
     if (g_stop_btn != NULL && stop) {
         CopyCStringToPascal(live && !strcmp(g_follow_up, "queue") ? "Detach" : "Stop", title);
@@ -673,7 +683,7 @@ static void prompt_set(const char *text)
 static void checkpoint_prompt(void)
 {
     static char text[kChatPromptMax + 1];
-    if (*g_anchor && !g_search && !*g_review && prompt_size() <= kChatPromptMax) {
+    if (*g_anchor && !g_search && !g_request.question && prompt_size() <= kChatPromptMax) {
         prompt_text(text, sizeof text);
         if (chat_draft_update(&g_drafts, g_anchor, text)) g_dirty = true;
     }
@@ -682,6 +692,7 @@ static void checkpoint_prompt(void)
 
 static void leave_conversation(void)
 {
+    dismiss_request(NULL);
     checkpoint_prompt();
     memset(&g_page.disclosure, 0, sizeof g_page.disclosure);
     g_anchor[0] = g_revision[0] = g_turn_state[0] = 0;
@@ -700,7 +711,7 @@ static void bind_snapshot(const char *reply)
         if (!g_drafts_loaded) { chat_drafts_load(&g_drafts); g_drafts_loaded = true; }
         strcpy(g_anchor, anchor);
         saved = chat_draft_read(&g_drafts, anchor);
-        if (*saved && !prompt_size() && !g_search && !*g_review) prompt_set(saved);
+        if (*saved && !prompt_size() && !g_search && !*g_request.text) prompt_set(saved);
     }
 }
 
@@ -1247,7 +1258,7 @@ static void ask_when_free(void)
     }
     /* Lowest priority. Never shift the origin of a scrolled window. */
     if (in_codex() && !strcmp(g_thread.role, "thread") && !g_streaming &&
-        !g_view && !g_search && !*g_review && !g_submitting && !g_history_loading &&
+        !g_view && !g_search && !*g_request.text && !g_submitting && !g_history_loading &&
         g_opening < 0 && g_follow.following && !g_history.newer &&
         (long)(TickCount() - g_refresh_at) >= 0) {
         char err[96];
@@ -1492,6 +1503,178 @@ static void ask_models(void)
 }
 
 /* --- wire notes --------------------------------------------------------- */
+
+/* Layout uses the same measured glyph advances as the transcript. */
+static int panel_lines(int *start, int *end)
+{
+    const char *text = g_detail_page ? g_request.text : g_request.summary;
+    int width = g_panel.frame.right - g_panel.frame.left - 20;
+    int n = 0, offset = 0;
+    while (text[offset]) {
+        start[n++] = offset;
+        offset += chat_review_line(text + offset, width, g_widths.mono);
+    }
+    start[n] = offset;
+    *end = n;
+    return (n + g_panel.rows - 1) / g_panel.rows;
+}
+
+static void panel_title(int i, const char *label)
+{
+    Str255 text;
+    CopyCStringToPascal(label, text);
+    set_title(g_panel_btn[i], text);
+}
+
+static void sync_panel(void)
+{
+    int lines[770], count, pages;
+    Boolean pending = *g_request.text && g_visible;
+    if (!g_panel_btn[0]) return;
+    if (pending) {
+        pages = panel_lines(lines, &count);
+        if (g_detail_page > pages) g_detail_page = pages;
+        panel_title(kDetails, !g_detail_page ? "Details" : g_detail_page < pages ? "Next" : "Less");
+        panel_title(kDecline, g_request.question ? "Skip" : "Deny");
+        panel_title(kAccept, g_request.question ? "Answer" : "Allow");
+        for (int i = 0; i < kPanelControls; ++i)
+            set_hilite(g_panel_btn[i], g_deciding || g_search || g_view ? 255 : 0);
+    }
+    for (int i = 0; i < kPanelControls; ++i)
+        set_visible(g_panel_btn[i], pending && (i != kChoices || g_choices > 0), true);
+}
+
+static void draw_panel(void)
+{
+    RGBColor paper = {65535, 64250, 57825}, ink = {10280, 8995, 6425}, saved, back;
+    Rect area = g_panel.frame;
+    char title[96];
+    int lines[770], count, pages = panel_lines(lines, &count);
+    const char *text = g_detail_page ? g_request.text : g_request.summary;
+    int first = g_detail_page ? (g_detail_page - 1) * g_panel.rows : 0;
+    int last = first + g_panel.rows;
+    GetForeColor(&saved);
+    GetBackColor(&back);
+    RGBBackColor(&paper);
+    RGBForeColor(&ink);
+    EraseRect(&area);
+    FrameRect(&area);
+    TextFont(g_font);
+    TextSize(10);
+    TextFace(bold);
+    if (g_detail_page) snprintf(title, sizeof title, "Details  %d of %d", g_detail_page, pages);
+    else snprintf(title, sizeof title, "%s%s%s", g_request.title,
+                  g_request.question || !strcmp(g_request.title, "Permission requested") ? "" : "?",
+                  count > last ? "  (more)" : "");
+    MoveTo(area.left + 9, area.top + 14);
+    DrawText(title, 0, strlen(title));
+    TextFont(g_mono);
+    TextSize(9);
+    TextFace(normal);
+    for (int i = first; i < last && i < count; ++i) {
+        int end = lines[i+1];
+        while (end > lines[i] && (text[end-1] == '\r' || text[end-1] == '\n')) --end;
+        MoveTo(area.left + 9, area.top + 28 + 13 * (i - first));
+        DrawText(text, lines[i], end - lines[i]);
+    }
+    RGBForeColor(&saved);
+    RGBBackColor(&back);
+    TextFont(g_font);
+    TextSize(kChatTextSize);
+}
+
+static void refresh_panel(void)
+{
+    apply_layout();
+    sync_workbench_controls();
+    g_shown_lines = -1;
+    inval(&g_body);
+}
+
+static void detail_page(void)
+{
+    int lines[770], count;
+    if (!g_detail_page || g_detail_page < panel_lines(lines, &count)) ++g_detail_page;
+    else g_detail_page = 0;
+    refresh_panel();
+}
+
+static void dismiss_request(const char *marker)
+{
+    if (!*g_request.text) return;
+    finish_search();
+    if (g_request.question) chat_editor_question(g_te, false);
+    memset(&g_request, 0, sizeof g_request);
+    g_detail_page = g_choices = 0;
+    if (marker) {
+        chat_transcript_end_answer(&g_transcript);
+        chat_transcript_add(&g_transcript, kChatLineMarker, "* ", marker);
+        chat_transcript_begin_answer(&g_transcript);
+    }
+    g_want_lists = true;
+    prompt_grew_or_shrank();
+    refresh_panel();
+}
+
+static void receive_request(const char *reply)
+{
+    char expired[9];
+    ChatReview next = g_request;
+    if (*g_request.text && now_json_find_string(reply, "expiredRef", expired, sizeof expired)
+        && !strcmp(expired, g_request.allow)) dismiss_request("Request expired.");
+    if (!chat_review_read(&next, reply, in_codex())) return;
+    dismiss_request(NULL);
+    finish_search();
+    if (next.question) {
+        MenuRef menu = popup_menu(g_panel_btn[kChoices], 149);
+        const char *choices = now_json_value(reply, "choiceLabels");
+        checkpoint_prompt();
+        chat_editor_question(g_te, true);
+        if (menu) {
+            char label[220], option[256];
+            while (CountMenuItems(menu)) DeleteMenuItem(menu, 1);
+            fill_menu_item(menu, 1, next.free_text ? "Other..." : "Choose...", true);
+            while (now_json_array_string(choices, g_choices, label, sizeof label)) {
+                ++g_choices;
+                snprintf(option, sizeof option, "%d. %s", g_choices, label);
+                fill_menu_item(menu, g_choices + 1, option, true);
+            }
+            SetControlMaximum(g_panel_btn[kChoices], g_choices + 1);
+            SetControlValue(g_panel_btn[kChoices], 1);
+        }
+    }
+    g_request = next;
+    g_want_lists = true;
+    prompt_grew_or_shrank();
+    refresh_panel();
+}
+
+static void reply_request(Boolean allow)
+{
+    char err[128];
+    int selected;
+    if (!*g_request.text || g_deciding || g_opening >= 0 || g_search || g_view
+        || now_wire_chat_ask_pending()) return;
+    g_answer[0] = 0;
+    if (allow && g_request.question) {
+        selected = g_choices ? GetControlValue(g_panel_btn[kChoices]) - 1 : 0;
+        if (selected > 0) snprintf(g_answer, sizeof g_answer, "%d", selected);
+        else if (prompt_size() > 0 && prompt_size() <= 512)
+            prompt_text(g_answer, sizeof g_answer);
+        else {
+            strcpy(g_status, prompt_size() ? "Use up to 512 bytes." : "Choose or type an answer.");
+            inval_status();
+            return;
+        }
+    }
+    strcpy(g_decision_ref, g_request.allow);
+    g_accepted = allow;
+    if (now_wire_chat_reply(allow ? g_request.allow : g_request.deny,
+                            *g_answer ? g_answer : NULL, err, sizeof err))
+        strcpy(g_status, "Response not sent. Please try again.");
+    else g_deciding = true;
+    sync_workbench_controls();
+}
 
 static void chat_note(int kind, const char *reply)
 {
@@ -1771,38 +1954,7 @@ static void chat_note(int kind, const char *reply)
                 sync_workbench_controls();
             }
         }
-        if (*g_review) {
-            char expired[9];
-            if (now_json_find_string(reply, "expiredRef", expired, sizeof expired) && !strcmp(expired, g_allow)) {
-                g_review[0] = 0;
-                g_want_lists = true;
-                chat_transcript_add(&g_transcript, kChatLineMarker, "", "Request expired.");
-                sync_workbench_controls();
-                inval(&g_r.transcript);
-            }
-        }
-        if (((in_codex() && now_json_value(reply, "approval")) || now_json_value(reply, "question"))
-            && now_json_find_string(reply, "allowRef", g_allow, sizeof g_allow)
-            && now_json_find_string(reply, "denyRef", g_deny, sizeof g_deny)) {
-            g_question = now_json_find_text(reply, "question", g_review, sizeof g_review);
-            if (!g_question) now_json_find_text(reply, "approval", g_review, sizeof g_review);
-            if (*g_review) {
-                g_want_lists = true;
-                if (g_question && prompt_size() && !g_search) {
-                    g_uncertain = false;
-                    prompt_text(g_recovery, sizeof g_recovery);
-                    prompt_clear();
-                    prompt_grew_or_shrank();
-                }
-                chat_transcript_end_answer(&g_transcript);
-                chat_transcript_add(&g_transcript, kChatLineMarker, "",
-                    g_question ? "Question - type a number or answer" : "Permission requested");
-                chat_transcript_add(&g_transcript, kChatLineMarker, "", g_review);
-                chat_transcript_begin_answer(&g_transcript);
-                sync_workbench_controls();
-                inval(&g_r.transcript);
-            }
-        }
+        receive_request(reply);
         if (chat_parse_activity(reply, &g_activity)) {
             char marker[128];
 
@@ -1903,11 +2055,13 @@ static void chat_note(int kind, const char *reply)
         if (g_deciding) {
             g_deciding = false;
             if (now_json_find_bool(reply, "ok", 0)) {
-                char draft[kChatPromptMax + 1];
-                prompt_text(draft, sizeof draft);
-                if (*g_answer && !g_search && !strcmp(g_answer, draft)) prompt_clear();
-                if (!strcmp(g_decision_ref, g_allow)) g_review[0] = 0;
-                g_want_lists = true;
+                if (!strcmp(g_decision_ref, g_request.allow)) {
+                    char marker[80];
+                    snprintf(marker, sizeof marker, "%s - %s",
+                        g_request.question ? (g_accepted ? "Answered" : "Skipped")
+                                           : (g_accepted ? "Allowed" : "Denied"), g_request.title);
+                    dismiss_request(marker);
+                }
                 strcpy(g_status, "Response delivered");
             } else {
                 strcpy(g_status, "Response refused. Check the question or choice.");
@@ -1942,7 +2096,7 @@ static void chat_note(int kind, const char *reply)
             inval_status();
             break;
         }
-        g_review[0] = 0;
+        dismiss_request(NULL);
         g_last_sent[0] = 0;
         g_streaming = now_wire_chat_turn_active();
         g_reattached = g_streaming;
@@ -1970,7 +2124,7 @@ static void chat_note(int kind, const char *reply)
     }
     case kChatAnswerResult: {
         int ok = 0;
-        g_review[0] = 0;
+        dismiss_request(NULL);
         char code[24];
         static char message[kNowMaxControl];
         int parsed = chat_parse_result(reply, &ok, code, sizeof code,
@@ -2218,7 +2372,7 @@ static void send_or_queue(void)
     if (g_resetting || g_filing_project || g_offline) return;
     if (g_search) { find_in_page(); return; }
     if (g_view) { leave_view(); return; }
-    if (*g_review) { review_codex(); return; }
+    if (*g_request.text) { if (g_request.question) reply_request(true); return; }
     if (codex_sidebar() && !in_codex()) {
         if (g_chat_count == 1 && !strcmp(g_chats[0].ref, "access")) {
             open_chat(0);
@@ -2452,6 +2606,13 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     CopyCStringToPascal("New Chat", text);
     g_new_btn = now_control_new(owner, &g_r.new_button, text, false, 0, 0, 1,
                            pushButProc, 0);
+    for (int i = 0; i < kPanelControls; ++i) {
+        g_panel_btn[i] = i == kChoices
+            ? now_control_new(owner, &g_r.send_button, text, false, popupTitleLeftJust,
+                              149, 0, popupMenuProc + popupFixedWidth, 0)
+            : now_control_new(owner, &g_r.send_button, text, false, 0, 0, 1, pushButProc, 0);
+        if (!g_panel_btn[i]) return memFullErr;
+    }
     CopyCStringToPascal("Send", text);
     g_send_btn = now_control_new(owner, &g_r.send_button, text, false, 0, 0, 1,
                             pushButProc, 0);
@@ -2518,6 +2679,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
 
 static void chat_dispose(void)
 {
+    dismiss_request(NULL);
     checkpoint_prompt();
     chat_editor_reset();
     /* The window owns the controls (DisposeWindow takes them); this
@@ -2551,6 +2713,7 @@ static void chat_dispose(void)
     g_folder_ref[0] = 0;
     g_harness = NULL;
     g_new_btn = NULL;
+    memset(g_panel_btn, 0, sizeof g_panel_btn);
     g_send_btn = NULL;
     g_stop_btn = NULL;
     g_latest_btn = NULL;
@@ -2617,6 +2780,7 @@ static void chat_show(Boolean visible)
         HideControl(g_harness);
         HideControl(g_new_btn);
         HideControl(g_send_btn);
+        for (int i = 0; i < kPanelControls; ++i) HideControl(g_panel_btn[i]);
         HideControl(g_stop_btn);
         HideControl(g_latest_btn);
         HideControl(g_queue_cancel_btn);
@@ -2634,6 +2798,16 @@ static void apply_layout(void)
     Str255 toggle;
     g_layout_codex = spec.codex;
     chat_layout_compute(&g_body, &spec, &g_r);
+    if (*g_request.text) {
+        Rect *rects[] = { &g_panel.detail, &g_panel.choices, &g_panel.decline, &g_panel.accept };
+        chat_layout_panel(&g_r, &g_panel, g_detail_page > 0);
+        for (int i = 0; i < kPanelControls; ++i) {
+            Rect *r = rects[i];
+            MoveControl(g_panel_btn[i], r->left, r->top);
+            SizeControl(g_panel_btn[i], r->right - r->left, r->bottom - r->top);
+        }
+        sync_panel();
+    }
     CopyCStringToPascal(g_r.sidebar_visible ? "<" : ">", toggle);
     set_title(g_sidebar_toggle, toggle);
     set_hilite(g_sidebar_toggle,
@@ -2723,6 +2897,7 @@ static void apply_layout(void)
     else if (anchor >= 0 && anchor < g_page.count
              && old_width != g_r.transcript.right - g_r.transcript.left)
         g_top = g_page.start[anchor];
+    if (g_top > max_top()) g_top = max_top();
     sync_scrollbar();
 }
 
@@ -3098,7 +3273,7 @@ static void draw_fitted(Rect bounds, const char *s)
 
 static Boolean activity_visible(void)
 {
-    return !g_view && !g_search && !g_offline && !*g_review &&
+    return !g_view && !g_search && !g_offline && !*g_request.text &&
         (g_streaming || (in_codex() && !strcmp(g_turn_state, "running")));
 }
 
@@ -3240,6 +3415,7 @@ static void chat_draw(void)
     draw_sidebar();
     draw_status_line();
     draw_input();
+    if (*g_request.text) draw_panel();
     g_shown_dropped = g_transcript.dropped;
     g_shown_lines = chat_transcript_count(&g_transcript);
     g_shown_open_len = g_transcript.feed.open_len;
@@ -3250,6 +3426,8 @@ static void chat_draw(void)
 static void chat_describe_scene(const WorkshopSceneWriter *writer)
 {
     emit_transcript(writer);
+    if (*g_request.text)
+        workshop_scene_add(writer, kWorkshopScenePanel, g_request.title, &g_panel.frame, true);
     /* The saved-chats rows, so what a person can click something else
        can see. A list drawn with QuickDraw and absent from the scene is
        a control that exists for eyes only, which is the shape of gap
@@ -3574,6 +3752,20 @@ static Boolean chat_click(const EventRecord *event, Point local)
         return true;
     }
     part = FindControl(local, g_owner, &control);
+    if (part && *g_request.text) {
+        for (int i = 0; i < kPanelControls; ++i) {
+            char ref[9];
+            if (control != g_panel_btn[i]) continue;
+            strcpy(ref, g_request.allow);
+            if (TrackControl(control, local, i == kChoices ? (ControlActionUPP)-1L : now_pump_action())
+                && !strcmp(ref, g_request.allow)) {
+                if (i == kDetails) detail_page();
+                else if (i == kChoices) sync_panel();
+                else reply_request(i == kAccept);
+            }
+            return true;
+        }
+    }
     if (control == g_destination && part != 0) {
         if (g_streaming || g_submitting || g_history_loading || g_want_history ||
             g_opening >= 0 || now_wire_chat_ask_pending()) {
@@ -4072,13 +4264,13 @@ Boolean chat_edit_enabled(char key)
             && (key != 'p' || g_chats[g_chat_sel].pinned >= 0);
     if (key == 'e' || key == 't' || key == 'u' || key == 'g' || key == 'q')
         return !g_search && !g_offline && !g_history_loading && g_opening < 0 &&
-            (!codex_sidebar() || in_codex()) && !*g_review && !g_streaming &&
+            (!codex_sidebar() || in_codex()) && !*g_request.text && !g_streaming &&
             (key == 'e' || (!prompt_size() && !reading_only() && (key != 'q' || has_selection())));
     if (key == 'w' || key == 'y' || key == 'o')
         return !g_streaming && !g_search && !g_offline && !g_history_loading
             && g_opening < 0 && (in_codex() || g_chat_sel >= 0)
             && (key != 'y' || in_codex());
-    if (key == 'j') return *g_review && !g_deciding && !g_search;
+    if (key == 'j') return *g_request.text && !g_deciding && !g_search;
     if (key == 'd') return *g_recovery && !g_search && !prompt_size()
         && !g_offline && !reading_only() && (!codex_sidebar() || in_codex());
     if (key == 'c') return (*g_te)->selEnd > (*g_te)->selStart;
@@ -4123,7 +4315,7 @@ Boolean chat_edit(char key)
         inspect_history(key == 'w' ? "work" : key == 'y' ? "changes" : "output", "");
         return true;
     }
-    if (key == 'j') { review_codex(); return true; }
+    if (key == 'j') { detail_page(); return true; }
     if (key == 'd') {
         prompt_set(g_recovery);
         g_recovery[0] = 0;
@@ -4192,6 +4384,11 @@ static Boolean chat_key(const EventRecord *event)
     }
     if ((event->modifiers & cmdKey) != 0) {
         return false;                 /* menu equivalents stay the app's */
+    }
+    if (*g_request.text && !g_search && !g_view && (event->modifiers & controlKey)
+        && (c == 25 || c == 14 || c == 'y' || c == 'n')) {
+        if (event->what == keyDown) reply_request(c == 25 || c == 'y');
+        return true;
     }
     if (!g_search && c == 27 && g_view) { leave_view(); return true; }
     if (!g_search && c == 27 && *g_query) {
@@ -4372,6 +4569,8 @@ static void chat_activate(Boolean active)
         ActivateControl(g_destination);
         ActivateControl(g_new_btn);
         ActivateControl(g_send_btn);
+        for (int i = 0; i < kPanelControls; ++i) ActivateControl(g_panel_btn[i]);
+        sync_panel();
         ActivateControl(g_stop_btn);
         ActivateControl(g_latest_btn);
         ActivateControl(g_queue_cancel_btn);
@@ -4390,6 +4589,7 @@ static void chat_activate(Boolean active)
         DeactivateControl(g_destination);
         DeactivateControl(g_new_btn);
         DeactivateControl(g_send_btn);
+        for (int i = 0; i < kPanelControls; ++i) DeactivateControl(g_panel_btn[i]);
         DeactivateControl(g_stop_btn);
         DeactivateControl(g_latest_btn);
         DeactivateControl(g_queue_cancel_btn);
@@ -4405,36 +4605,6 @@ static void chat_activate(Boolean active)
    refs together even if the host cancels the turn during review. */
 /* The transcript holds the complete scrollable action. The final native
    choice never grants authority on Return or on a stale request. */
-static void review_codex(void)
-{
-    char err[128], ref[9];
-    Boolean allow;
-    if (!*g_review || g_deciding || g_opening >= 0 || now_wire_chat_ask_pending()) return;
-    strcpy(g_decision_ref, g_allow);
-    g_answer[0] = 0;
-    if (g_question && prompt_size()) {
-        if (prompt_size() > 512) {
-            strcpy(g_status, "Answer too long. Use up to 512 bytes.");
-            return;
-        }
-        prompt_text(g_answer, sizeof g_answer);
-        allow = true;
-    } else {
-        NowChoice choice = now_choose(g_question ? "Skip this question?" : "Allow this request?",
-            g_question ? "Return to the conversation to type your answer."
-                       : "Review the full action in the conversation before allowing it.",
-            g_question ? "Back" : "Deny", g_question ? "Skip" : "Allow");
-        if (!*g_review || strcmp(g_decision_ref, g_allow) || choice == kNowChoiceDismissed
-            || (g_question && choice == kNowChoiceAction)) return;
-        allow = !g_question && choice == kNowChoiceAlternative;
-    }
-    strcpy(ref, allow ? g_allow : g_deny);
-    if (now_wire_chat_reply(ref, *g_answer ? g_answer : NULL, err, sizeof err)) {
-        strcpy(g_status, "Response not sent. Please try again.");
-    } else g_deciding = true;
-    sync_workbench_controls();
-}
-
 static void chat_idle(void)
 {
     int count;
@@ -4552,6 +4722,7 @@ static void chat_idle(void)
             g_resetting = g_filing_project = false;
             g_chat_sel = g_opening = -1;
             finish_search();
+            dismiss_request(NULL);
             checkpoint_prompt();
             if (prompt_size() && *g_anchor && !g_dirty) {
                 prompt_clear();
@@ -4573,7 +4744,7 @@ static void chat_idle(void)
             g_view = NULL;
             chat_editor_reset();
             g_reattached = false;
-            g_review[0] = 0;
+            dismiss_request(NULL);
             g_codex_mode = 0;
             g_submitting = false;
             g_follow_up[0] = g_submitted[0] = 0;
@@ -4638,10 +4809,11 @@ static void chat_status_text(char *out, long cap)
         snprintf(out, (size_t)cap, "Restoring conversations...");
         return;
     }
-    if (*g_review) {
+    if (*g_request.text) {
         snprintf(out, (size_t)cap, "%s", g_deciding ? "Sending decision..."
-            : g_question ? "Answer in the composer. Requests expire in five minutes."
-                         : "Permission needed. Read the action, then choose Review.");
+            : g_request.question ? (g_choices && !g_request.free_text ? "Choose an answer or type its number."
+                          : "Type an answer or choose an option. Control-N skips.")
+                         : "Control-Y allows once. Control-N denies.");
         return;
     }
     if (g_streaming) {

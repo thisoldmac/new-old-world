@@ -87,7 +87,7 @@ static OSStatus item_data(ControlRef browser, DataBrowserItemID item,
     if (property != kChatSessionColumn) return errDataBrowserPropertyNotSupported;
     if (!strcmp(row->role, "project") && g_folder) SetDataBrowserItemDataIcon(data, g_folder);
     title = *row->title ? row->title : row->label;
-    if (!strcmp(row->activity, "approval")) mark = "? ";
+    if (!strcmp(row->activity, "approval")) mark = "Input: ";
     else if (!strcmp(row->activity, "failed")) mark = "! ";
     else if (!strcmp(row->activity, "running")) mark = ">> ";
     else if (g_drafts[item - 1]) mark = "Edit: ";

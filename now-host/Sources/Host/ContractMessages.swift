@@ -981,6 +981,8 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// family's keep-alive. Empty clears.
     var text: String
     var question: String?
+    var choiceLabels: [String]?
+    var freeText: Bool?
     var expiredRef: String?
     var approval: String? = nil
     var allowRef: String? = nil

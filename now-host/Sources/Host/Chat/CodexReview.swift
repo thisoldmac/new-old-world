@@ -30,7 +30,12 @@ final class CodexReview {
         return await withCheckedContinuation { continuation in
             question = item
             response = continuation
+            // Keep the numbered prompt usable by older clients. Omit the
+            // optional menu if escaping its labels would crowd the frame.
+            let labels = item.choices.map { CloudText.displayable($0) }
+            let fits = !labels.isEmpty && ((try? JSONEncoder().encode(labels).count) ?? Int.max) <= 1024
             pending = ChatStatus(id: request, text: "Waiting for your answer", question: item.prompt,
+                choiceLabels: fits ? labels : nil, freeText: item.freeText,
                 allowRef: "q" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
             scheduleExpiry()
             present()

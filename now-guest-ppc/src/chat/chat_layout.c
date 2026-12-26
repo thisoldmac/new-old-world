@@ -186,3 +186,19 @@ int chat_layout_visible_lines(const ChatLayoutRects *r)
     }
     return height / kChatLineHeight;
 }
+
+void chat_layout_panel(ChatLayoutRects *r, ChatPanel *p, Boolean expanded)
+{
+    int left = r->transcript.left, right = r->scrollbar.right;
+    int bottom = r->transcript.bottom, y = bottom - 26;
+    int available = bottom - r->transcript.top - 48 - 54;
+    p->rows = expanded ? 8 : 2;
+    if (p->rows * 13 > available) p->rows = available / 13;
+    if (p->rows < 1) p->rows = 1;
+    set_rect(&p->frame, left, bottom - 54 - p->rows * 13, right, bottom);
+    set_rect(&p->detail, left + 6, y, left + 84, y + 20);
+    set_rect(&p->accept, right - 78, y, right - 6, y + 20);
+    set_rect(&p->decline, right - 151, y, right - 84, y + 20);
+    set_rect(&p->choices, left + 90, y, right - 157, y + 20);
+    r->transcript.bottom = r->scrollbar.bottom = p->frame.top - kChatRowGap;
+}
