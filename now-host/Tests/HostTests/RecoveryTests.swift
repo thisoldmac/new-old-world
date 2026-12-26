@@ -2,6 +2,67 @@ import XCTest
 @testable import Host
 
 final class RecoveryTests: XCTestCase {
+    func testObservationExpiresAndResumesOnlyForFreshEvidence() {
+        func read(_ items: [[String: Any]], _ now: TimeInterval,
+                  _ previous: CodexTurnObservation? = nil) -> CodexTurnObservation {
+            CodexTurnObservation(turn: ["id": "turn", "status": "interrupted", "items": items],
+                                 previous: previous, now: now)
+        }
+        let prompt = ["type": "userMessage", "startedAtMs": 100_000] as [String: Any]
+        let command = ["type": "commandExecution", "startedAtMs": 100_000] as [String: Any]
+        XCTAssertEqual(read([prompt], 100).state, "unconfirmed")
+        XCTAssertEqual(read([command], 99).state, "unconfirmed")
+        let active = read([command], 100)
+        XCTAssertEqual(active.state, "running")
+        let quiet = read([command], 191, active)
+        XCTAssertEqual(quiet.state, "unconfirmed")
+        let updated = read([command, ["type": "commandExecution"]], 192, quiet)
+        XCTAssertEqual(updated.state, "running")
+        XCTAssertEqual(read([command, ["type": "commandExecution"]], 283, updated).state, "unconfirmed")
+        XCTAssertEqual(read([command, ["phase": "final_answer"]], 101, active).state, "unconfirmed")
+    }
+
+    @MainActor func testMonitorDesktopTurnAfterRestart() async throws {
+        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+        let library = CodexLibrary(key: key)
+        XCTAssertTrue(library.select(library.register(CodexTarget(id: "thread", cwd: "/tmp"))))
+        func turn(_ count: Int, id: String = "a", state: String = "interrupted",
+                  ended: Bool = false, stamp: Int64? = nil) -> [String: Any] {
+            var items: [[String: Any]] = [
+                ["type": "userMessage", "content": [["type": "text", "text": "Build"]]]
+            ]
+            for n in 0..<count {
+                var item: [String: Any] = ["type": "commandExecution", "id": String(n), "exitCode": 0]
+                if let stamp { item["completedAtMs"] = stamp }
+                items.append(item)
+            }
+            var row: [String: Any] = ["id": id, "status": state, "items": items]
+            if ended { row["completedAt"] = 10 }
+            return ["data": [row]]
+        }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let fresh = turn(1, stamp: now)
+        let transport = ScriptedCodexTransport(responses: ["thread/turns/list": [
+            fresh, fresh, turn(2), turn(2), turn(3, id: "b", stamp: now - 600_000),
+            turn(4, id: "b", ended: true, stamp: now), turn(1, id: "c", state: "inProgress"),
+            turn(1, id: "c", state: "completed", ended: true)
+        ]])
+        let reader = CodexAppServerClient(transport: transport)
+        var revision = ""
+        for expected in ["running", "running", "running", "running", "unconfirmed",
+                         "interrupted", "running", "completed"] {
+            let page = try await library.page(ChatHistory(id: 1, since: revision), reader: reader)
+            XCTAssertEqual(page.state, expected)
+            if expected == "completed" {
+                XCTAssertEqual(page.revision, revision)
+                XCTAssertEqual(page.unchanged, true)
+            }
+            revision = try XCTUnwrap(page.revision)
+        }
+        let methods = transport.snapshot().compactMap { $0["method"] as? String }
+        XCTAssertFalse(methods.contains { $0.hasPrefix("turn/") || $0.hasPrefix("thread/queue") })
+    }
+
     @MainActor func testLiveDesktopActivityProjection() async throws {
         guard let ids = ProcessInfo.processInfo.environment["NOW_CODEX_ACTIVITY_QA"], !ids.isEmpty else {
             throw XCTSkip("Requires local Codex threads with recorded work in the newest turn")
@@ -15,7 +76,7 @@ final class RecoveryTests: XCTestCase {
             XCTAssertTrue(library.select(library.register(target)))
             let page = try await library.page(ChatHistory(id: 1, since: ""), reader: reader)
             let notes = page.rows.filter { $0.kind == "note" }.count
-            print("Desktop activity rows", notes, "in", page.rows.count, "latest transcript rows")
+            print("Desktop activity rows", notes, "in", page.rows.count, "monitor state", page.state ?? "missing")
             XCTAssertGreaterThan(notes, 0)
         }
     }

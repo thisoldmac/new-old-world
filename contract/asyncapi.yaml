@@ -4294,7 +4294,14 @@ components:
         revision: { type: string, maxLength: 36 }
         anchor: { type: string, maxLength: 36, description: Opaque identity for local draft recovery only. }
         unchanged: { type: boolean, description: Preserve all loaded pages when true. }
-        state: { enum: [running, completed, failed, unconfirmed] }
+        state:
+          enum: [running, completed, failed, unconfirmed, interrupted]
+          description: >
+            Latest turn only. Running includes recent activity on an unfinished
+            turn observed through another reader. Unconfirmed means the reader
+            cannot establish execution or completion. Continue following both
+            states without resubmission. Interrupted requires evidence that the
+            turn ended. None of these states grants ownership of the turn.
         id: { type: integer, description: Echoes the chat.history id. }
         rows:
           type: array

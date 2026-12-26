@@ -17,10 +17,16 @@ decoder now share the 8 MiB record limit. A failed refresh preserves
 the last displayed snapshot. The earlier emulator fixture included
 commands in summary responses, so it missed this distinction.
 
-**Unverified on hardware.** The independent reader can see persisted
-activity while reporting the thread as unloaded and the turn as
-interrupted. Desktop sidebar status and unsaved work remain unavailable
-through that reader.
+**Recovery tested with a live Desktop reader and a scripted Mac OS 9.1
+QEMU session.** The independent reader can report an unfinished Desktop
+turn as interrupted even as items accumulate. NOW treats recent item
+times or growth on the same turn as evidence of work for 90 seconds.
+Without fresh evidence it shows a waiting status and keeps checking
+while following the latest page. An interrupted turn with a completion
+timestamp is displayed as interrupted. In QEMU a host restart restored
+the active conversation and the final reply arrived without resubmission.
+The new statuses still need hardware verification. The reader cannot
+confirm unsaved work or take control of the Desktop turn.
 
 ## PowerPC conversation recovery (2026-12-25)
 

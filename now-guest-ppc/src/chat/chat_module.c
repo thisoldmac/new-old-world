@@ -4485,9 +4485,18 @@ static void chat_status_text(char *out, long cap)
         return;
     }
     if (in_codex() && !g_view && *g_turn_state && strcmp(g_turn_state, "completed")) {
-        snprintf(out, (size_t)cap, "%s", !strcmp(g_turn_state, "running") ? "Running in Codex..."
-            : !strcmp(g_turn_state, "failed") ? "Last turn failed. Check Work for details."
-            : "Completion unconfirmed. Check Codex before retrying.");
+        const char *message;
+        if (!strcmp(g_turn_state, "failed"))
+            message = "Last turn failed. Check Work for details.";
+        else if (!strcmp(g_turn_state, "interrupted"))
+            message = "Turn interrupted in Codex.";
+        else if (!g_follow.following || g_history.newer)
+            message = "Choose Latest to follow Codex.";
+        else if (!strcmp(g_turn_state, "running"))
+            message = "Working in Codex...";
+        else
+            message = "Waiting for Codex. Checking for updates...";
+        snprintf(out, (size_t)cap, "%s", message);
         return;
     }
     if (in_codex()) {

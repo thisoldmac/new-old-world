@@ -72,7 +72,8 @@ final class CodexLibrary {
         var rows = [ChatTranscriptRow]()
         var older: String?
         var revision = UUID().uuidString
-        var state: String?
+        var observation: CodexTurnObservation?
+        var state: String? { observation?.state }
         var headCount = 0
         var headCursor: String?
         var query: String?
@@ -301,12 +302,9 @@ final class CodexLibrary {
             }
             if page.older == nil && live {
                 let newest = (object["data"] as? [[String: Any]])?.first
-                switch newest?["status"] as? String {
-                case "inProgress": page.state = "running"
-                case "completed": page.state = "completed"
-                case "failed": page.state = "failed"
-                case "interrupted": page.state = "unconfirmed"
-                default: break
+                page.observation = newest.map {
+                    CodexTurnObservation(turn: $0, previous: snapshots[view]?.observation,
+                                         now: Date().timeIntervalSince1970)
                 }
                 page.headCount = rows.count
                 page.headCursor = cursor
@@ -316,9 +314,14 @@ final class CodexLibrary {
             if cursor == nil { break }
         }
         if live, taken == 0, let previous {
-            if previous.revision == request.since, previous.state == page.state,
+            if previous.revision == request.since, previous.observation?.id == page.observation?.id,
                previous.headCursor == page.headCursor, previous.headCount == page.headCount,
                previous.rows.suffix(page.headCount).elementsEqual(page.rows.suffix(page.headCount)) {
+                // Items without display rows can advance between polls. Retain
+                // their watermark so identical reads cannot renew activity.
+                if snapshots[view]?.revision == previous.revision {
+                    snapshots[view]?.observation = page.observation
+                }
                 return ChatTranscript(revision: previous.revision, unchanged: true, state: page.state,
                                       id: request.id, rows: [], more: false)
             }
@@ -344,5 +347,64 @@ extension CodexAppServerClient {
         if full { params["limit"] = 1; params["itemsView"] = "full"; params["deferImages"] = true }
         params["cursor"] = cursor
         return try await request(method: "thread/turns/list", params: params)
+    }
+}
+
+/// An independent app-server reconstructs an open Desktop rollout as
+/// interrupted. Observe only item metadata, never acquire the writer or
+/// replay a submission. A quiet reader is not proof of a stopped turn.
+struct CodexTurnObservation {
+    private static let activityWindow: TimeInterval = 90
+    let id: String?
+    private let itemCount: Int
+    private let lastActivity: TimeInterval?
+    let state: String?
+
+    init(turn: [String: Any], previous: Self?, now: TimeInterval) {
+        let turnID = turn["id"] as? String
+        let items = turn["items"] as? [[String: Any]] ?? []
+        id = turnID
+        itemCount = items.count
+        guard turn["status"] as? String == "interrupted" else {
+            lastActivity = nil
+            switch turn["status"] as? String {
+            case "inProgress": state = "running"
+            case "completed": state = "completed"
+            case "failed": state = "failed"
+            default: state = nil
+            }
+            return
+        }
+        if turn["completedAt"] is NSNumber {
+            lastActivity = nil
+            state = "interrupted"
+            return
+        }
+        // A partial final answer is not proof of either execution or success.
+        if items.contains(where: { $0["phase"] as? String == "final_answer" }) {
+            lastActivity = nil
+            state = "unconfirmed"
+            return
+        }
+        var latest: TimeInterval?
+        if let previous, let turnID, !turnID.isEmpty, previous.id == turnID {
+            latest = previous.lastActivity
+            if items.count > previous.itemCount { latest = now }
+        }
+        // On the first read after restart there is no previous snapshot.
+        // Item times are milliseconds, unlike the turn's epoch seconds.
+        for item in items where item["type"] as? String != "userMessage" {
+            for field in ["completedAtMs", "startedAtMs"] {
+                guard let ms = item[field] as? NSNumber else { continue }
+                let time = ms.doubleValue / 1000
+                if time <= now && time > (latest ?? 0) { latest = time }
+            }
+        }
+        lastActivity = latest
+        if let latest, now >= latest, now - latest <= Self.activityWindow {
+            state = "running"
+        } else {
+            state = "unconfirmed"
+        }
     }
 }
