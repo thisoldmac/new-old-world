@@ -206,7 +206,7 @@ a Codex request is waiting for approval.
 1. Choose **Connect to Codex** in Chat or in the host's Connections panel.
    Check the requesting Mac's machine ID on the host and choose **Allow
    and Remember**. If a different ID has access, **Replace and Remember**
-   moves access to the new ID and resets automatic Desktop permissions.
+   moves access to the new ID.
    A change of network address can give the same Mac a new ID. If another
    session is using the library, disconnect it first. Denying a request
    keeps the previous approval. Select **Check host approval** in Chat to
@@ -239,14 +239,11 @@ refreshes these when you open the thread and after a successful reply.
 Changes made in Desktop can stay private to that window until a turn
 is saved. Make changes there while it owns the thread.
 
-If another Codex window already owns the thread, the PowerPC asks
-whether to use that window's model and permissions. Choose **Allow** to
-queue the prompt on the same thread. To remember this choice for all Desktop-owned
-threads on this Mac, enable **Always use Desktop model and permissions
-for Desktop-owned threads** in Connections. Revoking Codex access clears
-that preference. The owning window handles tool approvals. Activity
-and tool summaries can lag behind Desktop. **Deny** leaves the prompt
-unsent and restores it if the editor is still empty. **Stop** requests
+Once this Mac has Codex access, sending to a Desktop-owned thread
+automatically queues the prompt on that thread. Desktop keeps its
+model and permissions and handles tool approvals. Opening the thread
+only reads its history. Activity and tool summaries can lag behind
+Desktop. **Stop** requests
 withdrawal while queued. Once the owner takes the turn, **Stop** only
 ends monitoring. Check Desktop before resending after a disconnect.
 

@@ -61,7 +61,6 @@ final class CodexLibrary {
         return ref
     }
     private(set) var selection: CodexTarget?
-    private(set) var desktopChoice = CodexReview.DesktopChoice()
     private var directory: [ChatRosterRow]?
     private var archives: [String: CodexTarget] = [:]
     private var tokens: [String: String] = [:]
@@ -221,7 +220,6 @@ final class CodexLibrary {
         let selected = token.flatMap { resolve($0) }
         guard token == nil || selected != nil else { return false }
         generation += 1
-        if selected != selection { desktopChoice = CodexReview.DesktopChoice() }
         selection = selected
         writableRef = token
         lastTurn = nil

@@ -3845,8 +3845,8 @@ components:
             A model's host-minted ref from this connection's catalog
             pages, or the active codex row's own ref after chat.open.
             That ref requires build mode, the same live session and an
-            explicit host grant for the library. Only an approved handoff
-            may enqueue on an existing writer (see chat.status).
+            explicit host grant for the library. This grant includes
+            continuing a thread on its existing writer (see chat.status).
             Unknown or stale refs are answered chat.result
             ok:false unknown-model — a well-formed refusal, never a
             protocol error, which is what keeps the catalog additive.
@@ -3930,12 +3930,9 @@ components:
           maxLength: 768
           description: >
             Full printable action for explicit review. Never truncate.
-            For an active writer, ask before first using its settings
-            unless the host has enabled automatic Desktop handoff for
-            this approved machine across threads and reconnects.
-            Revoking library access clears that setting. A guest dialog
-            grants handoff only for the open thread on this connection
-            until native execution resumes. Tool approvals remain separate. Only
+            An authorized Codex session automatically uses the existing
+            writer's model and permissions for a Desktop-owned thread.
+            Attaching never approves an individual tool action. Only
             a matching client message ID may supply the final reply.
             Stop can withdraw a pending submission. Once accepted, the
             original writer owns execution and cancellation.

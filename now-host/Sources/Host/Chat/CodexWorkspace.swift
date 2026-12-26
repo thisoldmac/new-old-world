@@ -8,6 +8,17 @@ enum CodexWorkspace {
         CodexAppServerClient, CodexTarget, AgentTurnInput, CodexMode, CodexReview
     ) async throws -> AgentTurnStream
 
+    static func validateDesktopAttachment(reader: CodexAppServerClient, target: CodexTarget,
+                                          review: CodexReview) async throws {
+        try Task.checkCancellation()
+        try await reader.validateWorkspace(target)
+        // The connection may have closed or been revoked during thread/read.
+        try Task.checkCancellation()
+        guard review.canAttachToDesktop else {
+            throw CodexNotSubmitted(reason: "Codex access changed. Reconnect before sending.")
+        }
+    }
+
     static func open(
         reader: CodexAppServerClient, target: CodexTarget, input: AgentTurnInput,
         mode: CodexMode, review: CodexReview
@@ -30,7 +41,6 @@ enum CodexWorkspace {
             try Task.checkCancellation()
             let ready = try await client.prepareWorkspace(target, selectedModel: input.model,
                                                           effort: input.effort, tools: input.tools)
-            review.resumedLocally()
             let stream = try await client.runWorkspaceTurn(ready, prompt: input.prompt,
                                                            effort: input.effort, tools: input.tools)
             return AgentTurnStream(events: stream, stop: { await client.stopServer() },
@@ -40,16 +50,12 @@ enum CodexWorkspace {
                                    })
         } catch is CodexWriterBusy {
             await client.stopServer()
-            guard await review.askDesktop() else {
-                throw CodexNotSubmitted()
-            }
-            try Task.checkCancellation()
-            try await reader.validateWorkspace(target)
-            return AgentTurnStream(events: await reader.ownerStream(target, prompt: input.prompt, review: review), stop: {},
-                                   followUp: AgentFollowUp(action: .queue) { text in
-                                       try await reader.validateWorkspace(target)
-                                       _ = try await reader.enqueue(target, prompt: text)
-                                   })
+            try await validateDesktopAttachment(reader: reader, target: target, review: review)
+            let events = await reader.ownerStream(target, prompt: input.prompt, review: review)
+            return AgentTurnStream(events: events, stop: {}, followUp: AgentFollowUp(action: .queue) { text in
+                try await validateDesktopAttachment(reader: reader, target: target, review: review)
+                _ = try await reader.enqueue(target, prompt: text)
+            })
         } catch {
             await client.stopServer()
             throw error

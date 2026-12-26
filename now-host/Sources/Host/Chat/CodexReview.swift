@@ -14,11 +14,7 @@ enum CodexMode: String, Sendable {
 /// Decisions belong to one live turn, including while it is parked.
 @MainActor
 final class CodexReview {
-    // The library replaces this reference on selection changes. A parked
-    // turn can never grant handoff for the newly selected conversation.
-    final class DesktopChoice { var allowed = false }
-    private let desktop: DesktopChoice
-    private let automaticDesktop: () -> Bool
+    private let hasLibraryGrant: () -> Bool
     private let deliver: (ChatStatus) -> Void
     private let request: Int
     var awaitingDecision: Bool { pending != nil }
@@ -41,25 +37,16 @@ final class CodexReview {
         }
     }
 
-    init(request: Int, desktop: DesktopChoice = DesktopChoice(),
-         automaticDesktop: @escaping () -> Bool = { false },
+    init(request: Int, hasLibraryGrant: @escaping () -> Bool = { false },
          deliver: @escaping (ChatStatus) -> Void) {
-        self.desktop = desktop
-        self.automaticDesktop = automaticDesktop
+        self.hasLibraryGrant = hasLibraryGrant
         self.request = request
         self.deliver = deliver
     }
 
-    func askDesktop() async -> Bool {
-        guard !stopped else { return false }
-        if automaticDesktop() || desktop.allowed { return true }
-        desktop.allowed = await ask("Desktop model & access for this open chat?")
-        return desktop.allowed
-    }
-
-    func resumedLocally() {
-        desktop.allowed = false
-    }
+    // The library grant covers the writer handoff only. A parked turn
+    // keeps its original grant, even if the same machine reconnects.
+    var canAttachToDesktop: Bool { !stopped && hasLibraryGrant() }
 
     func ask(_ detail: String) async -> Bool {
         guard !stopped, pending == nil, detail.utf8.count <= 768,
