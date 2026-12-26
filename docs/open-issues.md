@@ -7,6 +7,19 @@ search:
 
 # Open issues
 
+## Codex provider errors in PowerPC Chat (2026-12-26)
+
+**Tested in Mac OS 9.1 QEMU with scripted provider data.** The guest
+displayed a long failure message live, after a changed snapshot and
+after reconnecting to a new host session. A failed turn contributes
+its public error message to conversation and work history. The host
+excludes diagnostic fields from these rows. A single live receipt
+can abbreviate an oversized message. Reloaded history pages the text.
+
+**Pending hardware confirmation.** Check the failed turn on the
+PowerBook. An error discarded by the provider before a turn was
+recorded cannot be reconstructed from Codex history.
+
 ## Codex workspace submission diagnostics (2026-12-26)
 
 **Tested with scripted app-server replies.** NOW names failed model,
@@ -24,8 +37,9 @@ the turn's write permissions. New threads still require an empty list
 in Ask and Auto. A preflight refusal returns its reason and the draft
 flag separately from a running-thread conflict.
 
-**Pending hardware confirmation.** Retry the existing thread in Ask
-and check the next outside-workspace approval on the PowerBook.
+**Observed on the PowerBook.** The retry passed the root check and
+started a turn. A separate provider refusal ended it. An outside-workspace
+approval still needs hardware confirmation.
 
 ## PowerPC Chat activity (2026-12-25)
 

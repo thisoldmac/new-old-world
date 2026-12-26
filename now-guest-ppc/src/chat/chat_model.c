@@ -322,7 +322,8 @@ int chat_parse_history(const char *reply, ChatHistoryRow *rows, int max,
             row->kind = row->step.action == kStepElapsed ? kChatLineElapsed :
                 now_json_find_bool(object, "failed", 0) ? kChatLineFailure : kChatLineWork;
         } else if (!strcmp(kind, "note")) {
-            row->kind = kChatLineMarker;
+            row->kind = now_json_find_bool(object, "failed", 0)
+                ? kChatLineFailure : kChatLineMarker;
         } else {
             row->kind = kChatLineModel;
         }

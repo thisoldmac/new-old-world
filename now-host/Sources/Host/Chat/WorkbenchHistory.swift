@@ -105,6 +105,7 @@ enum WorkbenchHistory {
                     if let summary { add(summary.text) }
                 }
             }
+            if view == .work { rows += CodexTurnFailure.rows(turn) }
         }
         return rows
     }

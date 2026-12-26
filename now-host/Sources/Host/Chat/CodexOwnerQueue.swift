@@ -91,7 +91,9 @@ extension CodexAppServerClient {
                         if let elapsed = match.elapsed { sink.yield(.workSummary(elapsed)) }
                         return
                     }
-                    if match.status == "failed" { break }
+                    if let failure = match.failure {
+                        throw ChatFault.refuse(code: "provider-error", reason: failure)
+                    }
                     // Another app-server can report an unfinished rollout as
                     // interrupted until the owner persists its completion.
                 }
@@ -119,6 +121,7 @@ extension CodexAppServerClient {
         let text: String
         let items: [[String: Any]]
         let elapsed: ChatStep?
+        let failure: String?
     }
 
     static func ownerTurn(_ data: Data, clientID: String) throws -> OwnerTurn? {
@@ -135,7 +138,8 @@ extension CodexAppServerClient {
                       item["phase"] as? String == "final_answer" else { return nil }
                 return item["text"] as? String
             }.joined(separator: "\n")
-            return OwnerTurn(status: status, text: text, items: items, elapsed: ChatStep.elapsed(turn))
+            return OwnerTurn(status: status, text: text, items: items, elapsed: ChatStep.elapsed(turn),
+                             failure: CodexTurnFailure.message(turn))
         }
         return nil
     }

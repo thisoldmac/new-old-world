@@ -2,6 +2,65 @@ import XCTest
 @testable import Host
 
 final class ChatTimelineTests: XCTestCase {
+    @MainActor func testProviderErrorSurvivesRefreshAndNewSession() async throws {
+        let reason = String(repeating: "Provider rejected this request. ", count: 10) + "End."
+        let item: [String: Any] = ["type": "userMessage", "clientId": "mine",
+                                   "content": [["type": "text", "text": "Build"]]]
+        let failed: [String: Any] = ["status": "failed", "items": [item],
+            "error": ["message": reason, "additionalDetails": "private details"]]
+        let page: [String: Any] = ["data": [failed]]
+        let active: [String: Any] = ["data": [["status": "inProgress", "items": [item]]]]
+        let transport = ScriptedCodexTransport(responses: ["thread/turns/list": [active, page, page, page]])
+        let reader = CodexAppServerClient(transport: transport)
+        defer { Task { await reader.stopServer() } }
+        func session() throws -> CodexLibrary {
+            let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+            let library = CodexLibrary(key: key)
+            XCTAssertTrue(library.select(library.register(CodexTarget(id: "thread", cwd: "/tmp"))))
+            return library
+        }
+        let library = try session()
+        let initial = try await library.page(ChatHistory(id: 1, since: ""), reader: reader)
+        let next = try await library.page(ChatHistory(id: 2, since: initial.revision), reader: reader)
+        let unchanged = try await library.page(ChatHistory(id: 3, since: next.revision), reader: reader)
+        let reopened = try await session().page(ChatHistory(id: 4, since: ""), reader: reader)
+        XCTAssertTrue(unchanged.unchanged == true)
+        XCTAssertEqual(next.rows, reopened.rows)
+        XCTAssertEqual(next.state, "failed")
+        XCTAssertEqual(next.rows.first?.text, "Build")
+        XCTAssertTrue(next.rows.dropFirst().allSatisfy { $0.kind == "note" && $0.failed == true })
+        XCTAssertEqual(next.rows.dropFirst().map(\.text).joined(), "Codex: " + reason)
+        let data = try CodexJSON.data(page)
+        XCTAssertEqual(try CodexTarget.recent(data), next.rows)
+        XCTAssertEqual(try CodexAppServerClient.ownerTurn(data, clientID: "mine")?.failure, "Codex: " + reason)
+        XCTAssertEqual(try WorkbenchHistory.codex(data, view: .work, query: nil), Array(next.rows.dropFirst()))
+        let live = ChatResult(id: 33, ok: false, code: "provider-error", message: reason)
+        XCTAssertEqual(ChatWireService.fittingResult(live).message, reason)
+        var huge = live
+        huge.message = String(repeating: "\n\\", count: 5000)
+        let fit = ChatWireService.fittingResult(huge)
+        XCTAssertTrue(fit.message?.hasSuffix("...") == true)
+        XCTAssertLessThan(try ControlMessageCodec.encode(.chatResult(fit)).count, ChatDeltaChunking.controlCap)
+        XCTAssertTrue(CodexTurnFailure.rows(["status": "completed", "error": ["message": "stale"]]).isEmpty)
+        XCTAssertEqual(CodexTurnFailure.rows(["status": "failed"]).first?.failed, true)
+    }
+
+    func testLiveFailurePreservesPublicMessage() async throws {
+        let transport = ScriptedCodexTransport(responses: ["turn/start": [["turn": ["id": "turn"]]]])
+        let client = CodexAppServerClient(transport: transport)
+        let stream = try await client.runWorkspaceTurn(CodexTarget(id: "one", cwd: "/fixture"),
+            prompt: "Test", effort: nil, tools: nil)
+        transport.emit(["method": "turn/completed", "params": ["turn": ["id": "turn", "status": "failed",
+            "error": ["message": "Rate limit reached.", "additionalDetails": "private"]]]])
+        do {
+            for try await _ in stream {}
+            XCTFail("Failed turn completed")
+        } catch ChatFault.refuse(_, let reason) {
+            XCTAssertEqual(reason, "Codex: Rate limit reached.")
+        }
+        await client.stopServer()
+    }
+
     private var command: [String: Any] {
         ["id": "item-one", "type": "commandExecution", "exitCode": 0,
          "command": "/bin/zsh -lc 'export TOKEN=private; swift test --filter Example'",

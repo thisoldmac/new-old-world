@@ -227,7 +227,10 @@ a Codex request is waiting for approval.
    You can resume a thread that lists other folders. In Ask and Auto,
    listing a folder does not give the new turn permission to write there.
    Codex routes requests for extra access to the selected reviewer.
-4. Scroll toward either end to load more history automatically.
+4. If Codex reports a failed turn, its message appears in red below the
+   turn. Reopening the conversation restores the error from Codex history.
+   You can also find it in Work history.
+   Scroll toward either end to load more history automatically.
    The initial window covers up to 96 rows and expands through the latest
    prompt and answer, keeping up to 600 rows in memory. **Earlier** remains
    available. **Latest** returns to the tail if you are browsing older pages.

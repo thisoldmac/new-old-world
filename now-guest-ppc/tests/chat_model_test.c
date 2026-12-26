@@ -882,6 +882,27 @@ static void test_sidebar_damage(void)
     assert(chat_row_change(&row, &next) == kChatRowStructure);
 }
 
+static void test_provider_error(void)
+{
+    ChatHistoryRow rows[2];
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    char text[kChatCols];
+    memset(&w, 1, sizeof w);
+    assert(chat_parse_history("{\"rows\":["
+        "{\"kind\":\"note\",\"failed\":true,\"text\":\"Codex: Request \"},"
+        "{\"kind\":\"note\",\"failed\":true,\"continuation\":true,\"text\":\"rejected.\"}]}",
+        rows, 2, NULL) == 2);
+    assert(rows[0].kind == kChatLineFailure && rows[1].kind == kChatLineFailure);
+    chat_transcript_reset(&t);
+    chat_prepend_history(&t, rows, 2);
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(chat_page_text(&p, &t, &w, 0, text) == kChatFailure);
+    assert(!strcmp(text, "Codex: Request rejected."));
+    assert(!chat_step_command(&t, 0));
+}
+
 static void test_timeline(void)
 {
     ChatTranscript t;
@@ -925,6 +946,7 @@ static void test_timeline(void)
 
 int main(void)
 {
+    test_provider_error();
     test_timeline();
     test_sidebar_damage();
     test_history_window();

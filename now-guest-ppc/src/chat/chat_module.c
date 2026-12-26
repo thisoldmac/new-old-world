@@ -1972,7 +1972,7 @@ static void chat_note(int kind, const char *reply)
         int ok = 0;
         g_review[0] = 0;
         char code[24];
-        char message[96];
+        static char message[kNowMaxControl];
         int parsed = chat_parse_result(reply, &ok, code, sizeof code,
                                        message, sizeof message);
 
@@ -2013,12 +2013,15 @@ static void chat_note(int kind, const char *reply)
                 && now_json_find_bool(reply, "notSubmitted", 0))
                 prompt_set(g_codex_prompt);
 
-            if (message[0] != '\0') {
+            if (!strcmp(code, "provider-error") && message[0]) {
+                chat_transcript_add(&g_transcript, kChatLineFailure, "* ", message);
+                line[0] = 0;
+            } else if (message[0] != '\0') {
                 snprintf(line, sizeof line, "%.20s - %.90s", code, message);
             } else {
                 snprintf(line, sizeof line, "%.20s", code);
             }
-            if (strcmp(code, "cancelled") || !g_last_failure_marker[0])
+            if (*line && (strcmp(code, "cancelled") || !g_last_failure_marker[0]))
                 chat_transcript_add(&g_transcript, kChatLineMarker, "* ", line);
         }
         if (g_streaming && parsed) g_want_lists = true;
@@ -4660,7 +4663,7 @@ static void chat_status_text(char *out, long cap)
     if (in_codex() && !g_view && *g_turn_state && strcmp(g_turn_state, "completed")) {
         const char *message;
         if (!strcmp(g_turn_state, "failed"))
-            message = "Last turn failed. Check Work for details.";
+            message = "Last turn failed. See the conversation for details.";
         else if (!strcmp(g_turn_state, "interrupted"))
             message = "Turn interrupted in Codex.";
         else if (!g_follow.following || g_history.newer)

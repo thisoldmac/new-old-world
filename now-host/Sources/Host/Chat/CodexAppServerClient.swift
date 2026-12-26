@@ -356,7 +356,7 @@ actor CodexAppServerClient {
                 active.continuation.finish()
                 removeTurn(turnID)
             } else {
-                failTurn(turnID, reason: "Codex turn failed")
+                failTurn(turnID, reason: turn.flatMap(CodexTurnFailure.message) ?? "Codex turn failed")
             }
         case "item/started", "item/completed":
             let item = params["item"] as? [String: Any]

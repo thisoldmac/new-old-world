@@ -4339,7 +4339,12 @@ components:
                 description: Model includes public commentary. Tool denotes one operation.
               call: { type: string, maxLength: 16, description: Opaque activity identity within the selected conversation. }
               action: { $ref: '#/components/schemas/ChatStepAction' }
-              failed: { type: boolean, description: Keep this operation visible outside folded groups. }
+              failed:
+                type: boolean
+                description: >
+                  Keep a failed operation or provider error visible outside folded
+                  groups. A failed note carries the public error message recorded
+                  for this turn and may span continuation rows.
               continuation:
                 type: boolean
                 description: >

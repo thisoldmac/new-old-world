@@ -89,6 +89,7 @@ struct CodexTarget: Equatable, Sendable {
                 }
                 rows += lines(text, kind: person ? "person" : "model")
             }
+            rows += CodexTurnFailure.rows(turn)
             if activity, let elapsed = ChatStep.elapsed(turn) { rows.append(elapsed.row) }
         }
         return rows

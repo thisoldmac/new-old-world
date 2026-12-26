@@ -253,7 +253,7 @@ final class ChatWireService: ObservableObject {
                 failure = refusal.reason
             } catch let ChatFault.refuse(_, reason) {
                 ok = false
-                failure = String(CloudText.displayable(reason).prefix(90))
+                failure = CloudText.displayable(reason)
             } catch { ok = false }
             if parked[target.id] != nil {
                 asker.send(.chatResult(ChatResult(id: request.id, ok: ok && !Task.isCancelled,
@@ -1793,6 +1793,22 @@ final class ChatWireService: ObservableObject {
         clearActive: Bool
     ) {
         if clearActive { active[key] = nil }
-        asker.send(.chatResult(result))
+        asker.send(.chatResult(Self.fittingResult(result)))
+    }
+
+    // Only the immediate receipt must fit a single frame. History pages
+    // retain the complete text even for heavily escaped provider messages.
+    static func fittingResult(_ result: ChatResult) -> ChatResult {
+        guard !result.ok, let text = result.message else { return result }
+        var answer = result
+        var prefix = text.prefix(ChatDeltaChunking.controlCap)
+        while !prefix.isEmpty {
+            answer.message = String(prefix) + (prefix.endIndex == text.endIndex ? "" : "...")
+            if let data = try? ControlMessageCodec.encode(.chatResult(answer)),
+               data.count < ChatDeltaChunking.controlCap { return answer }
+            prefix = prefix.prefix(prefix.count / 2)
+        }
+        answer.message = "Turn failed. Check history."
+        return answer
     }
 }
