@@ -701,6 +701,27 @@ static void test_table_layout(void)
     assert(!p.table[0].wide && p.table[0].first == 0);
 }
 
+static void test_table_spare_width(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    ChatRowStyle r;
+    char text[kChatCols];
+    memset(&w, 8, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "Processor|Processor|Processor|Processor|Processor|Processor\n"
+                             "---|---|---|---|---|---\n");
+    chat_page_fit(&p, &t, &w, 400, 0);
+    assert(p.table[0].wide);
+    chat_page_row(&p, &t, &w, 1, text, &r);
+    assert(r.table->count == 4 && r.table->last);
+    assert(!strcmp(r.table->cell[3].text, "Processor"));
+    chat_page_fit(&p, &t, &w, 600, 0);
+    assert(!p.table[0].wide && p.table[0].width[5] == 100);
+}
+
 static void test_table_boundaries(void)
 {
     ChatTranscript t;
@@ -868,6 +889,7 @@ int main(void)
     test_activity_group();
     test_table_stream();
     test_table_layout();
+    test_table_spare_width();
     test_table_boundaries();
     test_markdown();
     test_markdown_reflow();

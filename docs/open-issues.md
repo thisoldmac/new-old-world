@@ -73,7 +73,10 @@ cells and header arrows for horizontal scrolling. The parser accepts
 2 to 16 columns and rows up to 2047 MacRoman bytes. Escape literal pipes
 with a backslash. Irregular rows fall back to ordinary transcript text.
 Native tests cover streaming, alignment, resizing and literal contexts.
-Emulator and hardware checks for tables are pending.
+Mac OS 9.1 QEMU showed the saved table, a streaming table with wrapped
+and styled cells, and horizontal navigation in both directions using
+the arrow keys with an empty composer. Header clicks and physical
+hardware remain unverified.
 
 Inline matching looks ahead at most 512 bytes per delimiter. Source text
 remains intact for copying. In Mac OS 9.1 QEMU, a saved reply showed the

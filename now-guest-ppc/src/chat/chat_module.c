@@ -3388,6 +3388,18 @@ static void context_menu(int row, Point local)
     else if (choice >= 1 && choice <= 3) thread_action(row, "pra"[choice - 1]);
 }
 
+static Boolean scroll_table(int source, int direction)
+{
+    int header, end;
+    if (!chat_table_scroll(&g_page, source, direction)) return false;
+    header = g_page.header[source];
+    end = header + 1;
+    while (end < g_page.count && g_page.style[end] == kChatTable
+           && g_page.header[end] == header) ++end;
+    inval_rows(header, end);
+    return true;
+}
+
 static Boolean chat_click(const EventRecord *event, Point local)
 {
     ControlRef control;
@@ -3731,13 +3743,7 @@ static Boolean chat_click(const EventRecord *event, Point local)
             int x = local.h - g_r.transcript.left - 17;
             int direction = x >= 0 && x < kTableArrow ? -1 :
                             x >= g_page.width - kTableArrow && x < g_page.width ? 1 : 0;
-            if (direction && chat_table_scroll(&g_page, line, direction)) {
-                int end = line + 1;
-                while (end < g_page.count && g_page.style[end] == kChatTable
-                       && g_page.header[end] == line) ++end;
-                inval_rows(line, end);
-                return true;
-            }
+            if (direction && scroll_table(line, direction)) return true;
         }
         /* Row selection. This tracking loop is OURS, so pump.h's rule
            binds it: every pass services the wire. Unlike TEClick above
@@ -4119,6 +4125,17 @@ static Boolean chat_key(const EventRecord *event)
             return true;
         }
         if (c != 0x1E && c != 0x1F) return true;
+    }
+    /* Empty composer only. The sidebar owns disclosure arrows and
+       TextEdit owns all caret movement once there is a draft. */
+    if (!g_search && g_focus_row < 0 && !prompt_size() && (c == 0x1c || c == 0x1d)) {
+        int row, bottom = g_top + visible_lines(), lines = page_rows();
+        for (row = g_top; row < bottom && row < lines; ++row) {
+            int source = chat_page_source(&g_page, row);
+            if (source >= 0 && g_page.style[source] == kChatTable
+                && g_page.table[g_page.header[source]].wide)
+                return scroll_table(source, c == 0x1c ? -1 : 1);
+        }
     }
     if (!g_search && (c == 0x1E || c == 0x1F) && (g_focus_row >= 0 || prompt_size() == 0)
         && g_r.sidebar_visible && g_chat_count > 0) {

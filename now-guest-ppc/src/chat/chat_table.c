@@ -84,12 +84,17 @@ static void distribute(ChatTable *table, int width)
     for (c = 0; c < table->count; ++c)
         minimum += table->width[c] < kMinColumn ? table->width[c] : kMinColumn;
     if (minimum > width) {
+        int slots, cap;
         table->wide = 1;
         width -= 2 * kTableArrow;
+        slots = width / kMinColumn;
+        cap = slots ? width / slots : width;
+        for (c = 0; c < table->count; ++c)
+            if (table->width[c] > cap) table->width[c] = cap;
+        return;
     }
     while (remaining) {
         int cap = width / remaining, fixed = 0;
-        if (table->wide && cap < kMinColumn) cap = width < kMinColumn ? width : kMinColumn;
         for (c = 0; c < table->count; ++c) {
             int size = table->width[c];
             if (size > 0 && size <= cap) {
@@ -98,15 +103,21 @@ static void distribute(ChatTable *table, int width)
                 ++fixed;
             }
         }
-        if (!fixed || table->wide) {
+        if (!fixed) {
             for (c = 0; c < table->count; ++c)
                 if (table->width[c] > 0) table->width[c] = cap;
             break;
         }
         remaining -= fixed;
     }
-    for (c = 0; c < table->count; ++c)
+    for (c = 0; c < table->count; ++c) {
         if (table->width[c] < 0) table->width[c] = -table->width[c];
+        if (!remaining) {
+            int spare = width / (table->count - c);
+            table->width[c] += spare;
+            width -= spare;
+        }
+    }
 }
 
 static int wrap_cell(const ChatWidths *w, char *s, int header, int limit,
