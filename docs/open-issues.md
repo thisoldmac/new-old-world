@@ -7,6 +7,21 @@ search:
 
 # Open issues
 
+## Desktop progress in an open PowerPC conversation (2026-12-25)
+
+**Host tested against active Desktop threads.** Summary reads omitted
+commands and commentary, and a second size check dropped full replies
+above 1 MiB. The host requests the newest turn with activity and images
+deferred, then follows its cursor for older summaries. The transport and
+decoder now share the 8 MiB record limit. A failed refresh preserves
+the last displayed snapshot. The earlier emulator fixture included
+commands in summary responses, so it missed this distinction.
+
+**Unverified on hardware.** The independent reader can see persisted
+activity while reporting the thread as unloaded and the turn as
+interrupted. Desktop sidebar status and unsaved work remain unavailable
+through that reader.
+
 ## PowerPC conversation recovery (2026-12-25)
 
 **Tested in Mac OS 9.1 QEMU with a scripted Codex reader.** New

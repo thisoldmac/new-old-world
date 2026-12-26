@@ -1,5 +1,10 @@
 import Foundation
 
+enum CodexRPC {
+    // A single active Desktop turn includes all recorded command output.
+    static let maxRecordBytes = 8_388_608
+}
+
 protocol CodexAppServerTransport: Sendable {
     func start(
         receive: @escaping @Sendable (String) -> Void,
@@ -104,11 +109,11 @@ final class SystemCodexAppServerTransport: CodexAppServerTransport,
             // waiters get an error instead of silently losing a response.
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer[..<newline]
-                guard line.count <= 8_388_608 else { break }
+                guard line.count <= CodexRPC.maxRecordBytes else { break }
                 lines.append(String(decoding: line, as: UTF8.self))
                 buffer.removeSubrange(...newline)
             }
-            if buffer.count > 8_388_608 {
+            if buffer.count > CodexRPC.maxRecordBytes {
                 buffer.removeAll()
                 process?.terminate()
                 return nil

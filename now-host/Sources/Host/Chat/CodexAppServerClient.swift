@@ -157,8 +157,7 @@ actor CodexAppServerClient {
         return try await rawRequest(method: method, params: params, timeout: 20)
     }
 
-    // A full turn can exceed the transport line limit. Abandon only this
-    // optional read so the summary and other clients can still use the server.
+    // A slow activity probe should time out independently of other requests.
     func latestOwnerHistory(_ id: String) async throws -> Data {
         try await ensureStarted()
         return try await rawRequest(method: "thread/turns/list", params: [
@@ -205,7 +204,7 @@ actor CodexAppServerClient {
     }
 
     private func receive(_ line: String) {
-        guard line.utf8.count <= 1_048_576,
+        guard line.utf8.count <= CodexRPC.maxRecordBytes,
             let data = line.data(using: .utf8),
             let object = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any] else { return }

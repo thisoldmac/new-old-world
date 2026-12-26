@@ -2,6 +2,55 @@ import XCTest
 @testable import Host
 
 final class RecoveryTests: XCTestCase {
+    @MainActor func testLiveDesktopActivityProjection() async throws {
+        guard let ids = ProcessInfo.processInfo.environment["NOW_CODEX_ACTIVITY_QA"], !ids.isEmpty else {
+            throw XCTSkip("Requires local Codex threads with recorded work in the newest turn")
+        }
+        let reader = CodexAppServerClient(projectsEnabled: true)
+        defer { Task { await reader.stopServer() } }
+        for id in ids.split(separator: ",") {
+            let target = try await reader.lookup(String(id))
+            let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+            let library = CodexLibrary(key: key)
+            XCTAssertTrue(library.select(library.register(target)))
+            let page = try await library.page(ChatHistory(id: 1, since: ""), reader: reader)
+            let notes = page.rows.filter { $0.kind == "note" }.count
+            print("Desktop activity rows", notes, "in", page.rows.count, "latest transcript rows")
+            XCTAssertGreaterThan(notes, 0)
+        }
+    }
+
+    @MainActor func testOpenConversationReadsLatestActivityThenPagesOlderSummaries() async throws {
+        let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
+        let library = CodexLibrary(key: key)
+        XCTAssertTrue(library.select(library.register(CodexTarget(id: "thread", cwd: "/tmp"))))
+        let transport = ScriptedCodexTransport(responses: ["thread/turns/list": [
+            ["nextCursor": "before-current", "data": [["status": "interrupted", "items": [
+                ["type": "agentMessage", "phase": "commentary", "text": "Testing"],
+                ["type": "commandExecution", "exitCode": 0, "aggregatedOutput": String(repeating: "x", count: 1_100_000)]
+            ]]]],
+            ["data": [["status": "completed", "items": [
+                ["type": "agentMessage", "phase": "final_answer", "text": "Earlier"]
+            ]]]],
+            ["nextCursor": "before-current", "data": [["status": "interrupted", "items": [
+                ["type": "agentMessage", "phase": "commentary", "text": "Finishing"]
+            ]]]]
+        ]])
+        let reader = CodexAppServerClient(transport: transport)
+        let head = try await library.page(ChatHistory(id: 1, since: ""), reader: reader)
+        XCTAssertEqual(head.rows.map(\.text), ["Testing", "Local command - exit 0"])
+        let older = try await library.page(ChatHistory(id: 2, since: head.revision, cursor: 2), reader: reader)
+        XCTAssertEqual(older.rows.last?.text, "Earlier")
+        let refreshed = try await library.page(ChatHistory(id: 3, since: head.revision), reader: reader)
+        XCTAssertEqual(refreshed.rows.last?.text, "Finishing")
+        let reads = transport.snapshot().filter { $0["method"] as? String == "thread/turns/list" }
+            .compactMap { $0["params"] as? [String: Any] }
+        XCTAssertEqual(reads.compactMap { $0["itemsView"] as? String }, ["full", "summary", "full"])
+        XCTAssertEqual(reads.compactMap { $0["limit"] as? Int }, [1, 6, 1])
+        XCTAssertEqual(reads.compactMap { $0["deferImages"] as? Bool }, [true, true])
+        XCTAssertEqual(reads.compactMap { $0["cursor"] as? String }, ["before-current"])
+    }
+
     @MainActor func testDesktopRefreshKeepsScrollbackAcrossWorkAndFailure() async throws {
         let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
         let library = CodexLibrary(key: key)

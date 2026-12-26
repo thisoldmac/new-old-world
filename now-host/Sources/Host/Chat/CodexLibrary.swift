@@ -277,8 +277,22 @@ final class CodexLibrary {
         }
         var seen = Set<String>()
         while page.rows.count <= taken && (page.older != nil || page.rows.isEmpty) {
-            let data = try await reader.historyData(selection, cursor: page.older,
-                full: view != .conversation && view != .search)
+            let data: Data
+            if live && page.older == nil {
+                // Desktop summary pages omit commentary and commands, sometimes
+                // the entire active turn. Use its own cursor to page backwards.
+                do {
+                    data = try await reader.latestOwnerHistory(selection.id)
+                } catch {
+                    try Task.checkCancellation()
+                    // Never downgrade an already visible turn to a bare prompt.
+                    guard previous == nil else { throw error }
+                    data = try await reader.historyData(selection, cursor: nil)
+                }
+            } else {
+                data = try await reader.historyData(selection, cursor: page.older,
+                    full: view != .conversation && view != .search)
+            }
             guard stamp == generation, self.selection == selection else { throw CodexTarget.unavailable }
             let rows = try view == .conversation ? CodexTarget.recent(data, activity: live)
                 : WorkbenchHistory.codex(data, view: view, query: request.query)
