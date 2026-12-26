@@ -16,10 +16,16 @@ outcome uncertain. Check Desktop before resubmitting. The host records
 the stage and failed check in the Codex log category without recording
 the prompt, workspace path or provider response.
 
-**Unverified on hardware.** A previously reported failure on an existing
-thread has not been isolated. A disposable session passed the initial
-configuration checks. The next guest attempt needs to identify the
-failing stage before any permission or handoff changes.
+**Observed on hardware.** The host refused a resume with one additional
+writable root before sending the prompt. A preflight failure also appeared
+as busy. Resumed threads now accept a list of absolute paths. NOW supplies
+an explicit policy for each new turn and does not copy those paths into
+the turn's write permissions. New threads still require an empty list
+in Ask and Auto. A preflight refusal returns its reason and the draft
+flag separately from a running-thread conflict.
+
+**Pending hardware confirmation.** Retry the existing thread in Ask
+and check the next outside-workspace approval on the PowerBook.
 
 ## PowerPC Chat activity (2026-12-25)
 

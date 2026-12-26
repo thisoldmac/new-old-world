@@ -84,9 +84,16 @@ enum CodexDiagnostics {
             guard let roots = sandbox["writableRoots"] as? [String] else {
                 throw notSent("Codex omitted the list of writable roots.")
             }
-            guard roots.isEmpty else {
-                log.error("Additional writable root count \(roots.count, privacy: .public)")
-                throw notSent("Codex requested additional writable roots.")
+            // Resume reports thread context. turn/start independently supplies
+            // the selected policy, so inherited paths are never copied as grants.
+            guard roots.allSatisfy({ $0.hasPrefix("/") && !$0.utf8.contains(0) }) else {
+                throw notSent("Codex returned invalid writable roots.")
+            }
+            if !roots.isEmpty {
+                guard !target.isDraft else {
+                    throw notSent("Codex requested additional writable roots for a new thread.")
+                }
+                log.notice("Resumed with \(roots.count, privacy: .public) listed roots. Applying per-turn policy.")
             }
         }
         return id

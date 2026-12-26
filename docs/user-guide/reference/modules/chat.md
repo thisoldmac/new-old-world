@@ -224,6 +224,9 @@ a Codex request is waiting for approval.
    **Auto** uses the Codex reviewer. **Bypass** grants unrestricted host
    and network access after a second selection. Each connection starts in
    **Ask**. The machine's library permission survives reconnection.
+   You can resume a thread that lists other folders. In Ask and Auto,
+   listing a folder does not give the new turn permission to write there.
+   Codex routes requests for extra access to the selected reviewer.
 4. Scroll toward either end to load more history automatically.
    The initial window covers up to 96 rows and expands through the latest
    prompt and answer, keeping up to 600 rows in memory. **Earlier** remains

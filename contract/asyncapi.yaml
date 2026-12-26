@@ -3864,6 +3864,9 @@ components:
           enum: [Ask, Auto, Bypass]
           description: >
             Per-turn review choice for a Codex thread. Defaults to Ask.
+            Existing thread directories are context, not new write grants.
+            Outside the workspace, Codex requests approval when needed.
+            Ask routes requests to the guest and Auto to the Codex reviewer.
             Bypass requires confirmation on the PowerPC.
         mode:
           enum: [chat, plan, build]
@@ -4075,7 +4078,9 @@ components:
           description: Available input action on the active or rejoined turn.
         notSubmitted:
           type: boolean
-          description: No prompt was submitted. The guest may restore the draft.
+          description: >
+            No prompt was submitted. The guest may restore the draft.
+            A provider preflight refusal can set this independently of busy.
         rows:
           $ref: '#/components/schemas/ChatTranscript/properties/rows'
         runningID:

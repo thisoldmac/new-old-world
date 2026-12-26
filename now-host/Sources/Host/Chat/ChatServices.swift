@@ -155,9 +155,14 @@ final class ChatWireService: ObservableObject {
 
     private func continueCodex(_ request: ChatSend, key: GuestKey, on asker: Session) {
         guard let grant = handoff, grant.key == key, request.ref == grant.writableRef,
-              let target = grant.selection, request.mode == "build", jobs[target.id] == nil else {
+              let target = grant.selection, request.mode == "build" else {
             asker.send(.chatResult(ChatResult(id: request.id, ok: false,
                 code: "unknown-model", message: "Reopen the Codex thread in Chat")))
+            return
+        }
+        guard jobs[target.id] == nil else {
+            asker.send(.chatResult(ChatResult(notSubmitted: true, id: request.id, ok: false,
+                code: "busy", message: "This thread is running")))
             return
         }
         let wireModel = request.modelRef.flatMap { refs[key]?[$0] }
@@ -260,7 +265,7 @@ final class ChatWireService: ObservableObject {
             if !Task.isCancelled { flush(key: key, on: asker) }
             ok = ok && !Task.isCancelled
             result(ChatResult(notSubmitted: notSubmitted ? true : nil, id: request.id, ok: ok,
-                code: ok ? nil : notSubmitted ? "busy" : "provider-error",
+                code: ok ? nil : "provider-error",
                 message: ok ? nil : failure),
                 key: key, on: asker, clearActive: true)
         }

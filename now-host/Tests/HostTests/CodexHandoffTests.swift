@@ -82,7 +82,7 @@ final class CodexHandoffTests: XCTestCase {
             ("approvalsReviewer", "auto_review", "reviewer"),
             ("type", "dangerFullAccess", "sandbox type"),
             ("networkAccess", true, "network"),
-            ("writableRoots", ["/private-value"], "writable roots"),
+            ("writableRoots", ["relative/private-value"], "writable roots"),
             ("web_search", "live", "web search"),
             ("mcp_servers", ["private-value": ["enabled": true]], "MCP"),
             ("model", "private-value", "model")
@@ -105,6 +105,18 @@ final class CodexHandoffTests: XCTestCase {
             }
             XCTAssertFalse(methods.contains("turn/start"))
             await client.stopServer()
+        }
+    }
+
+    func testDraftDoesNotInheritWritableRoots() throws {
+        let draft = CodexTarget(id: "draft", cwd: "/fixture", projectlessDraft: true)
+        let reply: [String: Any] = [
+            "thread": ["id": "new"], "cwd": "/fixture",
+            "approvalPolicy": "on-request", "approvalsReviewer": "user",
+            "sandbox": ["type": "workspaceWrite", "networkAccess": false, "writableRoots": ["/other"]]
+        ]
+        XCTAssertThrowsError(try CodexDiagnostics.validateWorkspace(reply, target: draft, mode: .ask)) {
+            XCTAssertTrue(($0 as? CodexNotSubmitted)?.reason.contains("new thread") == true)
         }
     }
 
@@ -170,7 +182,7 @@ final class CodexHandoffTests: XCTestCase {
                 "supportedReasoningEfforts": [["reasoningEffort": "high"]]]]]],
             "thread/resume": [["thread": ["id": "one"], "cwd": "/fixture",
                 "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": [
-                    "type": "workspaceWrite", "networkAccess": false, "writableRoots": [String](),
+                    "type": "workspaceWrite", "networkAccess": false, "writableRoots": ["/fixture", "/other"],
                 ]]],
             "turn/start": [["turn": ["id": "turn"]]]
         ])
@@ -178,12 +190,18 @@ final class CodexHandoffTests: XCTestCase {
         let stream = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"), prompt: "test", effort: "high")
         let start = transport.snapshot().first { $0["method"] as? String == "turn/start" }
         XCTAssertEqual((start?["params"] as? [String: Any])?["effort"] as? String, "high")
+        let params = try XCTUnwrap(start?["params"] as? [String: Any])
+        let sandbox = try XCTUnwrap(params["sandboxPolicy"] as? [String: Any])
+        XCTAssertEqual(sandbox["writableRoots"] as? [String], [])
+        XCTAssertEqual(sandbox["networkAccess"] as? Bool, false)
+        XCTAssertEqual(params["approvalsReviewer"] as? String, "user")
         defer { withExtendedLifetime(stream) {} }
         transport.emit(["id": 200, "method": "item/commandExecution/requestApproval",
-            "params": ["turnId": "turn", "threadId": "one", "command": "build"]])
+            "params": ["turnId": "turn", "threadId": "one", "command": "build", "cwd": "/other"]])
         for _ in 0..<100 where sent == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         let message = try XCTUnwrap(sent)
         XCTAssertTrue(message.approval?.contains("build") == true)
+        XCTAssertTrue(message.approval?.contains("/other") == true)
         XCTAssertFalse(review.answer("wrong"))
         let ref = try XCTUnwrap(message.allowRef)
         XCTAssertTrue(review.answer(ref))
@@ -198,6 +216,39 @@ final class CodexHandoffTests: XCTestCase {
         }
         await fulfillment(of: [ready], timeout: 1)
         await client.stopServer()
+    }
+
+    func testResumedWorkspaceUsesSelectedReviewerWithoutInheritingExtraWrites() async throws {
+        for mode in [CodexMode.auto, .bypass] {
+            let transport = ScriptedCodexTransport(responses: [
+                "config/read": [["config": [
+                    "web_search": "disabled", "mcp_servers": [String: Any](),
+                    "features": ["plugins": false, "hooks": false, "apps": false]
+                ]]],
+                "model/list": [["data": [["id": "test", "isDefault": true]]]],
+                "thread/resume": [["thread": ["id": "one"], "cwd": "/fixture",
+                    "approvalPolicy": mode.policy, "approvalsReviewer": mode.reviewer,
+                    "sandbox": ["type": mode.sandbox, "networkAccess": false, "writableRoots": ["/other"]]]],
+                "turn/start": [["turn": ["id": "turn"]]]
+            ])
+            let client = CodexAppServerClient(transport: transport, mode: mode)
+            let stream = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"), prompt: "test")
+            defer { withExtendedLifetime(stream) {} }
+            let starts = transport.snapshot().filter { $0["method"] as? String == "turn/start" }
+            XCTAssertEqual(starts.count, 1)
+            let params = try XCTUnwrap(starts.first?["params"] as? [String: Any])
+            let sandbox = try XCTUnwrap(params["sandboxPolicy"] as? [String: Any])
+            XCTAssertEqual(params["approvalsReviewer"] as? String, mode == .auto ? "auto_review" : "user")
+            XCTAssertEqual(params["approvalPolicy"] as? String, mode == .auto ? "on-request" : "never")
+            if mode == .auto {
+                XCTAssertEqual(sandbox["type"] as? String, "workspaceWrite")
+                XCTAssertEqual(sandbox["writableRoots"] as? [String], [])
+                XCTAssertEqual(sandbox["networkAccess"] as? Bool, false)
+            } else {
+                XCTAssertEqual(sandbox["type"] as? String, "dangerFullAccess")
+            }
+            await client.stopServer()
+        }
     }
 
     func testOwnerProgressPrecedesFinalAndDoesNotReplayPollingSnapshots() async throws {

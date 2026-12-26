@@ -696,6 +696,28 @@ final class ChatServingTests: XCTestCase {
         await chatService.reader.stopServer()
     }
 
+    func testCodexPreflightReturnsDraftWithoutClaimingContention() async throws {
+        let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
+        installChat(script: [], reader: directoryReader(target), openWorkspace: { _, _, _, _, _ in
+            throw CodexNotSubmitted(reason: "Not sent. Check the workspace.")
+        })
+        let guest = try await connectedGuest()
+        chatService.allowLibrary(try XCTUnwrap(listener.guests.first?.key))
+        defer { chatService.revoke() }
+        try guest.send(.chatChats(ChatChats(id: 1)))
+        _ = try await roster(on: guest, id: 1)
+        try await chatService.handoff?.navigate("browse", reader: chatService.reader)
+        let thread = try XCTUnwrap(chatService.handoff?.listing?.first { $0.origin == "codex" })
+        try guest.send(.chatOpen(ChatOpen(id: 2, ref: thread.ref, background: true)))
+        let opened = try await result(on: guest, id: 2)
+        XCTAssertTrue(opened.ok)
+        try guest.send(.chatSend(ChatSend(id: 3, ref: thread.ref, mode: "build", prompt: "test")))
+        let refusal = try await result(on: guest, id: 3)
+        XCTAssertEqual(refusal.code, "provider-error")
+        XCTAssertEqual(refusal.notSubmitted, true)
+        XCTAssertEqual(refusal.message, "Not sent. Check the workspace.")
+    }
+
     func testCodexSwitchParksAndReattachesOnlyTheOriginalStream() async throws {
         let target = CodexTarget(id: UUID().uuidString, cwd: "/tmp/fixture")
         let (stream, output) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
