@@ -1145,6 +1145,48 @@ final class ChatServingTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(store).list().isEmpty)
     }
 
+    func testRestoreOffersSavedNOWConversationOnlyOnFirstRestorePage() async throws {
+        let suite = "NOWRecovery-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        installChat(script: [], permissions: defaults)
+        let store = try XCTUnwrap(store)
+        let chat = try store.createChat(title: "Earlier", origin: .host)
+        var transcript = StoredChatTranscript()
+        transcript.rows.append(StoredChatRow(kind: .model, text: "saved reply", toolName: nil, toolOK: nil))
+        _ = try store.saveTranscript(transcript, for: chat.id)
+        let first = try await connectedGuest()
+        try first.send(.chatChats(ChatChats(id: 51, navigator: "now")))
+        let page = try await roster(on: first, id: 51)
+        try first.send(.chatOpen(ChatOpen(id: 52, ref: try XCTUnwrap(page.chats.first?.ref))))
+        _ = try await result(on: first, id: 52)
+        try first.send(.chatHistory(ChatHistory(id: 53, since: "")))
+        let before = try await transcriptPage(on: first, id: 53)
+        XCTAssertNotNil(before.anchor)
+        first.connection.cancel()
+        try await waitUntil("guest disconnected") {
+            if case .listening = self.listener.state { return true }
+            return false
+        }
+        for index in 1...15 {
+            _ = try store.createChat(title: "Later", origin: .host, now: Date().addingTimeInterval(Double(index)))
+        }
+        let second = try await connectedGuest()
+        try second.send(.chatChats(ChatChats(id: 54, navigator: "restore")))
+        let restored = try await roster(on: second, id: 54)
+        XCTAssertEqual(restored.navigator, "now")
+        XCTAssertFalse(restored.chats.contains { $0.label == "Earlier" })
+        try second.send(.chatOpen(ChatOpen(id: 55, ref: try XCTUnwrap(restored.resumeRef))))
+        _ = try await result(on: second, id: 55)
+        try second.send(.chatHistory(ChatHistory(id: 56, since: "")))
+        let after = try await transcriptPage(on: second, id: 56)
+        XCTAssertEqual(before.anchor, after.anchor)
+        XCTAssertEqual(after.rows.last?.text, "saved reply")
+        try second.send(.chatChats(ChatChats(id: 57, navigator: "now")))
+        let refreshed = try await roster(on: second, id: 57)
+        XCTAssertNil(refreshed.resumeRef)
+    }
+
     func testOpeningAChatSendsNoTranscriptAndHistoryPagesFromTheEnd()
         async throws {
         installChat(script: [])

@@ -161,6 +161,10 @@ if "g_want_skills = true" not in IDLE:
         "leaves the page and comes back."
     )
 
+# A page can miss the entire outage while another module owns idle.
+if "now_wire_chat_epoch()" not in IDLE or IDLE.index("now_wire_chat_epoch()") > IDLE.index("ask_when_free()"):
+    raise SystemExit("chat_idle: check the connection epoch before issuing an ask with saved refs")
+
 # --- 4. dispose forgets every control -------------------------------------
 for control in ("g_provider_popup", "g_model_popup", "g_mode_popup",
                 "g_project_popup", "g_skills_popup", "g_sidebar_toggle",

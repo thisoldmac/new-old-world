@@ -7,6 +7,35 @@ search:
 
 # Open issues
 
+## PowerPC conversation recovery (2026-12-25)
+
+**Tested in Mac OS 9.1 QEMU with a scripted Codex reader.** New
+Desktop-side messages appeared in the open thread, a malformed refresh
+kept the previous transcript, and paging up held the reading position.
+Returning to the end caught up. Work, Changes and Output showed the
+recorded events. A host restart restored the selected thread and draft.
+Losing the host during a question and follow-up left the sent text
+available for manual recovery. Quitting and relaunching the guest
+restored unsent text.
+
+Changing connections entirely while another Workshop page was visible
+initially left Chat showing the previous session. After an in-place
+update to guest build `b8b19c18d7f9`, repeating that test restored the
+new history, project and draft. Malformed and successful refreshes were
+rechecked on this build. The test exercised the host and PowerPC wire
+and UI. Live Desktop persistence timing and physical network recovery
+remain unverified.
+
+**Limits.** The guest follows saved Codex turns while idle at the end.
+The Desktop owner can have newer private state. An interrupted report
+from a separate reader cannot prove cancellation. Link loss closes
+local tools and decisions and detaches the Desktop monitor. It does
+not request withdrawal of work already queued with Desktop. Explicit
+Stop still requests withdrawal before pickup. The guest never retries
+a submitted prompt on reconnect. Saved conversation recovery depends
+on a stable machine ID and current access. Drafts on disk are local,
+unencrypted and limited to six saved conversation identities.
+
 ## Codex access after an address change (2026-12-25)
 
 A PowerBook returned on a different LAN address with a new automatic

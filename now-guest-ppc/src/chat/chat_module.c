@@ -193,7 +193,7 @@ static Boolean g_prefetch;
 static Boolean g_jump_earlier;
 static Boolean g_history_loading;
 static Boolean g_probe, g_refresh_failed, g_resume;
-static unsigned long g_refresh_at, g_save_at;
+static unsigned long g_refresh_at, g_save_at, g_chat_epoch;
 static char g_revision[37], g_anchor[37], g_turn_state[16];
 static ChatDrafts g_drafts;
 static Boolean g_drafts_loaded, g_dirty;
@@ -1313,6 +1313,7 @@ static void receive_history(const char *reply)
     if (g_probe) {
         g_probe = false;
         if (!g_follow.following || g_view || g_search || g_streaming || g_history.newer) return;
+        if (g_refresh_failed) inval_status();
         g_refresh_failed = n < 0;
         if (now_json_find_bool(reply, "unchanged", 0)) {
             bind_snapshot(reply);
@@ -4237,8 +4238,10 @@ static void chat_idle(void)
             if (!strcmp(g_chats[i].activity, "running") || !strcmp(g_chats[i].activity, "approval"))
                 g_want_lists = true;
     }
-    ask_when_free();
-    if (conn_phase() != kConnConnected) {
+    /* The Workshop only idles the selected page. A reconnect can
+       start and finish while another page is frontmost. */
+    if (conn_phase() != kConnConnected || g_chat_epoch != now_wire_chat_epoch()) {
+        g_chat_epoch = now_wire_chat_epoch();
         if (g_asked_catalog || in_codex() || g_chat_count > 0) {
             /* A model ref is valid only for the catalog's connection.
                Keep the provider preference, but never send a stale ref
@@ -4275,6 +4278,7 @@ static void chat_idle(void)
             g_last_sent[0] = 0;
             g_anchor[0] = g_revision[0] = g_turn_state[0] = 0;
             g_resume = g_probe = g_history_loading = g_want_history = false;
+            g_refresh_failed = false;
             g_offline = true;
             g_view = NULL;
             chat_editor_reset();
@@ -4294,7 +4298,7 @@ static void chat_idle(void)
                 chat_follow_latest(&g_follow);
                 sync_workbench_controls();
                 show_settings();
-                strcpy(g_status, "Disconnected. Reopen the thread after reconnecting.");
+                strcpy(g_status, "Disconnected. Waiting to restore the conversation.");
                 finish_turn();
                 inval(&g_body);
             }
@@ -4308,7 +4312,7 @@ static void chat_idle(void)
             g_skill_count = 0;
             rebuild_skills_popup();
         }
-    }
+    } else ask_when_free();
 }
 
 static const char *chat_header(Boolean title)

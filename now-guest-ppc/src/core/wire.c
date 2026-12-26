@@ -3344,6 +3344,9 @@ static struct {
 } g_chat;
 
 static ConnChatNote g_chat_hook;
+static unsigned long g_chat_epoch;
+
+unsigned long now_wire_chat_epoch(void) { return g_chat_epoch; }
 
 ConnChatNote conn_set_chat_note(ConnChatNote fn)
 {
@@ -4028,6 +4031,7 @@ static void service_chat(void)
    host is thinking. Idle-safe, touches no wire. */
 static void chat_drop(void)
 {
+    ++g_chat_epoch;
     if (g_chat.pending) {
         g_chat.pending = false;
         chat_note(kChatAnswerError, "connection lost");

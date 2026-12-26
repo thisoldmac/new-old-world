@@ -499,6 +499,7 @@ typedef enum {
     kChatAnswerQueued                 /* reply = host-owned pending item */
 } ChatAnswerKind;
 typedef void (*ConnChatNote)(int kind, const char *reply);
+unsigned long now_wire_chat_epoch(void);
 ConnChatNote conn_set_chat_note(ConnChatNote fn);
 
 /* Each returns 0 once the question is on the wire; -1 with a reason in
