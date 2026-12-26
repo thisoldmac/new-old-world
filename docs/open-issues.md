@@ -7,6 +7,22 @@ search:
 
 # Open issues
 
+## PowerPC Chat activity (2026-12-25)
+
+**Tested with scripted Codex events in Mac OS 9.1 QEMU.** Public
+commentary uses message formatting. Each consecutive group of operations
+has its own disclosure. A command with an item ID can request its command
+line and output in pages, independently of conversation scrollback.
+Opening a command and refreshing the latest page kept its output visible.
+The guest remembers up to 32 open groups in the current conversation
+and holds one page of command detail at a time.
+
+**Unverified on hardware.** Check a live Desktop thread with a long
+build and a failed command on the PowerBook. Older hosts and providers
+without command identities cannot supply targeted output. When the
+provider supplies no structured action, labels use recognized shell
+operations or a generic fallback. Raw arguments stay in the output view.
+
 ## Desktop progress in an open PowerPC conversation (2026-12-25)
 
 **Host tested against active Desktop threads.** Summary reads omitted

@@ -4,10 +4,10 @@
 #include "chat_markdown.h"
 
 typedef struct {
-    unsigned char body[256], heading[256], code[256], detail[256], emphasis[256], link[256];
+    unsigned char body[256], heading[256], code[256], detail[256], mono[256], emphasis[256], link[256];
 } ChatWidths;
 
-enum { kChatSpeaker, kChatBody, kChatHeading, kChatCode, kChatDetail, kChatFence, kChatSteps, kChatTable };
+enum { kChatSpeaker, kChatBody, kChatHeading, kChatCode, kChatDetail, kChatFence, kChatSteps, kChatTable, kChatStep, kChatFailure, kChatElapsed, kChatOutput, kChatOutputNav };
 
 enum { kTableColumns = 16, kTableArrow = 16 };
 typedef struct {
@@ -26,6 +26,14 @@ typedef struct {
     int count, header, last, left, right;
 } ChatTableBand;
 
+typedef struct {
+    char open[32][17];
+    int count;
+    char selected[17];
+    int offset, size, more;
+    ChatHistoryRow rows[kChatHistoryRows];
+} ChatDisclosure;
+
 /* One index entry per original line, including the live tail. The sentinel
    gives the height of the last line without storing a second transcript. */
 typedef struct {
@@ -36,8 +44,16 @@ typedef struct {
     unsigned char speaker[kChatMaxLines + 1];
     int count, width;
     int show_steps, literal;
+    ChatDisclosure disclosure;
+    unsigned char group[kChatMaxLines + 1];
 } ChatPage;
 
+int chat_group_open(const ChatPage *p, const ChatTranscript *t, int first);
+void chat_group_toggle(ChatPage *p, const ChatTranscript *t, int first);
+void chat_group_summary(const ChatTranscript *t, int first, char *out);
+int chat_step_command(const ChatTranscript *t, int i);
+int chat_output_rows(const ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
+                     int source, int wanted, char *out);
 int chat_page_damage_start(const ChatPage *page, const ChatTranscript *source, int from);
 void chat_page_fit(ChatPage *page, const ChatTranscript *source,
                    const ChatWidths *widths, int width, int first);

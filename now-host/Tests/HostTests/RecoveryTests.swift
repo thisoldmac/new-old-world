@@ -75,13 +75,13 @@ final class RecoveryTests: XCTestCase {
             let library = CodexLibrary(key: key)
             XCTAssertTrue(library.select(library.register(target)))
             let page = try await library.page(ChatHistory(id: 1, since: ""), reader: reader)
-            let notes = page.rows.filter { $0.kind == "note" }.count
+            let notes = page.rows.filter { $0.kind == "tool" }.count
             print("Desktop activity rows", notes, "in", page.rows.count, "monitor state", page.state ?? "missing")
             XCTAssertGreaterThan(notes, 0)
         }
     }
 
-    @MainActor func testOpenConversationReadsLatestActivityThenPagesOlderSummaries() async throws {
+    @MainActor func testOpenConversationPreservesActivityAcrossPageBoundaries() async throws {
         let key = GuestKey(machine: try XCTUnwrap(GuestID("test")), session: UUID())
         let library = CodexLibrary(key: key)
         XCTAssertTrue(library.select(library.register(CodexTarget(id: "thread", cwd: "/tmp"))))
@@ -99,16 +99,16 @@ final class RecoveryTests: XCTestCase {
         ]])
         let reader = CodexAppServerClient(transport: transport)
         let head = try await library.page(ChatHistory(id: 1, since: ""), reader: reader)
-        XCTAssertEqual(head.rows.map(\.text), ["Testing", "Local command - exit 0"])
+        XCTAssertEqual(head.rows.map(\.text), ["Testing", "Shell command"])
         let older = try await library.page(ChatHistory(id: 2, since: head.revision, cursor: 2), reader: reader)
         XCTAssertEqual(older.rows.last?.text, "Earlier")
         let refreshed = try await library.page(ChatHistory(id: 3, since: head.revision), reader: reader)
         XCTAssertEqual(refreshed.rows.last?.text, "Finishing")
         let reads = transport.snapshot().filter { $0["method"] as? String == "thread/turns/list" }
             .compactMap { $0["params"] as? [String: Any] }
-        XCTAssertEqual(reads.compactMap { $0["itemsView"] as? String }, ["full", "summary", "full"])
-        XCTAssertEqual(reads.compactMap { $0["limit"] as? Int }, [1, 6, 1])
-        XCTAssertEqual(reads.compactMap { $0["deferImages"] as? Bool }, [true, true])
+        XCTAssertEqual(reads.compactMap { $0["itemsView"] as? String }, ["full", "full", "full"])
+        XCTAssertEqual(reads.compactMap { $0["limit"] as? Int }, [1, 1, 1])
+        XCTAssertEqual(reads.compactMap { $0["deferImages"] as? Bool }, [true, true, true])
         XCTAssertEqual(reads.compactMap { $0["cursor"] as? String }, ["before-current"])
     }
 

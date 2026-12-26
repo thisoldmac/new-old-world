@@ -72,16 +72,24 @@ struct CodexTarget: Equatable, Sendable {
                         $0["type"] as? String == "text" ? $0["text"] as? String : nil
                     }.joined(separator: " ")
                 } else if item["type"] as? String == "agentMessage",
-                          (item["phase"] as? String == "final_answer" || (activity && item["phase"] == nil)) {
+                          (item["phase"] as? String == "final_answer" ||
+                           (activity && (item["phase"] == nil || item["phase"] as? String == "commentary"))) {
                     text = item["text"] as? String ?? ""
                 } else {
-                    if activity, let summary = WorkbenchHistory.activity(item) {
+                    if activity, let step = CodexStep.project(item) {
+                        if item["status"] as? String == "inProgress" {
+                            rows.append(ChatTranscriptRow(kind: "note", text: step.activeLabel))
+                        } else {
+                            rows.append(step.row)
+                        }
+                    } else if activity, let summary = WorkbenchHistory.activity(item) {
                         rows += lines(summary, kind: "note")
                     }
                     continue
                 }
                 rows += lines(text, kind: person ? "person" : "model")
             }
+            if activity, let elapsed = ChatStep.elapsed(turn) { rows.append(elapsed.row) }
         }
         return rows
     }
@@ -105,6 +113,21 @@ struct CodexTarget: Equatable, Sendable {
             } while !rest.isEmpty
         }
         return rows
+    }
+
+    @MainActor static func outputPage(_ rows: [ChatTranscriptRow], request: ChatHistory) -> ChatTranscript {
+        let offset = max(0, request.cursor ?? 0)
+        var page = ChatTranscript(id: request.id, rows: [], more: false)
+        for row in rows.dropFirst(offset).prefix(ChatWireService.historyRows) {
+            page.rows.append(row)
+            guard let bytes = try? ControlMessageCodec.encode(.chatTranscript(page)),
+                  bytes.count < ChatDeltaChunking.controlCap else {
+                page.rows.removeLast()
+                break
+            }
+        }
+        page.more = offset < rows.count - page.rows.count
+        return page
     }
 
     @MainActor static func page(_ rows: [ChatTranscriptRow], request: ChatHistory) -> ChatTranscript {

@@ -97,10 +97,17 @@ typedef struct {
 /* One transcript row as it arrives. `kind` is kChatLine* below: who
    said it is a DRAWING fact, and the page right-aligns a person's
    lines whether they were typed a second or a year ago. */
+enum { kStepTool, kStepRead, kStepSearch, kStepRun, kStepEdit, kStepPlan, kStepElapsed };
+typedef struct {
+    char call[17];
+    unsigned char action;
+} ChatStepInfo;
+
 typedef struct {
     int kind;
     Boolean continuation;
     char text[kChatCols];
+    ChatStepInfo step;
 } ChatHistoryRow;
 
 enum {
@@ -119,6 +126,7 @@ typedef struct {
     char verb[32];
     char outcome[97];
     int phase;
+    int action, has_action;
 } ChatActivity;
 
 /* Parsers. A malformed frame reads as failure (-1 / 0), never a crash;
@@ -187,12 +195,13 @@ enum {
     kChatLineModel = 0,
     kChatLinePerson = 1,
     kChatLineMarker = 2,
-    kChatLineWork = 3
+    kChatLineWork = 3, kChatLineFailure, kChatLineElapsed
 };
 
 typedef struct {
     char lines[kChatMaxLines][kChatCols];
     unsigned char kind[kChatMaxLines];
+    ChatStepInfo step[kChatMaxLines + 1];
     Boolean continued[kChatMaxLines];
     unsigned char adding_kind;        /* what take_line stamps next */
     int count;

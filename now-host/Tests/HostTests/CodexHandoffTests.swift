@@ -182,16 +182,16 @@ final class CodexHandoffTests: XCTestCase {
         for try await event in stream {
             switch event {
             case .textDelta(let text): steps.append(text)
-            case .workSummary(let line, let failed):
-                XCTAssertFalse(failed)
-                steps.append(line)
+            case .workSummary(let step):
+                XCTAssertFalse(step.failed)
+                steps.append(step.text)
             case .activity(let line):
                 XCTAssertFalse(line.contains("private"))
                 if line == "Thinking..." { steps.append(line) }
             case .finished: break
             }
         }
-        XCTAssertEqual(steps, ["Thinking...", "Checking files\n", "Local command - exit 0",
+        XCTAssertEqual(steps, ["Thinking...", "Checking files\n", "Shell command",
                                "List processes", "Done"])
         let polls = transport.snapshot().filter { $0["method"] as? String == "thread/turns/list" }
         XCTAssertEqual(polls.compactMap { ($0["params"] as? [String: Any])?["itemsView"] as? String },
@@ -293,7 +293,7 @@ final class CodexHandoffTests: XCTestCase {
         let cmd = CodexAppServerClient.workSummary(["type": "commandExecution",
             "command": "ignored", "exitCode": 9])
         XCTAssertEqual(cmd?.failed, true)
-        XCTAssertEqual(cmd?.text, "Local command - exit 9")
+        XCTAssertEqual(cmd?.text, "Shell command (exit 9)")
         XCTAssertNil(CodexAppServerClient.workSummary(["type": "reasoning"]))
     }
 

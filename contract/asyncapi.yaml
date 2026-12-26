@@ -3907,12 +3907,20 @@ components:
             BEFORE sending (MacRoman-expressible, composed), and
             bounded by MEASURED encoded bytes so the frame stays under
             the 4 KB control cap.
+    ChatStepAction:
+      type: string
+      enum: [read, search, run, edit, tool, plan, elapsed]
+      description: >
+        Presentation category for one logical step. Read, search and run
+        may have command detail. Elapsed is a turn footer. The same action
+        and opaque call identity travel live, in replay and in history.
     ChatStatus:
       type: object
       required: [type, id, text]
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        action: { $ref: '#/components/schemas/ChatStepAction' }
         expiredRef:
           type: string
           maxLength: 8
@@ -4273,12 +4281,17 @@ components:
         query:
           type: string
           maxLength: 80
-          description: Literal case-insensitive search within the current authorized conversation.
+          description: >
+            Literal case-insensitive search for the search view. In output,
+            a nonempty query selects exactly one command by its opaque call
+            ref in the current authorized conversation. A missing match
+            never falls back to unrelated output. Only this targeted output
+            view counts cursor rows from the beginning, command first.
         id: { type: integer }
         cursor:
           type: integer
           description: >
-            How many rows from the END of the transcript have already
+            Except for targeted output, how many rows from the END of the transcript have already
             been received. Absent means the newest page. Counting from
             the end rather than the start is what makes an open cheap:
             a person sees the last thing said first, and pays for older
@@ -4318,8 +4331,10 @@ components:
             properties:
               kind:
                 enum: [person, model, tool, note]
-                description: >
-                  Speaker or activity kind.
+                description: Model includes public commentary. Tool denotes one operation.
+              call: { type: string, maxLength: 16, description: Opaque activity identity within the selected conversation. }
+              action: { $ref: '#/components/schemas/ChatStepAction' }
+              failed: { type: boolean, description: Keep this operation visible outside folded groups. }
               continuation:
                 type: boolean
                 description: >

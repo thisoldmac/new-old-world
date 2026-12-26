@@ -493,6 +493,7 @@ typedef enum {
     kChatAnswerGap,                   /* reply = a reason; turn continues */
     kChatAnswerError,                 /* reply = a reason; turn is over */
     kChatAnswerRoster,                /* reply = one saved-chats page */
+    kChatAnswerStep,                  /* isolated command inspection */
     kChatAnswerTranscript,            /* reply = one history page */
     kChatAnswerProjects,              /* reply = one projects page */
     kChatAnswerSkills,                /* reply = one skillroster page */

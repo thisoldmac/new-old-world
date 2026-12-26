@@ -397,7 +397,7 @@ static void test_history_keeps_who_said_it(void)
     assert(more == 1);
     assert(rows[0].kind == kChatLinePerson);
     assert(strcmp(rows[0].text, "what is running?") == 0);
-    assert(rows[1].kind == kChatLineMarker);
+    assert(rows[1].kind == kChatLineWork);
     assert(rows[2].kind == kChatLineModel);
     /* A kind from a later build is CONTENT: dropping it holes the
        transcript, and drawing it as the person's puts words in their
@@ -541,7 +541,7 @@ static void test_activity_group(void)
     chat_transcript_add(&t, kChatLineMarker, "* ", "Failure");
     chat_page_fit(&page, &t, &widths, 240, 1);
     assert(chat_page_text(&page, &t, &widths, 0, text) == kChatSteps);
-    assert(!strcmp(text, "Show activity (2 steps)"));
+    assert(!strcmp(text, "2 steps  -  2 tools"));
     assert(chat_page_damage_start(&page, &t, 1) == 0);
     assert(chat_page_source(&page, 1) == 2);
     page.show_steps = 1;
@@ -882,8 +882,50 @@ static void test_sidebar_damage(void)
     assert(chat_row_change(&row, &next) == kChatRowStructure);
 }
 
+static void test_timeline(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    ChatHistoryRow rows[6];
+    char text[kChatCols];
+    memset(&w, 1, sizeof w);
+    chat_transcript_reset(&t);
+    assert(chat_parse_history("{\"rows\":["
+        "{\"kind\":\"tool\",\"text\":\"Read file\",\"action\":\"read\",\"call\":\"a\"},"
+        "{\"kind\":\"tool\",\"text\":\"Search\",\"action\":\"search\",\"call\":\"b\"},"
+        "{\"kind\":\"model\",\"text\":\"**Next**\"},"
+        "{\"kind\":\"tool\",\"text\":\"Edited app\",\"action\":\"edit\",\"call\":\"c\"},"
+        "{\"kind\":\"tool\",\"text\":\"Plan\",\"action\":\"plan\",\"call\":\"e\"},"
+        "{\"kind\":\"tool\",\"text\":\"Tests failed\",\"action\":\"run\",\"failed\":true,\"call\":\"d\"}]}",
+        rows, 6, NULL) == 6);
+    chat_prepend_history(&t, rows + 1, 5);
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(!p.group[0] && p.style[0] == kChatStep);
+    chat_group_toggle(&p, &t, 0);
+    assert(!strcmp(p.disclosure.open[0], "b"));
+    chat_prepend_history(&t, rows, 1);
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[0] == kChatStep && p.style[3] == kChatSteps);
+    assert(p.style[2] == kChatBody && p.style[5] == kChatFailure);
+    assert(chat_step_command(&t, 5) && !chat_step_command(&t, 3));
+    assert(chat_page_text(&p, &t, &w, 0, text) == kChatSteps);
+    assert(!strcmp(text, "2 steps  -  1 read, 1 search"));
+    chat_group_toggle(&p, &t, 3);
+    chat_group_toggle(&p, &t, 0);
+    strcpy(p.disclosure.selected, "d");
+    strcpy(p.disclosure.rows[0].text, "$ make");
+    p.disclosure.size = p.disclosure.more = 1;
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[0] == kChatSteps && p.style[3] == kChatStep);
+    assert(chat_page_text(&p, &t, &w, p.start[5]+1, text) == kChatOutput);
+    assert(!strcmp(text, "$ make"));
+    assert(chat_page_text(&p, &t, &w, p.start[5]+2, text) == kChatOutputNav);
+}
+
 int main(void)
 {
+    test_timeline();
     test_sidebar_damage();
     test_history_window();
     test_activity_group();

@@ -318,6 +318,8 @@ static int g_open_length = -1;
 static unsigned long g_dropped, g_shown_dropped;
 static short g_mono;
 
+static void reflow_activity(int top);
+
 static void reset_page(void)
 {
     chat_transcript_reset(&g_transcript);
@@ -681,6 +683,7 @@ static void checkpoint_prompt(void)
 static void leave_conversation(void)
 {
     checkpoint_prompt();
+    memset(&g_page.disclosure, 0, sizeof g_page.disclosure);
     g_anchor[0] = g_revision[0] = g_turn_state[0] = 0;
     g_probe = g_refresh_failed = false;
 }
@@ -1731,6 +1734,18 @@ static void chat_note(int kind, const char *reply)
         rebuild_skills_popup();
         break;
     }
+    case kChatAnswerStep: {
+        ChatDisclosure *d = &g_page.disclosure;
+        if (!*d->selected) break;
+        d->size = chat_parse_history(reply, d->rows, kChatHistoryRows, &d->more);
+        if (d->size <= 0) {
+            d->size = 1;
+            d->more = false;
+            strcpy(d->rows[0].text, "Command output unavailable.");
+        }
+        reflow_activity(g_top);
+        break;
+    }
     case kChatAnswerTranscript:
         receive_history(reply);
         break;
@@ -1797,9 +1812,17 @@ static void chat_note(int kind, const char *reply)
             }
             chat_activity_placard(&g_activity, g_status, sizeof g_status);
             chat_activity_marker(&g_activity, marker, sizeof marker);
-            if (g_activity.phase == kChatActivityCompleted && g_activity.outcome[0]) {
+            if (g_activity.outcome[0] && (g_activity.phase == kChatActivityCompleted
+                || (g_activity.phase == kChatActivityFailed && g_activity.has_action))) {
+                ChatStepInfo *step;
+                int kind = g_activity.action == kStepElapsed ? kChatLineElapsed :
+                    g_activity.phase == kChatActivityFailed ? kChatLineFailure : kChatLineWork;
                 chat_transcript_end_answer(&g_transcript);
-                chat_transcript_add(&g_transcript, kChatLineWork, "* ", g_activity.outcome);
+                chat_transcript_add(&g_transcript, kind, "* ", g_activity.outcome);
+                step = &g_transcript.step[chat_paragraph_start(&g_transcript, g_transcript.count-1)];
+                step->action = g_activity.action;
+                strcpy(step->call, g_activity.call);
+                marker[0] = 0;
                 chat_transcript_begin_answer(&g_transcript);
             }
             if (marker[0] != '\0'
@@ -2453,6 +2476,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         GetFNum(monaco, &g_mono);
         measure_font(g_widths.code, g_mono, kChatTextSize, normal);
         measure_font(g_widths.detail, g_font, 9, normal);
+        measure_font(g_widths.mono, g_mono, 9, normal);
         measure_font(g_widths.emphasis, g_font, kChatTextSize, italic);
         measure_font(g_widths.link, g_font, kChatTextSize, underline);
         measure_font(g_widths.heading, g_font, kChatTextSize, bold);
@@ -2814,6 +2838,55 @@ static void draw_table(short x, Rect band, short baseline, const ChatTableBand *
 
 /* The scene and QuickDraw walk the same measured rows. Only content
    lives here. The browser, buttons, scroll thumb and caret remain native. */
+static void draw_fitted(Rect bounds, const char *s);
+
+static void step_triangle(short x, short top, Boolean open)
+{
+    Rect r;
+    ThemeButtonDrawInfo info;
+    SetRect(&r, x, top+3, x+11, top+14);
+    info.state = kThemeStateActive;
+    info.value = open ? kThemeDisclosureDown : kThemeDisclosureRight;
+    info.adornment = kThemeAdornmentNone;
+    DrawThemeButton(&r, kThemeDisclosureButton, &info, NULL, NULL, NULL, 0);
+}
+
+static void draw_step(Rect band, int source, int row, int style, const char *text)
+{
+    RGBColor muted = {0x3800,0x4100,0x5000}, error = {0x9000,0x1700,0x1800};
+    RGBColor wash = {0xf000,0xf100,0xf300}, white = {0xffff,0xffff,0xffff};
+    Boolean output = style == kChatOutput || style == kChatOutputNav;
+    Boolean command = style == kChatStep || style == kChatFailure;
+    Boolean first = row == g_page.start[source] + g_page.group[source];
+    Rect label = band;
+    label.left += 16;
+    label.right -= 16;
+    if (style == kChatSteps) {
+        step_triangle(label.left, band.top, g_page.style[source] != kChatSteps);
+        label.left += 15;
+    } else if (command) {
+        if (style == kChatStep && (g_page.group[source] ||
+            (source && g_transcript.kind[source-1] == kChatLineWork))) label.left += 14;
+        if (first && chat_step_command(&g_transcript, source))
+            step_triangle(label.left, band.top,
+                !strcmp(g_transcript.step[source].call, g_page.disclosure.selected));
+        label.left += 14;
+    } else if (output) {
+        label.left += 26;
+        RGBBackColor(&wash);
+        EraseRect(&label);
+        label.left += 6;
+    }
+    TextFont(command || style == kChatOutput ? g_mono : g_font);
+    TextSize(9);
+    TextFace(style == kChatSteps ? bold : style == kChatOutputNav ? underline : normal);
+    RGBForeColor(style == kChatFailure ? &error : &muted);
+    if (command || style == kChatOutput) draw_at(label.left, band.bottom-4, text);
+    else draw_fitted(label, text);
+    RGBBackColor(&white);
+    TextFace(normal);
+}
+
 static void paint_message(Rect band, short y, int source, int kind, int style,
                           const char *text, const ChatRowStyle *runs)
 {
@@ -2825,7 +2898,7 @@ static void paint_message(Rect band, short y, int source, int kind, int style,
     RGBColor green = { 0x1000, 0x5700, 0x4900 };
     Boolean person = kind == kChatLinePerson;
     Boolean label = style == kChatSpeaker;
-    Boolean detail = style == kChatDetail || style == kChatFence || style == kChatSteps;
+    Boolean detail = style == kChatDetail || style == kChatFence;
     short x = band.left + 16;
     if (label && person) return;
 
@@ -2850,8 +2923,7 @@ static void paint_message(Rect band, short y, int source, int kind, int style,
     }
     TextFont(style == kChatCode ? g_mono : g_font);
     TextSize(detail || label ? 9 : kChatTextSize);
-    TextFace(style == kChatSteps ? underline :
-             label || style == kChatHeading ? bold : normal);
+    TextFace(label || style == kChatHeading ? bold : normal);
     RGBForeColor(label ? &green : detail ? &muted : &ink);
     if (style == kChatTable) {
         draw_table(x, band, y - 1, runs->table);
@@ -2940,7 +3012,10 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
                 workshop_scene_add(writer, kWorkshopSceneStaticText, text,
                                    &band, true);
             } else {
-                paint_message(band, y, source, kind, style, text, &runs);
+                if (style == kChatSteps || style == kChatStep || style == kChatFailure
+                    || style == kChatElapsed || style == kChatOutput || style == kChatOutputNav)
+                    draw_step(band, source, line, style, text);
+                else paint_message(band, y, source, kind, style, text, &runs);
             }
             if (writer == NULL && has_selection()
                 && source >= sel_lo() && source <= sel_hi()) {
@@ -3018,6 +3093,12 @@ static void draw_fitted(Rect bounds, const char *s)
     DrawString(title);
 }
 
+static Boolean activity_visible(void)
+{
+    return !g_view && !g_search && !g_offline && !*g_review &&
+        (g_streaming || (in_codex() && !strcmp(g_turn_state, "running")));
+}
+
 static void draw_status_line(void)
 {
     Rect bounds = g_r.status;
@@ -3029,7 +3110,7 @@ static void draw_status_line(void)
         : g_search ? "Find in conversation"
         : g_view ? (*g_view_query ? "Search results" : !strcmp(g_view, "changes")
             ? "Changes" : !strcmp(g_view, "output") ? "Command output" : !strcmp(g_view, "setup") ? "Development setup" : "Work history")
-        : g_streaming ? NULL
+        : g_streaming ? (*g_status ? g_status : NULL)
         : g_status[0] ? g_status
         : g_history.newer ? "Choose Latest to reply"
         : NULL;
@@ -3040,6 +3121,21 @@ static void draw_status_line(void)
                    : g_pending_prompt.pending)
         bounds.right = g_r.queue_cancel_button.left - kChatRowGap;
     EraseRect(&bounds);
+    if (activity_visible()) {
+        RGBColor dot = {0x1800,0x5100,0x8300}, saved;
+        Rect r;
+        int j, mid = (bounds.top + bounds.bottom) / 2;
+        GetForeColor(&saved);
+        RGBForeColor(&dot);
+        for (j = 0; j < 3; ++j) {
+            int x = bounds.left + 6*j;
+            SetRect(&r, x, mid-2, x+4, mid+2);
+            if (j == (int)((TickCount()/20)%3)) PaintOval(&r);
+            else FrameOval(&r);
+        }
+        RGBForeColor(&saved);
+        bounds.left += 20;
+    }
     TextFont(g_font);
     TextSize(notice ? 9 : kChatTextSize);
     TextFace(notice ? normal : bold);
@@ -3386,6 +3482,60 @@ static void context_menu(int row, Point local)
     DisposeMenu(menu);
     if (choice == 1 && item->draft[0]) start_project(row);
     else if (choice >= 1 && choice <= 3) thread_action(row, "pra"[choice - 1]);
+}
+
+/* Keep the disclosure under the pointer. A subsequent delta must not
+   pull the reader away from the output she just opened. */
+static void reflow_activity(int top)
+{
+    g_page.count = 0;
+    page_rows();
+    scroll_to(top, false);
+    if (g_top == max_top() && !g_history.newer) chat_follow_latest(&g_follow);
+    else chat_follow_browse(&g_follow);
+    sync_latest_control();
+    sync_scrollbar();
+    inval(&g_r.transcript);
+}
+
+static Boolean activate_step(int row)
+{
+    ChatDisclosure *d = &g_page.disclosure;
+    int source, style, top = g_top;
+    char label[kChatCols], err[96];
+    if (g_view || row < 0 || row >= page_rows()) return false;
+    source = chat_page_source(&g_page, row);
+    if (source < 0 || source >= g_transcript.count) return false;
+    if (g_transcript.kind[source] != kChatLineWork &&
+        g_transcript.kind[source] != kChatLineFailure) return false;
+    style = chat_page_text(&g_page, &g_transcript, &g_widths, row, label);
+    if (style == kChatSteps) {
+        chat_group_toggle(&g_page, &g_transcript, source);
+        if (row >= g_top + visible_lines()-2) top = row - visible_lines()/3;
+    } else if ((style == kChatStep || style == kChatFailure || style == kChatOutputNav)
+               && chat_step_command(&g_transcript, source)) {
+        const char *ref = g_transcript.step[source].call;
+        if (now_wire_chat_ask_pending() || g_history_loading) return true;
+        if (style != kChatOutputNav && !strcmp(ref, d->selected)) {
+            d->selected[0] = 0;
+        } else {
+            int offset = style == kChatOutputNav && d->more ? d->offset + d->size : 0;
+            if (now_wire_chat_view(offset, "output", ref, err, sizeof err)) {
+                snprintf(g_status, sizeof g_status, "%.95s", err);
+                inval_status();
+                return true;
+            }
+            strcpy(d->selected, ref);
+            d->offset = offset;
+            d->size = 1;
+            d->more = false;
+            strcpy(d->rows[0].text, "Reading command output...");
+            top = g_page.start[source] - 1;
+            if (top < 0) top = 0;
+        }
+    } else return false;
+    reflow_activity(top);
+    return true;
 }
 
 static Boolean scroll_table(int source, int direction)
@@ -3764,15 +3914,8 @@ static Boolean chat_click(const EventRecord *event, Point local)
             invert_transcript_rows(sel_lo(), sel_hi() + 1);
         }
         clear_selection();
-        if (line >= 0 && line < g_page.count
-            && chat_transcript_line_kind(&g_transcript, line) == kChatLineWork) {
-            g_page.show_steps = !g_page.show_steps;
-            g_page.count = 0;
-            page_rows();
-            scroll_to(g_follow.following ? max_top() : g_top, false);
-            inval(&g_r.transcript);
+        if (line >= 0 && activate_step(g_top + (local.v - g_r.transcript.top - 4) / kChatLineHeight))
             return true;
-        }
         if (line >= 0) {
             Point where;
 
@@ -4136,6 +4279,23 @@ static Boolean chat_key(const EventRecord *event)
                 && g_page.table[g_page.header[source]].wide)
                 return scroll_table(source, c == 0x1c ? -1 : 1);
         }
+        if (!g_view) {
+            int direction = c == 0x1d;
+            if (!direction && *g_page.disclosure.selected) {
+                g_page.disclosure.selected[0] = 0;
+                reflow_activity(g_top);
+                return true;
+            }
+            for (row = (bottom < lines ? bottom : lines) - 1; row >= g_top; --row) {
+                int i = chat_page_source(&g_page, row);
+                if (g_page.group[i] && g_page.start[i] == row
+                    && (g_page.style[i] == kChatSteps) == direction)
+                    return activate_step(row);
+                if (direction && (g_page.style[i] == kChatStep || g_page.style[i] == kChatFailure)
+                    && chat_step_command(&g_transcript, i)
+                    && row == g_page.start[i] + g_page.group[i]) return activate_step(row);
+            }
+        }
     }
     if (!g_search && (c == 0x1E || c == 0x1F) && (g_focus_row >= 0 || prompt_size() == 0)
         && g_r.sidebar_visible && g_chat_count > 0) {
@@ -4280,6 +4440,18 @@ static void chat_idle(void)
     if (!g_visible) {
         return;
     }
+    {
+        static unsigned long next;
+        static Boolean shown;
+        Boolean visible = activity_visible();
+        if (shown != visible) { shown = visible; inval_status(); }
+        else if (visible && (long)(TickCount()-next) >= 0) {
+            Rect pulse = g_r.status;
+            next = TickCount()+20;
+            pulse.right = pulse.left+18;
+            inval(&pulse);
+        }
+    }
     count = chat_transcript_count(&g_transcript);
     if (count != g_shown_lines
         || g_transcript.dropped != g_shown_dropped
@@ -4390,6 +4562,7 @@ static void chat_idle(void)
                 g_uncertain = true;
             }
             g_last_sent[0] = 0;
+            g_page.disclosure.selected[0] = 0;
             g_anchor[0] = g_revision[0] = g_turn_state[0] = 0;
             g_resume = g_probe = g_history_loading = g_want_history = false;
             g_refresh_failed = false;

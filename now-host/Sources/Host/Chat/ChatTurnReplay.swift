@@ -29,7 +29,9 @@ final class ChatTurnReplay {
             if partial.utf8.count > ChatDeltaChunking.controlCap {
                 partial = String(decoding: partial.utf8.suffix(ChatDeltaChunking.controlCap), as: UTF8.self)
             }
-        case .workSummary(let text, _): add(text, kind: "tool")
+        case .workSummary(let step):
+            history = Array((rows + [step.row]).suffix(ChatWireService.historyRows))
+            partial = ""
         case .activity, .finished: break
         }
     }

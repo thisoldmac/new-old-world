@@ -83,6 +83,7 @@ extension CodexAppServerClient {
                     if match.status == "completed" {
                         guard !match.text.isEmpty else { break }
                         sink.yield(.textDelta(match.text))
+                        if let elapsed = match.elapsed { sink.yield(.workSummary(elapsed)) }
                         return
                     }
                     if match.status == "failed" { break }
@@ -112,6 +113,7 @@ extension CodexAppServerClient {
         let status: String
         let text: String
         let items: [[String: Any]]
+        let elapsed: ChatStep?
     }
 
     static func ownerTurn(_ data: Data, clientID: String) throws -> OwnerTurn? {
@@ -128,7 +130,7 @@ extension CodexAppServerClient {
                       item["phase"] as? String == "final_answer" else { return nil }
                 return item["text"] as? String
             }.joined(separator: "\n")
-            return OwnerTurn(status: status, text: text, items: items)
+            return OwnerTurn(status: status, text: text, items: items, elapsed: ChatStep.elapsed(turn))
         }
         return nil
     }
@@ -146,7 +148,7 @@ private struct OwnerProgress {
             guard let id = item["id"] as? String, !id.isEmpty, !finished.contains(id),
                   let type = item["type"] as? String else { continue }
             if item["status"] as? String == "inProgress" {
-                if started.insert(id).inserted { events.append(.activity("Running a tool...")) }
+                if started.insert(id).inserted { events.append(.activity(CodexStep.project(item)?.activeLabel ?? "Running a tool...")) }
                 continue
             }
             finished.insert(id)
@@ -158,14 +160,8 @@ private struct OwnerProgress {
                    let text = item["text"] as? String, !text.isEmpty {
                     events.append(.textDelta(text + "\n"))
                 }
-            case "dynamicToolCall", "mcpToolCall":
-                let name = ChatToolSession.toolLabel(item["tool"] as? String ?? "Tool")
-                let failed = item["status"] as? String == "failed" || item["success"] as? Bool == false
-                events.append(.workSummary(String(name.prefix(90)), failed: failed))
             default:
-                if let summary = CodexAppServerClient.workSummary(item) {
-                    events.append(.workSummary(summary.text, failed: summary.failed))
-                }
+                if let step = CodexStep.project(item) { events.append(.workSummary(step)) }
             }
         }
         return events

@@ -85,7 +85,7 @@ int main(void)
     for (i = 0; i < 512; ++i) {
         memcpy(escaped + i * 6, "\\u0001", 6);
     }
-    escaped[sizeof escaped - 1] = '\0';
+    escaped[512 * 6] = '\0';
     snprintf(queued, sizeof queued,
              "{\"type\":\"chat.queued\",\"id\":10,\"pending\":{"
              "\"prompt\":\"%s\",\"mode\":\"chat\"}}", escaped);

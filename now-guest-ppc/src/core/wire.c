@@ -3681,7 +3681,8 @@ int now_wire_chat_view(long cursor, const char *view, const char *query, char *e
     snprintf(g_chat_frame, sizeof g_chat_frame,
              "{\"type\":\"chat.history\",\"id\":%ld,\"cursor\":%ld,\"view\":\"%s\",\"query\":\"%s\"}",
              g.offer_seq, cursor, view, g_chat_escaped_prompt);
-    return chat_ask_begin(g_chat_frame, kChatAnswerTranscript, err, cap);
+    return chat_ask_begin(g_chat_frame, !strcmp(view, "output") && query && *query
+        ? kChatAnswerStep : kChatAnswerTranscript, err, cap);
 }
 
 int now_wire_chat_snapshot(long cursor, const char *revision, char *err, long cap)
@@ -3911,6 +3912,8 @@ static void chat_catalog_answer(const char *reply)
    not each grow their own copy of it. */
 static void chat_paged_answer(const char *reply, int kind)
 {
+    if (kind == kChatAnswerTranscript && g_chatask.kind == kChatAnswerStep)
+        kind = kChatAnswerStep;
     if (!g_chatask.pending || g_chatask.kind != kind
         || now_json_find_int(reply, "id", -1) != g_chatask.id) {
         return;
@@ -3958,6 +3961,11 @@ static void chat_result_answer(const char *reply)
     if (g_chat.pending && id == g_chat.id) {
         g_chat.pending = false;
         chat_note(kChatAnswerResult, reply);
+        return;
+    }
+    if (g_chatask.pending && g_chatask.kind == kChatAnswerStep && id == g_chatask.id) {
+        g_chatask.pending = false;
+        chat_note(kChatAnswerStep, "{}");
         return;
     }
     if (g_chatask.pending && g_chatask.kind == kChatAnswerFollowUp && id == g_chatask.id) {
@@ -4010,6 +4018,8 @@ static void service_chat(void)
             chat_note(kChatAnswerSwitch, "{}");
         else if (g_chatask.kind == kChatAnswerFollowUp)
             chat_note(kChatAnswerFollowUp, "{}");
+        else if (g_chatask.kind == kChatAnswerStep)
+            chat_note(kChatAnswerStep, "{}");
         else chat_note(kChatAnswerError, "no answer");
     }
     if (g_chat.pending && TickCount() > g_chat.quiet_deadline) {
@@ -4038,7 +4048,8 @@ static void chat_drop(void)
     }
     if (g_chatask.pending) {
         g_chatask.pending = false;
-        chat_note(kChatAnswerError, "connection lost");
+        if (g_chatask.kind == kChatAnswerStep) chat_note(kChatAnswerStep, "{}");
+        else chat_note(kChatAnswerError, "connection lost");
     }
 }
 

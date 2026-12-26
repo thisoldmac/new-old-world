@@ -236,10 +236,10 @@ final class ChatWireService: ObservableObject {
                     switch event {
                     case .textDelta(let text): handle(.delta(text), key: key, on: asker)
                     case .activity(let line): handle(.activity(line), key: key, on: asker)
-                    case .workSummary(let line, let failed):
+                    case .workSummary(let step):
                         flush(key: key, on: asker)
-                        status(line, phase: failed ? .failed : .completed, verb: "Workspace",
-                               outcome: line, key: key, on: asker)
+                        status(step.text, call: step.call, phase: step.failed ? .failed : .completed,
+                               verb: "Workspace", outcome: step.text, action: step.action, key: key, on: asker)
                     case .finished: ok = true
                     }
                 }
@@ -1407,10 +1407,11 @@ final class ChatWireService: ObservableObject {
         let end = rows.count - taken
         let start = max(0, end - Self.historyRows)
         let page = rows[start..<end].map {
-            ChatTranscriptRow(
-                kind: $0.kind.rawValue,
-                text: $0.kind == .tool && $0.text == ChatQuestionTool.descriptor.name
-                    ? "Asked for your input" : CloudText.displayable($0.text))
+            if $0.kind == .tool {
+                let name = $0.toolName ?? $0.text
+                return ChatStep.localTool(name, failed: $0.toolOK == false).row
+            }
+            return ChatTranscriptRow(kind: $0.kind.rawValue, text: CloudText.displayable($0.text))
         }
         var answer = CodexTarget.page(page, request: ChatHistory(id: request.id, since: request.since))
         answer.more = answer.more || start > 0
@@ -1628,8 +1629,10 @@ final class ChatWireService: ObservableObject {
             try? runtime?.beginTool(
                 callID: ChatCallID(callID), name: name,
                 argumentsJSON: argumentsJSON)
-            run?.replay.add(ChatToolSession.toolLabel(name), kind: "tool")
-            guard visible else { return }
+            if !visible {
+                localRuns[key]?.parked?.callLabels[callID] = name
+                return
+            }
             flush(key: key, on: asker)
             remember("Using \(name)", key: key)
             guard var current = active[key] else { return }
@@ -1644,14 +1647,15 @@ final class ChatWireService: ObservableObject {
             try? runtime?.finishTool(
                 callID: ChatCallID(callID), text: text,
                 imagePNG: imagePNG, isError: isError)
+            let name = turn.callLabels[callID] ?? "Tool"
+            let step = ChatStep.localTool(name, failed: isError)
+            run?.replay.record(.workSummary(step))
             guard visible else { return }
-            guard let current = active[key] else { return }
-            let ref = current.callRefs[callID]
-            let name = current.callLabels[callID] ?? "Tool"
+            let ref = turn.callRefs[callID]
             status(isError ? "\(name) failed" : "", call: ref,
                    phase: isError ? .failed : .completed,
                    verb: "Using \(name)",
-                   outcome: isError ? text : ChatToolSession.toolLabel(name), key: key, on: asker)
+                   outcome: step.text, action: step.action, key: key, on: asker)
         case .skillLoaded(let name):
             if run == nil && opened == key {
                 status("Loaded skill \(name)", key: key, on: asker)
@@ -1732,7 +1736,7 @@ final class ChatWireService: ObservableObject {
     private func status(
         _ text: String, call: String? = nil,
         phase: ChatActivityPhase? = nil, verb: String? = nil,
-        outcome: String? = nil, key: GuestKey, on asker: Session
+        outcome: String? = nil, action: ChatStepAction? = nil, key: GuestKey, on asker: Session
     ) {
         guard var turn = active[key] else { return }
         turn.lastFrameAt = Date()
@@ -1743,7 +1747,7 @@ final class ChatWireService: ObservableObject {
             verb: verb.map { ChatWireText.label($0) },
             outcome: outcome.map {
                 String(CloudText.displayable($0).prefix(96))
-            })))
+            }, action: action)))
     }
 
     private func remember(_ line: String, key: GuestKey) {

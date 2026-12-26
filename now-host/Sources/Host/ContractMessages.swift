@@ -885,12 +885,19 @@ struct ChatHistory: Codable, Equatable, Sendable {
     var cursor: Int? = nil
 }
 
+enum ChatStepAction: String, Codable, Sendable {
+    case read, search, run, edit, tool, plan, elapsed
+}
+
 struct ChatTranscriptRow: Codable, Equatable, Sendable {
     /// person | model | tool | note — who said it, which is a drawing
     /// fact rather than decoration.
     var kind: String
     var text: String
     var continuation: Bool? = nil
+    var call: String? = nil
+    var action: ChatStepAction? = nil
+    var failed: Bool? = nil
 }
 
 struct ChatTranscript: Codable, Equatable, Sendable {
@@ -985,6 +992,7 @@ struct ChatStatus: Codable, Equatable, Sendable {
     var verb: String? = nil
     /// Bounded terminal summary. Routine success normally omits it.
     var outcome: String? = nil
+    var action: ChatStepAction? = nil
 }
 
 enum ChatActivityPhase: String, Codable, Equatable, Sendable {

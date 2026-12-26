@@ -91,6 +91,13 @@ enum WorkbenchHistory {
                         add(change["diff"] as? String ?? "No patch recorded", kind: "model")
                     }
                 } else if view == .output, type == "commandExecution" {
+                    if let query, !query.isEmpty {
+                        guard summary?.call == query else { continue }
+                        add("$ " + (item["command"] as? String ?? "Command unavailable"), kind: "model")
+                        add(item["aggregatedOutput"] as? String ?? "No output recorded", kind: "model")
+                        if let ms = item["durationMs"] as? Int { add("Duration: \(ms) ms") }
+                        return rows
+                    }
                     add(item["cwd"] as? String ?? "")
                     if let ms = item["durationMs"] as? Int { add("Duration: \(ms) ms") }
                     add(item["command"] as? String ?? "Command unavailable")
@@ -108,6 +115,7 @@ enum WorkbenchHistory {
             if view == .search, let query, row.text.localizedCaseInsensitiveContains(query) {
                 return CodexTarget.lines(matches(row.text, query: query), kind: row.kind.rawValue)
             }
+            if view == .output && query?.isEmpty == false { return [] }
             guard row.kind == .tool, view == .work || view == .output else { return [] }
             let label = row.toolName ?? "Tool"
             let title = row.toolOK == false ? "Failed · " + label : label

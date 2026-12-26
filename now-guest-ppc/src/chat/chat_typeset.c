@@ -13,7 +13,10 @@ static int style_for(const ChatPage *page, const ChatTranscript *t, int i)
 {
     const char *s = chat_transcript_line(t, i);
     int kind = chat_transcript_line_kind(t, i);
-    if (kind == kChatLineMarker || kind == kChatLineWork) return kChatDetail;
+    if (kind == kChatLineFailure) return kChatFailure;
+    if (kind == kChatLineElapsed) return kChatElapsed;
+    if (kind == kChatLineWork) return page->show_steps ? kChatDetail : kChatStep;
+    if (kind == kChatLineMarker) return kChatDetail;
     if (page->literal || kind == kChatLinePerson) return kChatBody;
     if (i && (page->style[i-1] == kChatCode || page->style[i-1] == kChatFence))
         return !strncmp(s, "```", 3) ? kChatDetail : kChatCode;
@@ -24,6 +27,7 @@ static int style_for(const ChatPage *page, const ChatTranscript *t, int i)
 static const unsigned char *metrics(const ChatWidths *w, int style)
 {
     if (style == kChatCode) return w->code;
+    if (style == kChatStep || style == kChatFailure) return w->mono;
     if (style == kChatHeading) return w->heading;
     if (style == kChatBody) return w->body;
     return w->detail;
@@ -37,6 +41,7 @@ static int wrap(const ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
     int style = p->style[i], row = 0;
     int limit = p->width - (style == kChatFence ? 36 : 0);
     const unsigned char *advance = metrics(w, style);
+    if (style == kChatStep || style == kChatFailure) limit -= 28;
     if (chat_transcript_line_kind(t, i) == kChatLinePerson && limit >= 180)
         limit -= (limit + 22) / 6;
     /* The guest is cooperative. No pump or Toolbox calls while the
@@ -133,23 +138,34 @@ void chat_page_fit(ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
         int end = chat_paragraph_end(t, i);
         int height;
         kind = chat_transcript_line_kind(t, i);
-        p->speaker[i] = kind != kChatLineMarker && kind != kChatLineWork
+        p->group[i] = !p->show_steps && kind == kChatLineWork
+            && (!i || t->kind[i-1] != kChatLineWork)
+            && end < p->count && chat_transcript_line_kind(t, end) == kChatLineWork;
+        p->speaker[i] = (kind == kChatLinePerson || kind == kChatLineModel)
             && (!i || kind != chat_transcript_line_kind(t, i-1));
+        if (kind == kChatLineModel && p->speaker[i]) {
+            int prior = i - 1;
+            while (prior >= 0 && (t->kind[prior] == kChatLineWork
+                   || t->kind[prior] == kChatLineFailure)) --prior;
+            if (prior >= 0 && t->kind[prior] == kChatLineModel) p->speaker[i] = 0;
+        }
         p->style[i] = style_for(p, t, i);
         if (!p->literal && kind == kChatLineModel && p->style[i] == kChatBody) {
             int next = chat_table_fit(p, t, w, i);
             if (next) { i = next; continue; }
         }
-        if (kind == kChatLineWork && !p->show_steps) {
+        if (p->group[i] && !chat_group_open(p, t, i)) {
             while (end < p->count && chat_transcript_line_kind(t, end) == kind) ++end;
             p->style[i] = kChatSteps;
             height = p->start[i] + 1;
         } else {
-            height = p->start[i] + p->speaker[i] + wrap(p, t, w, i, -1, NULL, NULL);
+            height = p->start[i] + p->speaker[i] + p->group[i] + wrap(p, t, w, i, -1, NULL, NULL);
+            if (kind == kChatLineWork || kind == kChatLineFailure)
+                height += chat_output_rows(p, t, w, i, -1, NULL);
         }
         while (++i < end) {
             p->start[i] = height;
-            p->speaker[i] = 0;
+            p->speaker[i] = p->group[i] = 0;
             p->style[i] = p->style[i - 1];
         }
         p->start[end] = height;
@@ -181,14 +197,17 @@ int chat_page_row(const ChatPage *p, const ChatTranscript *t,
         if (runs) runs->table = band;
         return kChatTable;
     }
-    if (p->style[i] == kChatSteps) {
-        int n = 0;
-        do {
-            ++n;
-            i = chat_paragraph_end(t, i);
-        } while (i < p->count && chat_transcript_line_kind(t, i) == kChatLineWork);
-        snprintf(out, kChatCols, "Show activity (%d step%s)", n, n == 1 ? "" : "s");
-        return kChatSteps;
+    if (p->group[i]) {
+        if (!row) {
+            chat_group_summary(t, i, out);
+            return kChatSteps;
+        }
+        --row;
+    }
+    if ((p->style[i] == kChatStep || p->style[i] == kChatFailure)
+        && *p->disclosure.selected && !strcmp(p->disclosure.selected, t->step[i].call)) {
+        int lines = wrap(p, t, w, i, -1, NULL, NULL);
+        if (row >= lines) return chat_output_rows(p, t, w, i, row-lines, out);
     }
     wrap(p, t, w, i, row, out, runs);
     return p->style[i];

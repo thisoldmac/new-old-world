@@ -76,6 +76,7 @@ final class CodexLibrary {
         var state: String? { observation?.state }
         var headCount = 0
         var headCursor: String?
+        var commandPages: [String: String] = [:]
         var query: String?
     }
     private var snapshots: [ChatHistory.View: Snapshot] = [:]
@@ -275,6 +276,19 @@ final class CodexLibrary {
             page.query = request.query
         }
         var seen = Set<String>()
+        if view == .output, let call = request.query, !call.isEmpty {
+            if taken == 0 || previous?.query != request.query {
+                let cursor = snapshots[.conversation]?.commandPages[call]
+                let data = try await reader.historyData(selection, cursor: cursor, full: true)
+                guard stamp == generation, self.selection == selection else { throw CodexTarget.unavailable }
+                page.rows = try WorkbenchHistory.codex(data, view: view, query: call)
+                if page.rows.isEmpty {
+                    page.rows = CodexTarget.lines("Output unavailable for this command.", kind: "note")
+                }
+                snapshots[view] = page
+            }
+            return CodexTarget.outputPage(page.rows, request: request)
+        }
         while page.rows.count <= taken && (page.older != nil || page.rows.isEmpty) {
             let data: Data
             if live && page.older == nil {
@@ -290,11 +304,16 @@ final class CodexLibrary {
                 }
             } else {
                 data = try await reader.historyData(selection, cursor: page.older,
-                    full: view != .conversation && view != .search)
+                    full: live || (view != .conversation && view != .search))
             }
             guard stamp == generation, self.selection == selection else { throw CodexTarget.unavailable }
             let rows = try view == .conversation ? CodexTarget.recent(data, activity: live)
                 : WorkbenchHistory.codex(data, view: view, query: request.query)
+            if live, let origin = page.older {
+                for row in rows {
+                    if let call = row.call { page.commandPages[call] = origin }
+                }
+            }
             let object = try CodexJSON.object(data)
             let cursor = object["nextCursor"] as? String
             if let cursor {

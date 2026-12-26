@@ -129,7 +129,7 @@ enum ChatFinish: Sendable {
 }
 
 enum ChatStreamEvent: Sendable {
-    case workSummary(String, failed: Bool)
+    case workSummary(ChatStep)
     case textDelta(String)
     /// Something the provider is DOING, in one converted line — the
     /// workspace lane's own tool use, which this harness never sees as
