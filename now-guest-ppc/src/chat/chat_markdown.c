@@ -59,16 +59,9 @@ static int link_end(const char *s, int *end)
     return 0;
 }
 
-int chat_markdown(char *text, unsigned char *faces, int *prefix)
+static void inline_runs(char *s, unsigned char *faces, char *text)
 {
-    int block = block_prefix(text, prefix);
-    char *s = text + (block == kBlockQuote ? 2 : 0);
     int out = 0;
-    if (block == kBlockRule) {
-        strcpy(text, "---");
-        memset(faces, 0, 3);
-        return block;
-    }
     while (*s) {
         int end, n;
         if (*s == '[' && (n = link_end(s, &end)) != 0) {
@@ -102,5 +95,21 @@ int chat_markdown(char *text, unsigned char *faces, int *prefix)
         faces[out++] = kRunPlain;
     }
     text[out] = 0;
+}
+
+void chat_markdown_cell(char *s, unsigned char *faces)
+{
+    inline_runs(s, faces, s);
+}
+
+int chat_markdown(char *text, unsigned char *faces, int *prefix)
+{
+    int block = block_prefix(text, prefix);
+    if (block == kBlockRule) {
+        strcpy(text, "---");
+        memset(faces, 0, 3);
+    } else {
+        inline_runs(text + (block == kBlockQuote ? 2 : 0), faces, text);
+    }
     return block;
 }

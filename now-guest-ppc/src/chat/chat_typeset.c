@@ -103,6 +103,15 @@ static int wrap(const ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
 int chat_page_damage_start(const ChatPage *p, const ChatTranscript *t, int from)
 {
     int first = chat_paragraph_start(t, from);
+    /* A separator can turn the previous paragraph into a header. New
+       cells can also change the wrap of every earlier row in the table. */
+    if (first > 0 && first < chat_transcript_count(t)
+        && (p->style[first-1] == kChatTable || strchr(chat_transcript_line(t, first), '|'))
+        && chat_transcript_line_kind(t, first) == kChatLineModel
+        && chat_transcript_line_kind(t, first-1) == kChatLineModel)
+        first = chat_paragraph_start(t, first-1);
+    if (first > 0 && first < p->count && p->style[first] == kChatTable)
+        first = p->header[first];
     if (!p->show_steps)
         while (first > 0 && first < p->count
                && chat_transcript_line_kind(t, first) == kChatLineWork
@@ -115,6 +124,7 @@ void chat_page_fit(ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
 {
     int i, kind;
     if (width != p->width || first > p->count) first = 0;
+    if (!first) memset(p->table, 0, sizeof p->table);
     p->width = width;
     p->count = chat_transcript_count(t);
     p->start[0] = 0;
@@ -126,6 +136,10 @@ void chat_page_fit(ChatPage *p, const ChatTranscript *t, const ChatWidths *w,
         p->speaker[i] = kind != kChatLineMarker && kind != kChatLineWork
             && (!i || kind != chat_transcript_line_kind(t, i-1));
         p->style[i] = style_for(p, t, i);
+        if (!p->literal && kind == kChatLineModel && p->style[i] == kChatBody) {
+            int next = chat_table_fit(p, t, w, i);
+            if (next) { i = next; continue; }
+        }
         if (kind == kChatLineWork && !p->show_steps) {
             while (end < p->count && chat_transcript_line_kind(t, end) == kind) ++end;
             p->style[i] = kChatSteps;
@@ -162,6 +176,11 @@ int chat_page_row(const ChatPage *p, const ChatTranscript *t,
     if (i < 0 || row < 0 || row >= p->start[p->count]) return kChatBody;
     row -= p->start[i] + p->speaker[i];
     if (row < 0) return kChatSpeaker;
+    if (p->style[i] == kChatTable) {
+        const ChatTableBand *band = chat_table_row(p, t, w, i, row, out);
+        if (runs) runs->table = band;
+        return kChatTable;
+    }
     if (p->style[i] == kChatSteps) {
         int n = 0;
         do {

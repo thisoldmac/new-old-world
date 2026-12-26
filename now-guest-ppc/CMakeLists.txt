@@ -80,6 +80,7 @@ add_application(now-guest-ppc
     src/network/network_module_definition.c
     src/chat/chat_layout.c
     src/chat/chat_typeset.c
+    src/chat/chat_table.c
     src/chat/chat_markdown.c
     src/chat/chat_model.c
     src/chat/chat_workbench.c

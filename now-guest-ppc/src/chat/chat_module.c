@@ -2741,10 +2741,25 @@ static void prompt_grew_or_shrank(void)
     g_shown_lines = -1;               /* the pane's rows all moved */
 }
 
+static void draw_runs(const char *text, const unsigned char *faces, int style)
+{
+    int start = 0;
+    while (text[start]) {
+        int end = start + 1;
+        int face = faces[start];
+        while (text[end] && faces[end] == face) ++end;
+        TextFont(face == kRunMono ? g_mono : g_font);
+        TextFace(face == kRunStrong ? bold : face == kRunEmphasis ? italic :
+                 face == kRunLink ? underline :
+                 face == kRunPlain && style == kChatHeading ? bold : normal);
+        DrawText(text, start, end - start);
+        start = end;
+    }
+}
+
 static void draw_markdown(short x, short y, short right, int style,
                           const char *text, const ChatRowStyle *runs)
 {
-    int start = 0;
     if (runs->block == kBlockRule) {
         MoveTo(x, y - 4);
         LineTo(right, y - 4);
@@ -2756,16 +2771,44 @@ static void draw_markdown(short x, short y, short right, int style,
         x += 10;
     }
     MoveTo(x + runs->indent, y);
-    while (text[start]) {
-        int end = start + 1;
-        int face = runs->face[start];
-        while (text[end] && runs->face[end] == face) ++end;
-        TextFont(face == kRunMono ? g_mono : g_font);
-        TextFace(face == kRunStrong ? bold : face == kRunEmphasis ? italic :
-                 face == kRunLink ? underline :
-                 face == kRunPlain && style == kChatHeading ? bold : normal);
-        DrawText(text, start, end - start);
-        start = end;
+    draw_runs(text, runs->face, style);
+}
+
+static void draw_table(short x, Rect band, short baseline, const ChatTableBand *row)
+{
+    RGBColor header = {0xe700, 0xe800, 0xea00};
+    RGBColor rule = {0xd400, 0xd600, 0xd900};
+    RGBColor ink = {0x1400, 0x1800, 0x2200};
+    int i;
+    band.left = x;
+    band.right = x + g_page.width;
+    if (row->header) {
+        RGBBackColor(&header);
+        EraseRect(&band);
+    }
+    if (row->last) {
+        RGBForeColor(&rule);
+        MoveTo(x, band.bottom - 1);
+        LineTo(band.right - 1, band.bottom - 1);
+    }
+    RGBForeColor(&ink);
+    if (row->header) {
+        short mid = band.top + kChatLineHeight / 2;
+        if (row->left) {
+            MoveTo(x + 10, mid - 4);
+            LineTo(x + 6, mid);
+            LineTo(x + 10, mid + 4);
+        }
+        if (row->right) {
+            MoveTo(band.right - 10, mid - 4);
+            LineTo(band.right - 6, mid);
+            LineTo(band.right - 10, mid + 4);
+        }
+    }
+    for (i = 0; i < row->count; ++i) {
+        const ChatCell *cell = &row->cell[i];
+        MoveTo(x + cell->x, baseline);
+        draw_runs(cell->text, cell->face, kChatBody);
     }
 }
 
@@ -2810,7 +2853,9 @@ static void paint_message(Rect band, short y, int source, int kind, int style,
     TextFace(style == kChatSteps ? underline :
              label || style == kChatHeading ? bold : normal);
     RGBForeColor(label ? &green : detail ? &muted : &ink);
-    if (style == kChatFence) {
+    if (style == kChatTable) {
+        draw_table(x, band, y - 1, runs->table);
+    } else if (style == kChatFence) {
         TextFace(bold);
         draw_at(x, y - 1, "Code");
         TextFace(normal);
@@ -3679,6 +3724,21 @@ static Boolean chat_click(const EventRecord *event, Point local)
         int line = transcript_line_at(local);
         if (g_te) TESetSelect(prompt_size(), prompt_size(), g_te);
 
+        if (line >= 0 && line < g_page.count && g_page.style[line] == kChatTable
+            && g_page.header[line] == line
+            && g_top + (local.v - g_r.transcript.top - 4) / kChatLineHeight
+               == g_page.start[line] + g_page.speaker[line]) {
+            int x = local.h - g_r.transcript.left - 17;
+            int direction = x >= 0 && x < kTableArrow ? -1 :
+                            x >= g_page.width - kTableArrow && x < g_page.width ? 1 : 0;
+            if (direction && chat_table_scroll(&g_page, line, direction)) {
+                int end = line + 1;
+                while (end < g_page.count && g_page.style[end] == kChatTable
+                       && g_page.header[end] == line) ++end;
+                inval_rows(line, end);
+                return true;
+            }
+        }
         /* Row selection. This tracking loop is OURS, so pump.h's rule
            binds it: every pass services the wire. Unlike TEClick above
            - a Toolbox loop with no hook to give - nothing here stops us

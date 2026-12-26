@@ -67,7 +67,14 @@ a grant on physical hardware after an address change needs verification.
 
 **Native tests and PowerPC build passed.** Assistant text supports simple
 emphasis, inline code, lists, quotes, rules and links with visible destinations.
-Links are display-only. Nested spans and tables are outside this subset.
+Links are display-only. Nested spans remain outside this subset.
+Assistant pipe tables use measured widths, column alignment, wrapped
+cells and header arrows for horizontal scrolling. The parser accepts
+2 to 16 columns and rows up to 2047 MacRoman bytes. Escape literal pipes
+with a backslash. Irregular rows fall back to ordinary transcript text.
+Native tests cover streaming, alignment, resizing and literal contexts.
+Emulator and hardware checks for tables are pending.
+
 Inline matching looks ahead at most 512 bytes per delimiter. Source text
 remains intact for copying. In Mac OS 9.1 QEMU, a saved reply showed the
 expected faces, hanging indents, quote bar, rule and link destination.

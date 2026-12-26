@@ -635,6 +635,97 @@ static void test_markdown_reflow(void)
     assert(strlen(text) == 60 && r.face[59] == kRunMono);
 }
 
+static void test_table_stream(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    char text[kChatCols];
+    memset(&w, 6, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "| Name | RAM |\n|---|---");
+    chat_page_fit(&p, &t, &w, 220, 0);
+    chat_transcript_feed(&t, ":|\n| **Wallstreet** | 512 MB |");
+    chat_page_fit(&p, &t, &w, 220, p.count - 1);
+    assert(p.start[p.count] == 3); /* speaker, header, one body row */
+    chat_page_text(&p, &t, &w, 2, text);
+    assert(!strcmp(text, "Wallstreet | 512 MB"));
+    assert(!strcmp(chat_transcript_line(&t, 2), "| **Wallstreet** | 512 MB |"));
+}
+
+static void test_table_layout(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    ChatRowStyle r;
+    char text[kChatCols];
+    int last;
+    memset(&w, 6, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "Feature | Description | Size\n:---|:---:|---:\n"
+        "`a\\|b` | A long sentence wraps here and crosses a storage boundary "
+        "without becoming two rows in the table. | 1\n"
+        "*Italic* | **Bold** | 512 MB\nAfter table");
+    chat_page_fit(&p, &t, &w, 240, 0);
+    assert(p.table[0].count == 3 && !p.table[0].wide);
+    assert(p.table[0].width[1] > p.table[0].width[2]);
+    assert(chat_page_row(&p, &t, &w, 1, text, &r) == kChatTable);
+    assert(r.table->header && r.table->cell[0].face[0] == kRunStrong);
+    chat_page_row(&p, &t, &w, 2, text, &r);
+    assert(!strcmp(r.table->cell[0].text, "a|b") && r.table->cell[0].face[1] == kRunMono);
+    assert(!r.table->last && r.table->cell[2].x == 240 - 6 - 6);
+    last = p.start[p.count] - 1;
+    assert(chat_page_row(&p, &t, &w, last, text, &r) == kChatBody);
+    assert(!strcmp(text, "After table"));
+    chat_page_row(&p, &t, &w, last-1, text, &r);
+    assert(r.table->cell[0].face[0] == kRunEmphasis);
+    assert(r.table->cell[1].face[0] == kRunStrong);
+    assert(r.table->cell[1].x > p.table[0].width[0]+6);
+    assert(!chat_table_scroll(&p, 0, 1));
+
+    chat_page_fit(&p, &t, &w, 120, 0);
+    last = p.start[p.count];
+    assert(p.table[0].wide && !chat_table_scroll(&p, 0, -1));
+    assert(chat_table_scroll(&p, 0, 1));
+    chat_page_row(&p, &t, &w, 1, text, &r);
+    assert(r.table->left && r.table->right && !strcmp(text, "Description"));
+    assert(chat_table_scroll(&p, 0, 1));
+    assert(!chat_table_scroll(&p, 0, 1));
+    chat_page_row(&p, &t, &w, 1, text, &r);
+    assert(!strcmp(text, "Size") && !r.table->right && p.start[p.count] == last);
+    assert(chat_table_scroll(&p, 0, -1));
+    chat_page_fit(&p, &t, &w, 360, 0);
+    assert(!p.table[0].wide && p.table[0].first == 0);
+}
+
+static void test_table_boundaries(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    int i;
+    memset(&w, 5, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "A | B\n---|oops\nA | B\n---|---|---\n"
+                             "```\nA | B\n---|---\n```\n");
+    chat_page_fit(&p, &t, &w, 200, 0);
+    for (i = 0; i < p.count; ++i) assert(p.style[i] != kChatTable);
+    chat_transcript_feed(&t, "A | B\n---");
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[8] == kChatBody);
+    chat_transcript_feed(&t, "|---\nX | Y");
+    chat_page_fit(&p, &t, &w, 200, p.count-1);
+    assert(p.style[8] == kChatTable && p.header[10] == 8);
+    assert(chat_page_damage_start(&p, &t, 10) == 8);
+    p.literal = 1;
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[8] == kChatBody && p.start[10] > p.start[9]);
+}
+
 static void test_typeset(void)
 {
     ChatTranscript source;
@@ -775,6 +866,9 @@ int main(void)
     test_sidebar_damage();
     test_history_window();
     test_activity_group();
+    test_table_stream();
+    test_table_layout();
+    test_table_boundaries();
     test_markdown();
     test_markdown_reflow();
     test_typeset();
