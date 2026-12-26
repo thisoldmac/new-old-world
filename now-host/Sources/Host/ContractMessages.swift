@@ -856,6 +856,8 @@ struct ChatRosterRow: Codable, Equatable, Sendable, Identifiable {
 }
 
 struct ChatRoster: Codable, Equatable, Sendable {
+    var resumeRef: String?
+    var resumeLabel: String?
     var id: Int
     var chats: [ChatRosterRow]
     var more: Bool
@@ -879,6 +881,7 @@ struct ChatHistory: Codable, Equatable, Sendable {
     var query: String?
     var id: Int
     /// Rows already received, counted from the END of the transcript.
+    var since: String?
     var cursor: Int? = nil
 }
 
@@ -891,6 +894,10 @@ struct ChatTranscriptRow: Codable, Equatable, Sendable {
 }
 
 struct ChatTranscript: Codable, Equatable, Sendable {
+    var revision: String?
+    var anchor: String?
+    var unchanged: Bool?
+    var state: String?
     var id: Int
     var rows: [ChatTranscriptRow]
     var more: Bool

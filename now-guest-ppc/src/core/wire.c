@@ -3681,6 +3681,17 @@ int now_wire_chat_view(long cursor, const char *view, const char *query, char *e
     return chat_ask_begin(g_chat_frame, kChatAnswerTranscript, err, cap);
 }
 
+int now_wire_chat_snapshot(long cursor, const char *revision, char *err, long cap)
+{
+    char json[144];
+
+    ++g.offer_seq;
+    snprintf(json, sizeof json,
+             "{\"type\":\"chat.history\",\"id\":%ld,\"cursor\":%ld,\"since\":\"%.36s\"}",
+             g.offer_seq, cursor, revision);
+    return chat_ask_begin(json, kChatAnswerTranscript, err, cap);
+}
+
 int now_wire_chat_history(long cursor, char *err, long cap)
 {
     char json[96];

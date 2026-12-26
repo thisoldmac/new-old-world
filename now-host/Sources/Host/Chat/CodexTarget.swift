@@ -58,7 +58,7 @@ struct CodexTarget: Equatable, Sendable {
         return args
     }
 
-    static func recent(_ data: Data) throws -> [ChatTranscriptRow] {
+    static func recent(_ data: Data, activity: Bool = false) throws -> [ChatTranscriptRow] {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]]
         else { throw unavailable }
         var rows: [ChatTranscriptRow] = []
@@ -72,9 +72,14 @@ struct CodexTarget: Equatable, Sendable {
                         $0["type"] as? String == "text" ? $0["text"] as? String : nil
                     }.joined(separator: " ")
                 } else if item["type"] as? String == "agentMessage",
-                          item["phase"] as? String == "final_answer" {
+                          (item["phase"] as? String == "final_answer" || (activity && item["phase"] == nil)) {
                     text = item["text"] as? String ?? ""
-                } else { continue }
+                } else {
+                    if activity, let summary = WorkbenchHistory.activity(item) {
+                        rows += lines(summary, kind: "note")
+                    }
+                    continue
+                }
                 rows += lines(text, kind: person ? "person" : "model")
             }
         }
@@ -108,7 +113,7 @@ struct CodexTarget: Equatable, Sendable {
         for row in rows[..<end].suffix(ChatWireService.historyRows).reversed() {
             page.rows.insert(row, at: 0)
             guard let bytes = try? ControlMessageCodec.encode(.chatTranscript(page)),
-                  bytes.count < ChatDeltaChunking.controlCap else {
+                  bytes.count + (request.since == nil ? 0 : 160) < ChatDeltaChunking.controlCap else {
                 page.rows.removeFirst()
                 break
             }

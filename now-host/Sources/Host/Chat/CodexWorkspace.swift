@@ -45,7 +45,7 @@ enum CodexWorkspace {
             }
             try Task.checkCancellation()
             try await reader.validateWorkspace(target)
-            return AgentTurnStream(events: await reader.ownerStream(target, prompt: input.prompt), stop: {},
+            return AgentTurnStream(events: await reader.ownerStream(target, prompt: input.prompt, review: review), stop: {},
                                    followUp: AgentFollowUp(action: .queue) { text in
                                        try await reader.validateWorkspace(target)
                                        _ = try await reader.enqueue(target, prompt: text)

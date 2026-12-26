@@ -99,16 +99,19 @@ final class SystemCodexAppServerTransport: CodexAppServerTransport,
         var lines: [String] = []
         let callback = lock.withLock { () -> (@Sendable (String) -> Void)? in
             buffer.append(data)
-            if buffer.count > 8_388_608 {
-                buffer.removeAll()
-                return nil
-            }
+            // Full turn records with command output routinely exceed 1 MiB.
+            // Bound each record separately and terminate on overflow so
+            // waiters get an error instead of silently losing a response.
             while let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer[..<newline]
+                guard line.count <= 8_388_608 else { break }
+                lines.append(String(decoding: line, as: UTF8.self))
                 buffer.removeSubrange(...newline)
-                if line.count <= 1_048_576 {
-                    lines.append(String(decoding: line, as: UTF8.self))
-                }
+            }
+            if buffer.count > 8_388_608 {
+                buffer.removeAll()
+                process?.terminate()
+                return nil
             }
             return receive
         }

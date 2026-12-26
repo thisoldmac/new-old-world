@@ -8,12 +8,12 @@ struct CodexNotSubmitted: Error {
 }
 
 extension CodexAppServerClient {
-    func ownerStream(_ target: CodexTarget, prompt: String,
+    func ownerStream(_ target: CodexTarget, prompt: String, review: CodexReview? = nil,
                      clientID: String = UUID().uuidString.lowercased()) -> AsyncThrowingStream<ChatStreamEvent, Error> {
         AsyncThrowingStream { sink in
             let task = Task {
                 do {
-                    try await self.submitToOwner(target, prompt: prompt, clientID: clientID, sink: sink)
+                    try await self.submitToOwner(target, prompt: prompt, clientID: clientID, review: review, sink: sink)
                     sink.yield(.finished(.endTurn))
                     sink.finish()
                 } catch {
@@ -42,7 +42,7 @@ extension CodexAppServerClient {
     }
 
     private func submitToOwner(_ target: CodexTarget, prompt: String, clientID: String,
-                               sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
+                               review: CodexReview?, sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
         let submission = try await enqueue(target, prompt: prompt, clientID: clientID)
         sink.yield(.activity("Queued in Codex. Approvals appear on the host."))
         var accepted = false
@@ -91,11 +91,9 @@ extension CodexAppServerClient {
                 }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
-        } catch is CancellationError {
-            if !accepted { await withdraw(target.id, submission) }
-            throw CancellationError()
         } catch {
-            if !accepted { await withdraw(target.id, submission) }
+            // A dropped guest loses its monitor, not its queued work.
+            if !accepted, await review?.disconnected != true { await withdraw(target.id, submission) }
             throw error
         }
         if !accepted { await withdraw(target.id, submission) }

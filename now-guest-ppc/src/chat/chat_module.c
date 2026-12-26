@@ -1,6 +1,7 @@
 #include "chat_module.h"
 #include "chat_development.h"
 #include "chat_editor.h"
+#include "chat_drafts.h"
 #include "../workshop/confirm.h"
 #include "control_kind.h"
 
@@ -191,6 +192,11 @@ static void leave_view(void);
 static Boolean g_prefetch;
 static Boolean g_jump_earlier;
 static Boolean g_history_loading;
+static Boolean g_probe, g_refresh_failed, g_resume;
+static unsigned long g_refresh_at, g_save_at;
+static char g_revision[37], g_anchor[37], g_turn_state[16];
+static ChatDrafts g_drafts;
+static Boolean g_drafts_loaded, g_dirty;
 static int g_opening = -1;
 static char g_search;
 /* Only text survives a disconnect. Recovery is explicit so no stale
@@ -656,6 +662,41 @@ static void prompt_set(const char *text)
     TESetSelect(len, len, g_te);
     inval(&g_r.input);
     prompt_grew_or_shrank();
+}
+
+/* The host only supplies an opaque identity. Unsent text stays in
+   Preferences, independent of both the connection and the editor cache. */
+static void checkpoint_prompt(void)
+{
+    static char text[kChatPromptMax + 1];
+    if (*g_anchor && !g_search && !*g_review && prompt_size() <= kChatPromptMax) {
+        prompt_text(text, sizeof text);
+        if (chat_draft_update(&g_drafts, g_anchor, text)) g_dirty = true;
+    }
+    if (g_dirty && chat_drafts_save(&g_drafts)) g_dirty = false;
+}
+
+static void leave_conversation(void)
+{
+    checkpoint_prompt();
+    g_anchor[0] = g_revision[0] = g_turn_state[0] = 0;
+    g_probe = g_refresh_failed = false;
+}
+
+static void bind_snapshot(const char *reply)
+{
+    char anchor[37] = "";
+    g_revision[0] = g_turn_state[0] = 0;
+    now_json_find_string(reply, "revision", g_revision, sizeof g_revision);
+    if (strspn(g_revision, "0123456789abcdefABCDEF-") != strlen(g_revision)) *g_revision = 0;
+    now_json_find_string(reply, "state", g_turn_state, sizeof g_turn_state);
+    if (!*g_anchor && now_json_find_string(reply, "anchor", anchor, sizeof anchor) && *anchor) {
+        const char *saved;
+        if (!g_drafts_loaded) { chat_drafts_load(&g_drafts); g_drafts_loaded = true; }
+        strcpy(g_anchor, anchor);
+        saved = chat_draft_read(&g_drafts, anchor);
+        if (*saved && !prompt_size() && !g_search && !*g_review) prompt_set(saved);
+    }
 }
 
 static void finish_search(void)
@@ -1197,6 +1238,17 @@ static void ask_when_free(void)
             g_want_queue_list = false;
             g_queue_op = 1;
         }
+        return;
+    }
+    /* Lowest priority. Never shift the origin of a scrolled window. */
+    if (in_codex() && !strcmp(g_thread.role, "thread") && !g_streaming &&
+        !g_view && !g_search && !*g_review && !g_submitting && !g_history_loading &&
+        g_opening < 0 && g_follow.following && !g_history.newer &&
+        (long)(TickCount() - g_refresh_at) >= 0) {
+        char err[96];
+        g_refresh_at = TickCount() + 300;
+        if (!now_wire_chat_snapshot(0, g_revision, err, sizeof err))
+            g_probe = g_history_loading = true;
     }
 }
 
@@ -1229,7 +1281,7 @@ static void ask_history(void)
 
     long cursor = chat_history_cursor(&g_history);
     int rc = g_view ? now_wire_chat_view(cursor, g_view, g_view_query, err, sizeof err)
-                    : now_wire_chat_history(cursor, err, sizeof err);
+                    : now_wire_chat_snapshot(cursor, cursor ? g_revision : "", err, sizeof err);
     if (rc == 0) {
         g_history_loading = true;
         if (!g_history.taken) {
@@ -1258,6 +1310,24 @@ static void receive_history(const char *reply)
     int shift;
 
     g_history_loading = false;
+    if (g_probe) {
+        g_probe = false;
+        if (!g_follow.following || g_view || g_search || g_streaming || g_history.newer) return;
+        g_refresh_failed = n < 0;
+        if (now_json_find_bool(reply, "unchanged", 0)) {
+            bind_snapshot(reply);
+            return;
+        }
+        if (n <= 0) return;
+        reset_history();
+        first = g_prefetch = true;
+        joined = forward = false;
+    }
+    if (first && !g_view && n >= 0) {
+        bind_snapshot(reply);
+        g_refresh_at = TickCount() + 300;
+        g_refresh_failed = false;
+    }
     if (first) g_status[0] = 0;
     if (n <= 0) {
         if (n < 0 || more || forward) strcpy(g_status, "Could not load messages.");
@@ -1419,6 +1489,14 @@ static void ask_models(void)
 
 static void chat_note(int kind, const char *reply)
 {
+    if (g_history_loading && (kind == kChatAnswerResult || kind == kChatAnswerError)) {
+        g_history_loading = g_prefetch = g_probe = false;
+        g_refresh_failed = true;
+        g_history.forward = 0;
+        sync_workbench_controls();
+        inval_status();
+        return;
+    }
     switch (kind) {
     case kChatAnswerProviders: {
         char kept[25];
@@ -1519,6 +1597,15 @@ static void chat_note(int kind, const char *reply)
             if (now_json_find_string(reply, "navigator", scope, sizeof scope)
                 && (!strcmp(scope, "codex") || !strcmp(scope, "now"))) {
                 if (!strcmp(g_scope, "restore")) {
+                    ChatRosterRow *row = &g_chats[kChatMaxChats];
+                    memset(row, 0, sizeof *row);
+                    g_resume = now_json_find_string(reply, "resumeRef", row->ref, sizeof row->ref)
+                        && *row->ref;
+                    if (g_resume) {
+                        now_json_find_text(reply, "resumeLabel", row->label, sizeof row->label);
+                        strcpy(row->origin, !strcmp(scope, "codex") ? "codex" : "guest");
+                        strcpy(row->role, "thread");
+                    }
                     g_width = now_json_find_int(reply, "width", 220);
                     g_sidebar_shown = !now_json_find_bool(reply, "collapsed", 0);
                     inval(&g_body);
@@ -1582,6 +1669,13 @@ static void chat_note(int kind, const char *reply)
             }
             if (g_chat_sel >= 0 && !in_codex())
                 chat_editor_bind(g_chats[g_chat_sel].ref);
+            if (g_resume) {
+                g_resume = false;
+                for (i = 0; i < g_chat_count; ++i)
+                    if (!strcmp(g_chats[i].ref, g_chats[kChatMaxChats].ref)) break;
+                open_chat(i < g_chat_count ? i : kChatMaxChats);
+                break;
+            }
             /* The roster is done, so the slot is free: now the projects.
                Chained rather than parallel, for the reason stated at the
                ask site. */
@@ -2006,6 +2100,7 @@ static void send_prompt(void)
     chat_transcript_add(&g_transcript, kChatLinePerson, "> ", prompt);
     chat_transcript_begin_answer(&g_transcript);
     prompt_clear();
+    checkpoint_prompt();
     g_streaming = true;
     if (!in_codex()) g_want_lists = true;
     g_running_queue = false;
@@ -2209,6 +2304,7 @@ static void new_chat(void)
 
 static void begin_now_chat(void)
 {
+    leave_conversation();
     g_view = NULL;
     g_status[0] = 0;
     memset(&g_thread, 0, sizeof g_thread);
@@ -2390,6 +2486,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
 
 static void chat_dispose(void)
 {
+    checkpoint_prompt();
     chat_editor_reset();
     /* The window owns the controls (DisposeWindow takes them); this
        module releases only what it constructed itself. */
@@ -2432,6 +2529,7 @@ static void chat_dispose(void)
 
 static void chat_show(Boolean visible)
 {
+    if (!visible) checkpoint_prompt();
     g_visible = visible;
     if (visible) {
         /* Asked on SHOW rather than on create: a page nobody has opened
@@ -3108,6 +3206,7 @@ static void opened_chat(int row)
         return;
     }
     g_view = NULL;
+    leave_conversation();
     Boolean keep_prompt = row == kChatMaxChats && prompt_size() &&
         (!in_codex() || !strcmp(g_thread.role, "draft")) &&
         !chat_editor_has_draft(g_chats[row].ref);
@@ -3274,6 +3373,7 @@ static Boolean chat_click(const EventRecord *event, Point local)
                 g_focus_row = -1;
                 if (!next) new_chat();
                 if (next) {
+                    leave_conversation();
                     g_view = NULL;
                     chat_editor_switch(g_te, "");
                     reset_page();
@@ -4126,6 +4226,10 @@ static void chat_idle(void)
            dimmed until somebody leaves the page and comes back. */
         g_want_skills = true;
     }
+    if ((long)(TickCount() - g_save_at) >= 0) {
+        checkpoint_prompt();
+        g_save_at = TickCount() + 60;
+    }
     if ((long)(TickCount() - g_activity_check) >= 0) {
         int i;
         g_activity_check = TickCount() + 300;
@@ -4156,7 +4260,10 @@ static void chat_idle(void)
             g_resetting = g_filing_project = false;
             g_chat_sel = g_opening = -1;
             finish_search();
-            if (prompt_size()) {
+            checkpoint_prompt();
+            if (prompt_size() && *g_anchor && !g_dirty) {
+                prompt_clear();
+            } else if (prompt_size()) {
                 g_uncertain = false;
                 prompt_text(g_recovery, sizeof g_recovery);
                 prompt_clear();
@@ -4166,6 +4273,8 @@ static void chat_idle(void)
                 g_uncertain = true;
             }
             g_last_sent[0] = 0;
+            g_anchor[0] = g_revision[0] = g_turn_state[0] = 0;
+            g_resume = g_probe = g_history_loading = g_want_history = false;
             g_offline = true;
             g_view = NULL;
             chat_editor_reset();
@@ -4247,10 +4356,20 @@ static void chat_status_text(char *out, long cap)
             : g_status[0] ? g_status : "Receiving reply...");
         return;
     }
+    if (g_refresh_failed) {
+        snprintf(out, (size_t)cap, "History unavailable. Keeping the last view. Control-0 retries.");
+        return;
+    }
     if (*g_recovery) {
         snprintf(out, (size_t)cap, "%s", g_uncertain
             ? "Previous connection: check history before using Edit > Recover Draft."
             : "Unsent text saved. Open its chat and choose Edit > Recover Draft.");
+        return;
+    }
+    if (in_codex() && !g_view && *g_turn_state && strcmp(g_turn_state, "completed")) {
+        snprintf(out, (size_t)cap, "%s", !strcmp(g_turn_state, "running") ? "Running in Codex..."
+            : !strcmp(g_turn_state, "failed") ? "Last turn failed. Check Work for details."
+            : "Completion unconfirmed. Check Codex before retrying.");
         return;
     }
     if (in_codex()) {

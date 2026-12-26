@@ -139,7 +139,12 @@ final class ChatWireService: ObservableObject {
         }
     }
 
+    private func recovery(_ key: GuestKey) -> ChatRecovery {
+        ChatRecovery(defaults: permissions, machine: key.machine.slug)
+    }
+
     func revoke() {
+        if let approvedMachine { ChatRecovery(defaults: permissions, machine: approvedMachine).select(nil) }
         pendingAccess = nil
         automaticDesktop = false
         permissions?.removeObject(forKey: Self.desktopKey)
@@ -148,10 +153,13 @@ final class ChatWireService: ObservableObject {
         detachLibrary()
     }
 
-    private func detachLibrary() {
+    private func detachLibrary(disconnected: Bool = false) {
         _ = handoff?.select(nil)
         handoff = nil
-        for job in jobs.values { job.review.stop(); job.task.cancel() }
+        for job in jobs.values {
+            if disconnected { job.review.disconnect() } else { job.review.stop() }
+            job.task.cancel()
+        }
         jobs.removeAll()
         parked.removeAll()
     }
@@ -199,6 +207,7 @@ final class ChatWireService: ObservableObject {
                     grant.sidebar.failed.remove(target.id)
                 } else if !Task.isCancelled { grant.sidebar.failed.insert(target.id) }
                 if let created {
+                    if handoff === grant && grant.selection == target { recovery(key).select(created) }
                     grant.materialize(target, as: created, ref: request.ref, prompt: request.prompt)
                 }
                 review.stop()
@@ -570,7 +579,7 @@ final class ChatWireService: ObservableObject {
            about one connection's listing and nothing else. */
         if pendingAccess == key { pendingAccess = nil }
         deniedAccess.remove(key)
-        if handoff?.key == key { detachLibrary() }
+        if handoff?.key == key { detachLibrary(disconnected: true) }
         if let run = localRuns.removeValue(forKey: key) {
             run.review?.stop()
             try? runtimeRegistry?.runtime(for: run.chat).finish(
@@ -842,6 +851,7 @@ final class ChatWireService: ObservableObject {
                 return
             }
             currentChat[key] = chat.id
+            recovery(key).selectNow(chat.id)
         }
         if handoff?.key == key { handoff?.resetToChats() }
         conversations[key] = []
@@ -1111,6 +1121,7 @@ final class ChatWireService: ObservableObject {
         }
         let made = try? store.createChat(origin: .guest)
         currentChat[key] = made?.id
+        if let made { recovery(key).selectNow(made.id) }
         return made?.id
     }
 
@@ -1129,6 +1140,7 @@ final class ChatWireService: ObservableObject {
         let scope = request.navigator == "restore" ? permissions?.string(forKey: setting) ?? "codex" : request.navigator
         let width = permissions?.object(forKey: setting + ".width") as? Int
         let collapsed = permissions?.object(forKey: setting + ".hidden") as? Bool
+        let restoring = request.navigator == "restore" && offset == 0
         if scope == "codex", let grant {
             Task {
                 do {
@@ -1138,6 +1150,11 @@ final class ChatWireService: ObservableObject {
                         return job.review.awaitingDecision ? "approval" : "running"
                     }
                     guard handoff === grant else { throw CodexTarget.unavailable }
+                    if restoring, let target = await recovery(key).resume(using: reader) {
+                        guard handoff === grant, asker.guestKey == key else { throw CodexTarget.unavailable }
+                        page.resumeRef = grant.register(target)
+                        page.resumeLabel = ChatWireText.label(target.title ?? "Codex thread")
+                    }
                     page.width = width
                     page.collapsed = collapsed
                     asker.send(.chatRoster(page))
@@ -1202,7 +1219,10 @@ final class ChatWireService: ObservableObject {
                 activity: localRuns[key]?.chat == summary.id
                     ? (localRuns[key]?.review?.awaitingDecision == true ? "approval" : "running") : nil)
         }
+        let saved = restoring ? all.first { $0.id == recovery(key).savedNow } : nil
         asker.send(.chatRoster(ChatRoster(
+            resumeRef: saved.map { mintChatRef($0.id, key: key) },
+            resumeLabel: saved.map { ChatWireText.label($0.title) },
             id: request.id, chats: Array(rows),
             more: start + page.count < all.count, navigator: scope == nil ? nil : "now",
             width: width, collapsed: collapsed)))
@@ -1279,6 +1299,7 @@ final class ChatWireService: ObservableObject {
                 return
             }
             if grant.select(request.ref) {
+                recovery(key).select(grant.selection)
                 currentChat[key] = nil
                 conversations[key] = nil
                 switchStream(from: previous, to: grant.selection, key: key,
@@ -1312,6 +1333,7 @@ final class ChatWireService: ObservableObject {
                 active[key] = resumed
                 active[key]?.heartbeatGeneration += 1
                 currentChat[key] = summary.id
+                recovery(key).selectNow(summary.id)
                 var answer = ChatResult(id: request.id, ok: true)
                 answer.runningID = resumed.requestID
                 answer.nextSeq = resumed.seq
@@ -1325,6 +1347,7 @@ final class ChatWireService: ObservableObject {
             localRuns[key] = run
         }
         currentChat[key] = summary.id
+        recovery(key).selectNow(summary.id)
         conversations[key] = (try? store.loadTranscript(summary.id))?.turns ?? []
         switchStream(from: previous, to: nil, key: key, request: request, on: asker)
     }
@@ -1365,7 +1388,11 @@ final class ChatWireService: ObservableObject {
         if opened == key, let grant = handoff, grant.key == key {
             Task {
                 do {
-                    let page = try await grant.page(request, reader: reader)
+                    var page = try await grant.page(request, reader: reader)
+                    if request.since != nil, let target = grant.selection, !target.isDraft {
+                        page.anchor = recovery(key).anchor("codex/" + target.id)
+                        if jobs[target.id] != nil { page.state = "running" }
+                    }
                     guard opened == key, handoff === grant else { throw CodexTarget.unavailable }
                     asker.send(.chatTranscript(page))
                 } catch {
@@ -1401,8 +1428,10 @@ final class ChatWireService: ObservableObject {
                 text: $0.kind == .tool && $0.text == ChatQuestionTool.descriptor.name
                     ? "Asked for your input" : CloudText.displayable($0.text))
         }
-        asker.send(.chatTranscript(ChatTranscript(
-            id: request.id, rows: Array(page), more: start > 0)))
+        var answer = CodexTarget.page(page, request: ChatHistory(id: request.id, since: request.since))
+        answer.more = answer.more || start > 0
+        if request.since != nil { answer.anchor = recovery(key).anchor("now/" + id.rawValue) }
+        asker.send(.chatTranscript(answer))
     }
 
     private func serveProjects(_ request: ChatProjects, on asker: Session) {

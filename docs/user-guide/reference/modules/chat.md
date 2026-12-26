@@ -9,7 +9,7 @@ authority: [contract/asyncapi.yaml, docs/agent-integration.md]
 module_ids: [chat]
 source_dependencies: [contract/asyncapi.yaml, now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/Chat/ChatSessionEvent.swift, now-host/Sources/Host/Chat/ChatStore.swift, now-host/Sources/Host/Chat/ChatWorkspaceLane.swift, now-guest-ppc/src/chat, docs/agent-integration.md]
 media_ids: [chat-host, chat-ppc, chat-detail]
-last_verified: 2026-12-24
+last_verified: 2026-12-25
 ---
 
 <!-- now-doc-provenance: generated reviewed=false -->
@@ -249,6 +249,23 @@ and tool summaries can lag behind Desktop. **Deny** leaves the prompt
 unsent and restores it if the editor is still empty. **Stop** requests
 withdrawal while queued. Once the owner takes the turn, **Stop** only
 ends monitoring. Check Desktop before resending after a disconnect.
+
+When you're at the end of an open Codex conversation, Chat checks for
+saved updates about every five seconds while idle. Scroll up to read
+without moving the page. Return to the end to catch up. Work shows
+recorded progress and tool summaries. Changes and Output show details
+when the provider recorded them.
+
+After reconnecting, Chat asks the host to reopen the last saved
+conversation for this machine and harness. Codex access and the
+workspace must still match. An unconfirmed turn may still be running
+in Desktop. Inspect the thread before repeating a request.
+
+The PowerPC keeps the six most recently edited unsent drafts for saved
+conversations in **New Old World Drafts v1** in the Preferences folder.
+This file is local and unencrypted. A new thread needs a saved identity
+before it can recover a draft across launches. Chat never sends a
+recovered prompt automatically.
 
 Use **Edit → Search Chats** (Command-F) for titles and projects, or
 **Find in Conversation** (Command-K) for text in the loaded conversation. Type in

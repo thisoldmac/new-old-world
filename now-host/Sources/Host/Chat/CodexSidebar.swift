@@ -71,7 +71,7 @@ final class CodexSidebar {
         var answer = ChatRoster(id: ask.id, chats: [], more: false, navigator: "codex")
         for row in snapshot.dropFirst(start).prefix(ChatWireService.rosterRows) {
             answer.chats.append(row)
-            guard try ControlMessageCodec.encode(.chatRoster(answer)).count < ChatDeltaChunking.controlCap - 96
+            guard try ControlMessageCodec.encode(.chatRoster(answer)).count < ChatDeltaChunking.controlCap - 256
             else { answer.chats.removeLast(); break }
         }
         answer.more = start + answer.chats.count < snapshot.count

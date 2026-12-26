@@ -69,19 +69,27 @@ final class CodexLibrary {
     private var pages: [CodexDirectory] = []
     private var following: CodexDirectory?
     private var navigating = false
-    private var history: [ChatTranscriptRow] = []
-    private var historyView = ChatHistory.View.conversation
-    private var historyQuery: String?
+    private struct Snapshot {
+        var rows = [ChatTranscriptRow]()
+        var older: String?
+        var revision = UUID().uuidString
+        var state: String?
+        var headCount = 0
+        var headCursor: String?
+        var query: String?
+    }
+    private var snapshots: [ChatHistory.View: Snapshot] = [:]
+    private var previousConversation: Snapshot?
+    private var reading = false
     private var lastTurn: [ChatTranscriptRow]?
     var recentRows: [ChatTranscriptRow] {
-        lastTurn ?? Array(history.suffix(ChatWireService.historyRows))
+        lastTurn ?? Array((snapshots[.conversation]?.rows ?? []).suffix(ChatWireService.historyRows))
     }
 
     func remember(_ rows: [ChatTranscriptRow], for target: CodexTarget) {
         guard selection == target else { return }
         lastTurn = rows
     }
-    private var older: String?
     private var generation = 0
     private var serial = Int.random(in: 1...1_000_000_000)
     private func mint() -> String {
@@ -217,8 +225,8 @@ final class CodexLibrary {
         selection = selected
         writableRef = token
         lastTurn = nil
-        history = []
-        older = nil
+        snapshots.removeAll()
+        previousConversation = nil
         return true
     }
 
@@ -245,34 +253,74 @@ final class CodexLibrary {
         if selection.isDraft {
             return ChatTranscript(id: request.id, rows: [], more: false)
         }
+        guard !reading else { throw CodexTarget.unavailable }
+        reading = true
+        defer { reading = false }
         let stamp = generation
         let taken = max(0, request.cursor ?? 0)
         let view = request.view ?? .conversation
-        if taken == 0 || view != historyView || historyQuery != request.query {
-            history = []
-            older = nil
-            historyView = view
-            historyQuery = request.query
-            lastTurn = nil
+        let live = view == .conversation && request.since != nil
+        // The guest may scroll while the replacement is in flight, or
+        // lose the reply. Keep its last acknowledged window until the
+        // next request tells us which revision it actually displayed.
+        var previous = snapshots[view]
+        if live, let revision = request.since, !revision.isEmpty, revision != previous?.revision {
+            if revision == previousConversation?.revision { previous = previousConversation }
+            else if taken > 0 { throw CodexTarget.unavailable }
+        }
+        // Build privately. A failed probe must leave older pages usable.
+        var page = Snapshot()
+        if taken > 0, let previous, previous.query == request.query {
+            page = previous
+        } else {
+            page.query = request.query
         }
         var seen = Set<String>()
-        if taken == 0 || (taken >= history.count && older != nil) {
-            repeat {
-                let data = try await reader.historyData(selection, cursor: older,
-                    full: view != .conversation && view != .search)
-                guard stamp == generation else { throw CodexTarget.unavailable }
-                let rows = try view == .conversation ? CodexTarget.recent(data)
-                    : WorkbenchHistory.codex(data, view: view, query: request.query)
-                history.insert(contentsOf: rows, at: 0)
-                let cursor = try CodexJSON.object(data)["nextCursor"] as? String
-                if let cursor {
-                    guard cursor != older, seen.insert(cursor).inserted else { throw CodexTarget.unavailable }
+        while page.rows.count <= taken && (page.older != nil || page.rows.isEmpty) {
+            let data = try await reader.historyData(selection, cursor: page.older,
+                full: view != .conversation && view != .search)
+            guard stamp == generation, self.selection == selection else { throw CodexTarget.unavailable }
+            let rows = try view == .conversation ? CodexTarget.recent(data, activity: live)
+                : WorkbenchHistory.codex(data, view: view, query: request.query)
+            let object = try CodexJSON.object(data)
+            let cursor = object["nextCursor"] as? String
+            if let cursor {
+                guard cursor != page.older, seen.insert(cursor).inserted else { throw CodexTarget.unavailable }
+            }
+            if page.older == nil && live {
+                let newest = (object["data"] as? [[String: Any]])?.first
+                switch newest?["status"] as? String {
+                case "inProgress": page.state = "running"
+                case "completed": page.state = "completed"
+                case "failed": page.state = "failed"
+                case "interrupted": page.state = "unconfirmed"
+                default: break
                 }
-                older = cursor
-            } while history.count <= taken && older != nil
+                page.headCount = rows.count
+                page.headCursor = cursor
+            }
+            page.rows.insert(contentsOf: rows, at: 0)
+            page.older = cursor
+            if cursor == nil { break }
         }
-        var result = CodexTarget.page(history, request: request)
-        result.more = result.more || older != nil
+        if live, taken == 0, let previous {
+            if previous.revision == request.since, previous.state == page.state,
+               previous.headCursor == page.headCursor, previous.headCount == page.headCount,
+               previous.rows.suffix(page.headCount).elementsEqual(page.rows.suffix(page.headCount)) {
+                return ChatTranscript(revision: previous.revision, unchanged: true, state: page.state,
+                                      id: request.id, rows: [], more: false)
+            }
+            if page.rows.isEmpty && !previous.rows.isEmpty { throw CodexTarget.unavailable }
+        }
+        if live && taken == 0 { previousConversation = previous }
+        snapshots[view] = page
+        if view == .conversation && taken == 0 { lastTurn = nil }
+        var result = CodexTarget.page(page.rows, request: request)
+        result.more = result.more || page.older != nil
+        if live {
+            result.revision = page.revision
+            result.state = page.state
+        }
         return result
     }
 }

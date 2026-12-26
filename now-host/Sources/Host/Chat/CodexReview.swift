@@ -96,6 +96,13 @@ final class CodexReview {
         return true
     }
 
+    private(set) var disconnected = false
+
+    func disconnect() {
+        if !stopped { disconnected = true }
+        stop()
+    }
+
     func stop() { stopped = true; finish(false) }
 
     private func finish(_ allowed: Bool, value: String? = nil) {

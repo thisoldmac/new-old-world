@@ -36,6 +36,25 @@ enum WorkbenchHistory {
             .filter { $0.localizedCaseInsensitiveContains(query) }.joined(separator: "\n")
     }
 
+    // Only human-facing events belong in scrollback. Tool arguments,
+    // raw results and hidden reasoning never enter this projection.
+    static func activity(_ item: [String: Any]) -> String? {
+        if let summary = CodexAppServerClient.workSummary(item) {
+            return (summary.failed ? "Failed · " : "") + summary.text
+        }
+        switch item["type"] as? String {
+        case "agentMessage" where item["phase"] as? String == "commentary":
+            return item["text"] as? String
+        case "dynamicToolCall", "mcpToolCall":
+            return ChatToolSession.toolLabel(item["tool"] as? String ?? "Tool")
+                + " · " + (item["status"] as? String ?? "unknown")
+        case "webSearch": return "Web search"
+        case "enteredReviewMode": return "Review started"
+        case "exitedReviewMode": return "Review finished"
+        default: return nil
+        }
+    }
+
     static func codex(_ data: Data, view: ChatHistory.View, query: String?) throws -> [ChatTranscriptRow] {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]] else {
             throw CodexTarget.unavailable
@@ -64,11 +83,7 @@ enum WorkbenchHistory {
                 }
                 let summary = CodexAppServerClient.workSummary(item)
                 if view == .work {
-                    if let summary { add((summary.failed ? "Failed · " : "") + summary.text) }
-                    if type == "dynamicToolCall" || type == "mcpToolCall" {
-                        add(ChatToolSession.toolLabel(item["tool"] as? String ?? "Tool")
-                            + " · " + (item["status"] as? String ?? "unknown"))
-                    }
+                    if let event = activity(item) { add(event) }
                     if type == "plan" { add(item["text"] as? String ?? "") }
                 } else if view == .changes, type == "fileChange" {
                     for change in item["changes"] as? [[String: Any]] ?? [] {
