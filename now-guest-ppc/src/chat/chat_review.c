@@ -22,8 +22,14 @@ Boolean chat_review_read(ChatReview *out, const char *reply, Boolean codex)
         && json - next.text < (int)sizeof next.title) {
         memcpy(next.title, next.text, json - next.text - 1);
         next.title[json - next.text - 1] = 0;
-        if (!now_json_find_text(json, "command", next.summary, sizeof next.summary)
-            && !now_json_find_text(json, "grantRoot", next.summary, sizeof next.summary))
+        if (now_json_find_text(json, "command", next.summary, sizeof next.summary)) {
+            char folder[769];
+            if (now_json_find_text(json, "cwd", folder, sizeof folder)
+                && strlen(next.summary) + strlen(folder) + 5 < sizeof next.summary) {
+                strcat(next.summary, "\rIn  ");
+                strcat(next.summary, folder);
+            }
+        } else if (!now_json_find_text(json, "grantRoot", next.summary, sizeof next.summary))
             strcpy(next.summary, json);
     }
     if (!*next.summary) strcpy(next.summary, next.text);

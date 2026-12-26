@@ -219,7 +219,9 @@ static char g_submitted[kChatPromptMax + 1];
 static ChatHistoryRow g_history_rows[kChatHistoryRows];
 static ChatReview g_request;
 static ChatPanel g_panel;
-static Boolean g_deciding, g_accepted;
+static Boolean g_deciding, g_accepted, g_reply_waiting;
+static const char *g_reply_hint;
+static void submit_reply(void);
 static int g_detail_page, g_choices;
 enum { kDetails, kChoices, kDecline, kAccept, kPanelControls };
 static ControlRef g_panel_btn[kPanelControls];
@@ -617,6 +619,8 @@ static void prompt_key(short key)
     begin_prompt(&saved);
     if (key < 28 || key > 31) chat_editor_record(g_te);
     TEKey(key, g_te);
+    if (g_choices && !g_search && (key < 28 || key > 31))
+        SetControlValue(g_panel_btn[kChoices], 1);
     RGBBackColor(&saved);
     prompt_grew_or_shrank();
 }
@@ -1196,6 +1200,10 @@ static void ask_when_free(void)
     if (conn_phase() != kConnConnected) {
         return;                       /* every want survives the drop */
     }
+    if (g_reply_waiting) {
+        submit_reply();
+        return;
+    }
     if (now_wire_chat_turn_active()) {
         /* Rejoining clears the previous thread's settings. The model
            catalog uses the ask slot, independent of the live stream. */
@@ -1538,7 +1546,7 @@ static void sync_panel(void)
         panel_title(kDecline, g_request.question ? "Skip" : "Deny");
         panel_title(kAccept, g_request.question ? "Answer" : "Allow");
         for (int i = 0; i < kPanelControls; ++i)
-            set_hilite(g_panel_btn[i], g_deciding || g_search || g_view ? 255 : 0);
+            set_hilite(g_panel_btn[i], g_deciding || g_reply_waiting || g_search || g_view ? 255 : 0);
     }
     for (int i = 0; i < kPanelControls; ++i)
         set_visible(g_panel_btn[i], pending && (i != kChoices || g_choices > 0), true);
@@ -1553,6 +1561,8 @@ static void draw_panel(void)
     const char *text = g_detail_page ? g_request.text : g_request.summary;
     int first = g_detail_page ? (g_detail_page - 1) * g_panel.rows : 0;
     int last = first + g_panel.rows;
+    /* Workshop draws native controls first. Leave their row untouched. */
+    area.bottom = g_panel.detail.top - 4;
     GetForeColor(&saved);
     GetBackColor(&back);
     RGBBackColor(&paper);
@@ -1604,6 +1614,8 @@ static void dismiss_request(const char *marker)
     if (!*g_request.text) return;
     finish_search();
     if (g_request.question) chat_editor_question(g_te, false);
+    g_reply_waiting = false;
+    g_reply_hint = NULL;
     memset(&g_request, 0, sizeof g_request);
     g_detail_page = g_choices = 0;
     if (marker) {
@@ -1651,10 +1663,8 @@ static void receive_request(const char *reply)
 
 static void reply_request(Boolean allow)
 {
-    char err[128];
     int selected;
-    if (!*g_request.text || g_deciding || g_opening >= 0 || g_search || g_view
-        || now_wire_chat_ask_pending()) return;
+    if (!*g_request.text || g_deciding || g_reply_waiting || g_opening >= 0 || g_search || g_view) return;
     g_answer[0] = 0;
     if (allow && g_request.question) {
         selected = g_choices ? GetControlValue(g_panel_btn[kChoices]) - 1 : 0;
@@ -1662,17 +1672,33 @@ static void reply_request(Boolean allow)
         else if (prompt_size() > 0 && prompt_size() <= 512)
             prompt_text(g_answer, sizeof g_answer);
         else {
-            strcpy(g_status, prompt_size() ? "Use up to 512 bytes." : "Choose or type an answer.");
+            g_reply_hint = prompt_size() ? "Use up to 512 bytes." : "Choose or type an answer.";
+            strcpy(g_status, g_reply_hint);
             inval_status();
             return;
         }
     }
     strcpy(g_decision_ref, g_request.allow);
     g_accepted = allow;
-    if (now_wire_chat_reply(allow ? g_request.allow : g_request.deny,
-                            *g_answer ? g_answer : NULL, err, sizeof err))
-        strcpy(g_status, "Response not sent. Please try again.");
-    else g_deciding = true;
+    g_reply_hint = NULL;
+    g_reply_waiting = true;
+    submit_reply();
+    sync_workbench_controls();
+}
+
+/* A background roster refresh can occupy the one ask slot when the
+   user clicks. Hold the exact response until the slot is free. */
+static void submit_reply(void)
+{
+    char err[128];
+    if (now_wire_chat_ask_pending()) return;
+    g_reply_waiting = false;
+    if (!*g_request.text || strcmp(g_request.allow, g_decision_ref)) return;
+    if (now_wire_chat_reply(g_accepted ? g_request.allow : g_request.deny,
+                            *g_answer ? g_answer : NULL, err, sizeof err)) {
+        g_reply_hint = "Response not sent. Please try again.";
+        strcpy(g_status, g_reply_hint);
+    } else g_deciding = true;
     sync_workbench_controls();
 }
 
@@ -4355,6 +4381,8 @@ Boolean chat_edit(char key)
         return true;
     }
     begin_prompt(&saved);
+    if (g_choices && !g_search && (key == 'v' || key == 'x' || key == 'z'))
+        SetControlValue(g_panel_btn[kChoices], 1);
     if (!chat_editor_edit(g_te, key)) {
         strcpy(g_status, "Check the clipboard text and prompt length.");
         inval_status();
@@ -4810,7 +4838,8 @@ static void chat_status_text(char *out, long cap)
         return;
     }
     if (*g_request.text) {
-        snprintf(out, (size_t)cap, "%s", g_deciding ? "Sending decision..."
+        snprintf(out, (size_t)cap, "%s", g_deciding || g_reply_waiting ? "Sending decision..."
+            : g_reply_hint ? g_reply_hint
             : g_request.question ? (g_choices && !g_request.free_text ? "Choose an answer or type its number."
                           : "Type an answer or choose an option. Control-N skips.")
                          : "Control-Y allows once. Control-N denies.");

@@ -9,7 +9,13 @@ search:
 
 ## PowerPC Chat inline requests (2026-12-26)
 
-The guest pins the current request above the prompt. Decision markers
+**Tested in Mac OS 9.1 QEMU with a scripted provider.** The guest
+kept the request above the prompt during scrollback and showed it
+again after switching threads. The test host received the one-click
+approval, both keyboard decisions and the selected answer. Separate
+checks covered free text and draft restoration after accelerated expiry.
+
+Decision markers
 belong to the live transcript and can disappear when the host replaces
 history. Physical PowerBook verification is outstanding.
 

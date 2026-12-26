@@ -289,6 +289,10 @@ static void check_request(void)
     assert(!r.question && !strcmp(r.title, "Run command"));
     assert(!strcmp(r.summary, "make app"));
     assert(!strcmp(r.text, "Run command {\"command\":\"make app\"}"));
+    assert(chat_review_read(&r,
+        "{\"approval\":\"Run command {\\\"command\\\":\\\"pwd\\\",\\\"cwd\\\":\\\"/work\\\"}\","
+        "\"allowRef\":\"a2\",\"denyRef\":\"d2\"}", 1));
+    assert(!strcmp(r.summary, "pwd\rIn  /work"));
     assert(chat_review_read(&r, question, 0));
     assert(r.question && !r.free_text && !strcmp(r.text, "Build?"));
     assert(!chat_review_read(&r, question, 1));
