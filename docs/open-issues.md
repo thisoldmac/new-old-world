@@ -7,6 +7,20 @@ search:
 
 # Open issues
 
+## Codex workspace submission diagnostics (2026-12-26)
+
+**Tested with scripted app-server replies.** NOW names failed model,
+configuration and workspace checks. A confirmed preflight refusal lets
+the guest restore its draft. A missing turn or queue receipt leaves the
+outcome uncertain. Check Desktop before resubmitting. The host records
+the stage and failed check in the Codex log category without recording
+the prompt, workspace path or provider response.
+
+**Unverified on hardware.** A previously reported failure on an existing
+thread has not been isolated. A disposable session passed the initial
+configuration checks. The next guest attempt needs to identify the
+failing stage before any permission or handoff changes.
+
 ## PowerPC Chat activity (2026-12-25)
 
 **Tested with scripted Codex events in Mac OS 9.1 QEMU.** Public

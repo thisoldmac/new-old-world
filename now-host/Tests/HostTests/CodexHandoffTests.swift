@@ -51,31 +51,74 @@ final class CodexHandoffTests: XCTestCase {
         XCTAssertNil(other)
     }
 
-    func testResumeRefusesNetworkOrAnotherWorkspaceBeforeStarting() async throws {
-        for (cwd, network) in [("/other", false), ("/fixture", true)] {
-            let transport = ScriptedCodexTransport(responses: [
-                "config/read": [["config": [
-                    "web_search": "disabled", "mcp_servers": [String: Any](),
-                    "features": ["plugins": false, "hooks": false, "apps": false],
-                ]]],
-                "model/list": [["data": [["id": "test", "isDefault": true]]]],
-                "thread/resume": [["thread": ["id": "one"], "cwd": cwd,
-                    "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": [
-                        "type": "workspaceWrite", "networkAccess": network,
-                        "writableRoots": [String](),
-                    ]]],
-            ])
+    private func workspaceTransport(_ field: String, _ value: Any) -> ScriptedCodexTransport {
+        var config: [String: Any] = [
+            "web_search": "disabled", "mcp_servers": [String: Any](),
+            "features": ["plugins": false, "hooks": false, "apps": false]
+        ]
+        var sandbox: [String: Any] = [
+            "type": "workspaceWrite", "networkAccess": false, "writableRoots": [String]()
+        ]
+        var resume: [String: Any] = [
+            "thread": ["id": "one"], "cwd": "/fixture",
+            "approvalPolicy": "on-request", "approvalsReviewer": "user"
+        ]
+        if config[field] != nil { config[field] = value }
+        else if sandbox[field] != nil { sandbox[field] = value }
+        else { resume[field] = value }
+        resume["sandbox"] = sandbox
+        return ScriptedCodexTransport(responses: [
+            "config/read": [["config": config]],
+            "model/list": [["data": [["id": "test", "isDefault": true]]]],
+            "thread/resume": [resume], "turn/start": [["turn": [:]]]
+        ])
+    }
+
+    func testWorkspaceDiagnostics() async throws {
+        let cases: [(String, Any, String)] = [
+            ("cwd", "/private-value", "folder"),
+            ("thread", ["id": "private-value"], "thread ID"),
+            ("approvalPolicy", "never", "approval policy"),
+            ("approvalsReviewer", "auto_review", "reviewer"),
+            ("type", "dangerFullAccess", "sandbox type"),
+            ("networkAccess", true, "network"),
+            ("writableRoots", ["/private-value"], "writable roots"),
+            ("web_search", "live", "web search"),
+            ("mcp_servers", ["private-value": ["enabled": true]], "MCP"),
+            ("model", "private-value", "model")
+        ]
+        for (field, value, expected) in cases {
+            let transport = workspaceTransport(field, value)
             let client = CodexAppServerClient(transport: transport)
             do {
-                _ = try await client.continueThread(
-                    CodexTarget(id: "one", cwd: "/fixture"), prompt: "new input")
-                XCTFail("Unexpected workspace or network permission")
-            } catch {
-                let methods = transport.messages.compactMap { $0["method"] as? String }
+                _ = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"),
+                    prompt: "private-value", model: field == "model" ? "private-value" : nil)
+                XCTFail("Accepted \(field)")
+            } catch let refusal as CodexNotSubmitted {
+                XCTAssertTrue(refusal.reason.contains(expected), refusal.reason)
+                XCTAssertFalse(refusal.reason.contains("private-value"))
+                XCTAssertLessThanOrEqual(refusal.reason.utf8.count, 90)
+            } catch { XCTFail("Missing preflight diagnosis for \(field): \(error)") }
+            let methods = transport.snapshot().compactMap { $0["method"] as? String }
+            if !["web_search", "mcp_servers", "model"].contains(field) {
                 XCTAssertTrue(methods.contains("thread/resume"))
-                XCTAssertFalse(methods.contains("turn/start"))
             }
+            XCTAssertFalse(methods.contains("turn/start"))
+            await client.stopServer()
         }
+    }
+
+    func testUnconfirmedTurnIsNeverPresentedAsUnsent() async throws {
+        let transport = workspaceTransport("cwd", "/fixture")
+        let client = CodexAppServerClient(transport: transport)
+        do {
+            _ = try await client.continueThread(CodexTarget(id: "one", cwd: "/fixture"), prompt: "test")
+            XCTFail("Accepted an empty turn receipt")
+        } catch ChatFault.refuse(_, let reason) {
+            XCTAssertTrue(reason.contains("turn ID"), reason)
+        }
+        XCTAssertEqual(transport.snapshot().filter { $0["method"] as? String == "turn/start" }.count, 1)
+        await client.stopServer()
     }
 
     @MainActor

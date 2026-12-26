@@ -37,12 +37,15 @@ extension CodexAppServerClient {
         }.value
         guard let queued = try CodexJSON.object(data)["queuedSubmission"] as? [String: Any],
               queued["clientUserMessageId"] as? String == clientID,
-              let submission = queued["id"] as? String else { throw CodexTarget.unavailable }
+              let submission = queued["id"] as? String, !submission.isEmpty else {
+            throw CodexDiagnostics.failure("Missing Desktop queue receipt. Check Codex before retrying.")
+        }
         return submission
     }
 
     private func submitToOwner(_ target: CodexTarget, prompt: String, clientID: String,
                                review: CodexReview?, sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
+        CodexDiagnostics.trace("request Desktop queue receipt")
         let submission = try await enqueue(target, prompt: prompt, clientID: clientID)
         sink.yield(.activity("Queued in Codex. Approvals appear on the host."))
         var accepted = false
@@ -55,7 +58,9 @@ extension CodexAppServerClient {
                 if !accepted {
                     let queue = try await request(method: "thread/queue/list", params: ["threadId": target.id])
                     let page = try CodexJSON.object(queue)
-                    guard let rows = page["data"] as? [[String: Any]] else { throw CodexTarget.unavailable }
+                    guard let rows = page["data"] as? [[String: Any]] else {
+                        throw CodexDiagnostics.failure("Desktop queue list unreadable. Check Codex before retrying.")
+                    }
                     if rows.contains(where: { $0["id"] as? String == submission }) || page["nextCursor"] is String {
                         try await Task.sleep(nanoseconds: 1_000_000_000)
                         continue
@@ -118,7 +123,7 @@ extension CodexAppServerClient {
 
     static func ownerTurn(_ data: Data, clientID: String) throws -> OwnerTurn? {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]] else {
-            throw CodexTarget.unavailable
+            throw CodexDiagnostics.failure("Desktop turn history unreadable. Check Codex before retrying.")
         }
         for turn in turns {
             guard let items = turn["items"] as? [[String: Any]],

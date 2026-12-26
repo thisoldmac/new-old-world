@@ -220,9 +220,7 @@ actor CodexAppServerClient {
                     waiter.continuation.resume(throwing: CodexWriterBusy())
                     return
                 }
-                waiter.continuation.resume(throwing: ChatFault.refuse(
-                    code: "provider-error",
-                    reason: "Codex request failed (\(code))"))
+                waiter.continuation.resume(throwing: CodexDiagnostics.rpc(waiter.method, code: code))
             } else {
                 let result = object["result"] ?? [String: Any]()
                 do { waiter.continuation.resume(returning:
@@ -428,7 +426,9 @@ actor CodexAppServerClient {
         params["effort"] = effort
         let data = try await request(method: "turn/start", params: params)
         guard let turn = try CodexJSON.object(data)["turn"] as? [String: Any],
-              let id = turn["id"] as? String else { throw CodexTarget.unavailable }
+              let id = turn["id"] as? String, !id.isEmpty else {
+            throw CodexDiagnostics.failure("Missing turn ID. Check Codex before retrying.")
+        }
         let token = UUID()
         let (stream, sink) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
         turns[id] = ActiveTurn(token: token, threadID: target.id,
@@ -591,8 +591,7 @@ actor CodexAppServerClient {
 
     private func requestTimedOut(_ id: Int) {
         guard let waiter = pending.removeValue(forKey: id) else { return }
-        waiter.continuation.resume(throwing: ChatFault.refuse(
-            code: "unreachable", reason: "Codex app-server timed out"))
+        waiter.continuation.resume(throwing: CodexDiagnostics.rpc(waiter.method))
         transport.stop()
     }
 

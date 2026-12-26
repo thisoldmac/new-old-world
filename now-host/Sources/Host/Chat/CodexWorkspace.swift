@@ -23,6 +23,7 @@ enum CodexWorkspace {
         reader: CodexAppServerClient, target: CodexTarget, input: AgentTurnInput,
         mode: CodexMode, review: CodexReview
     ) async throws -> AgentTurnStream {
+        CodexDiagnostics.trace("check workspace")
         if !target.isDraft {
             try await reader.validateWorkspace(target)
         } else {
@@ -36,11 +37,14 @@ enum CodexWorkspace {
                 throw CodexNotSubmitted(reason: "Project folder unavailable")
             }
         }
+        CodexDiagnostics.trace("read workspace configuration")
         let client = try await reader.workspaceClient(target, mode: mode, review: review)
         do {
             try Task.checkCancellation()
+            CodexDiagnostics.trace("check isolated configuration and model")
             let ready = try await client.prepareWorkspace(target, selectedModel: input.model,
                                                           effort: input.effort, tools: input.tools)
+            CodexDiagnostics.trace("request turn")
             let stream = try await client.runWorkspaceTurn(ready, prompt: input.prompt,
                                                            effort: input.effort, tools: input.tools)
             return AgentTurnStream(events: stream, stop: { await client.stopServer() },
@@ -49,6 +53,7 @@ enum CodexWorkspace {
                                        try await client.steer(threadID: ready.id, text: text)
                                    })
         } catch is CodexWriterBusy {
+            CodexDiagnostics.trace("verify Desktop handoff")
             await client.stopServer()
             try await validateDesktopAttachment(reader: reader, target: target, review: review)
             let events = await reader.ownerStream(target, prompt: input.prompt, review: review)

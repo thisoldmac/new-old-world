@@ -52,7 +52,7 @@ struct CodexTarget: Equatable, Sendable {
         // servers enabled, independently of the shell's network sandbox.
         for name in servers {
             guard name.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression)
-                    != nil else { throw unavailable }
+                    != nil else { throw CodexDiagnostics.notSent("Unsupported MCP server name in Codex config.") }
             args += ["-c", "mcp_servers.\(name).enabled=false"]
         }
         return args
@@ -181,14 +181,18 @@ extension CodexAppServerClient {
             "threadId": id, "includeTurns": false,
         ])
         guard let thread = try CodexJSON.object(data)["thread"] as? [String: Any],
-              thread["id"] as? String == id else { throw CodexTarget.unavailable }
+              thread["id"] as? String == id else {
+            throw CodexDiagnostics.failure("Codex thread/read returned a missing or different thread ID.")
+        }
         return thread
     }
 
     func lookup(_ id: String) async throws -> CodexTarget {
         let thread = try await metadata(id)
         guard let cwd = thread["cwd"] as? String,
-              cwd.hasPrefix("/"), cwd != "/" else { throw CodexTarget.unavailable }
+              cwd.hasPrefix("/"), cwd != "/" else {
+            throw CodexDiagnostics.failure("Codex thread/read returned no usable workspace folder.")
+        }
         return CodexTarget(id: id, cwd: cwd, title: CodexTarget.displayTitle(thread))
     }
 
@@ -213,27 +217,26 @@ extension CodexAppServerClient {
     private func configuration(_ cwd: String) async throws -> [String: Any] {
         let data = try await request(method: "config/read", params: ["cwd": cwd])
         guard let config = try CodexJSON.object(data)["config"] as? [String: Any]
-        else { throw CodexTarget.unavailable }
+        else { throw CodexDiagnostics.notSent("Codex config/read returned no configuration.") }
         return config
     }
 
     func prepareWorkspace(_ target: CodexTarget, selectedModel: String? = nil, effort: String? = nil,
                           tools: ChatToolSession? = nil) async throws -> CodexTarget {
         let config = try await configuration(target.cwd)
-        guard config["web_search"] as? String == "disabled",
-              let features = config["features"] as? [String: Any],
-              features["plugins"] as? Bool == false, features["hooks"] as? Bool == false,
-              features["apps"] as? Bool == false,
-              let servers = config["mcp_servers"] as? [String: [String: Any]],
-              servers.values.allSatisfy({ $0["enabled"] as? Bool == false })
-        else { throw CodexTarget.unavailable }
+        try CodexDiagnostics.validateConfig(config)
         let models = try CodexJSON.object(await request(method: "model/list", params: [:]))
         guard let rows = models["data"] as? [[String: Any]],
               let row = rows.first(where: { row in
                   if let selectedModel { return (row["model"] as? String ?? row["id"] as? String) == selectedModel }
                   return row["isDefault"] as? Bool == true
               }), let model = row["id"] as? String
-        else { throw CodexTarget.unavailable }
+        else {
+            if selectedModel == nil {
+                throw CodexDiagnostics.notSent("No default Codex model. Choose a model.")
+            }
+            throw CodexDiagnostics.notSent("Selected model unavailable. Refresh the Codex model list.")
+        }
         if let effort, !CodexJSON.efforts(row).contains(effort) {
             throw CodexNotSubmitted(reason: "Not sent. Choose a supported reasoning level.")
         }
@@ -258,19 +261,10 @@ extension CodexAppServerClient {
             params["threadId"] = target.id
             params["excludeTurns"] = true
         }
+        CodexDiagnostics.trace(target.isDraft ? "create thread" : "resume thread")
         let data = try await request(method: target.isDraft ? "thread/start" : "thread/resume", params: params)
         let result = try CodexJSON.object(data)
-        guard let thread = result["thread"] as? [String: Any],
-              let id = thread["id"] as? String, !id.isEmpty,
-              target.isDraft ? thread["projectId"] as? String == target.newProject : id == target.id,
-              target.matchesDirectory(result["cwd"] as? String),
-              result["approvalPolicy"] as? String == mode.policy,
-              result["approvalsReviewer"] as? String == mode.reviewer,
-              let sandbox = result["sandbox"] as? [String: Any],
-              sandbox["type"] as? String == mode.sandbox,
-              mode == .bypass || (sandbox["networkAccess"] as? Bool == false &&
-                  sandbox["writableRoots"] as? [String] == [])
-        else { throw CodexTarget.unavailable }
+        let id = try CodexDiagnostics.validateWorkspace(result, target: target, mode: mode)
         return CodexTarget(id: id, cwd: target.cwd, title: target.title)
     }
 }
