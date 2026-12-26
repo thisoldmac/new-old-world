@@ -264,6 +264,7 @@ static ChatFollowState g_follow;
 /* Idle caches: repaint only what changed, because during a transfer
    the loop runs unslept. */
 static int g_shown_lines = -1;
+static int g_drawn_rows;
 static int g_shown_open_len = -1;
 static char g_shown_status[128];
 /* The band's own cache. A stream that rolls the ring moves the
@@ -322,6 +323,7 @@ static void reset_page(void)
     chat_transcript_reset(&g_transcript);
     g_page.count = 0;
     g_page.show_steps = 0;
+    g_page.literal = 0;
     g_open_length = -1;
     g_shown_lines = -1;
     g_dropped = g_shown_dropped = 0;
@@ -1340,7 +1342,7 @@ static void receive_history(const char *reply)
         sync_workbench_controls();
         return;
     }
-    if (first) { reset_page(); g_page.show_steps = g_view != NULL; }
+    if (first) { reset_page(); g_page.literal = g_page.show_steps = g_view != NULL; }
     if (g_prefetch && n > kChatMaxLines - g_transcript.count) {
         int room = kChatMaxLines - g_transcript.count;
         shift = chat_history_merge(&g_history, &g_transcript, g_history_rows + n - room, room, true);
@@ -2451,6 +2453,8 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
         GetFNum(monaco, &g_mono);
         measure_font(g_widths.code, g_mono, kChatTextSize, normal);
         measure_font(g_widths.detail, g_font, 9, normal);
+        measure_font(g_widths.emphasis, g_font, kChatTextSize, italic);
+        measure_font(g_widths.link, g_font, kChatTextSize, underline);
         measure_font(g_widths.heading, g_font, kChatTextSize, bold);
         /* TENew samples the current port's text state. */
         measure_font(g_widths.body, g_font, kChatTextSize, normal);
@@ -2737,10 +2741,38 @@ static void prompt_grew_or_shrank(void)
     g_shown_lines = -1;               /* the pane's rows all moved */
 }
 
+static void draw_markdown(short x, short y, short right, int style,
+                          const char *text, const ChatRowStyle *runs)
+{
+    int start = 0;
+    if (runs->block == kBlockRule) {
+        MoveTo(x, y - 4);
+        LineTo(right, y - 4);
+        return;
+    }
+    if (runs->block == kBlockQuote) {
+        MoveTo(x + 2, y + 3 - kChatLineHeight);
+        LineTo(x + 2, y + 2);
+        x += 10;
+    }
+    MoveTo(x + runs->indent, y);
+    while (text[start]) {
+        int end = start + 1;
+        int face = runs->face[start];
+        while (text[end] && runs->face[end] == face) ++end;
+        TextFont(face == kRunMono ? g_mono : g_font);
+        TextFace(face == kRunStrong ? bold : face == kRunEmphasis ? italic :
+                 face == kRunLink ? underline :
+                 face == kRunPlain && style == kChatHeading ? bold : normal);
+        DrawText(text, start, end - start);
+        start = end;
+    }
+}
+
 /* The scene and QuickDraw walk the same measured rows. Only content
    lives here. The browser, buttons, scroll thumb and caret remain native. */
 static void paint_message(Rect band, short y, int source, int kind, int style,
-                          const char *text)
+                          const char *text, const ChatRowStyle *runs)
 {
     RGBColor paper = { 0xffff, 0xffff, 0xffff };
     RGBColor wash = { 0xe400, 0xee00, 0xfa00 };
@@ -2783,6 +2815,8 @@ static void paint_message(Rect band, short y, int source, int kind, int style,
         draw_at(x, y - 1, "Code");
         TextFace(normal);
         if (strcmp(text, "Code")) draw_at(x + 36, y - 1, text);
+    } else if (!person && (style == kChatBody || style == kChatHeading)) {
+        draw_markdown(x, y - 1, band.right - 16, style, text, runs);
     } else {
         draw_at(x, y - (label ? 0 : 1), text);
     }
@@ -2849,7 +2883,8 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
             char text[kChatCols];
             int source = chat_page_source(&g_page, line);
             int kind = chat_transcript_line_kind(&g_transcript, source);
-            int style = chat_page_text(&g_page, &g_transcript, &g_widths, line, text);
+            ChatRowStyle runs;
+            int style = chat_page_row(&g_page, &g_transcript, &g_widths, line, text, &runs);
             if (style == kChatSpeaker)
                 strcpy(text, g_view && !strcmp(g_view, "changes") ? "Patch"
                              : g_view && !strcmp(g_view, "output") ? "Output"
@@ -2860,7 +2895,7 @@ static void emit_transcript(const WorkshopSceneWriter *writer)
                 workshop_scene_add(writer, kWorkshopSceneStaticText, text,
                                    &band, true);
             } else {
-                paint_message(band, y, source, kind, style, text);
+                paint_message(band, y, source, kind, style, text, &runs);
             }
             if (writer == NULL && has_selection()
                 && source >= sel_lo() && source <= sel_hi()) {
@@ -3057,6 +3092,7 @@ static void chat_opaque(RgnHandle background, RgnHandle scratch)
 static void chat_draw(void)
 {
     emit_transcript(NULL);
+    g_drawn_rows = g_page.start[g_page.count];
     draw_sidebar();
     draw_status_line();
     draw_input();
@@ -4181,7 +4217,8 @@ static void chat_idle(void)
         /* The smallest honest damage. Rows shift only when the view
            scrolled or lost lines; otherwise a chunk touched the open
            tail line and maybe closed a line above it - just those. */
-        if (g_shown_lines < 0 || g_top != old_top
+        /* A closing delimiter can shorten the tail. Erase stale rows too. */
+        if (g_shown_lines < 0 || g_top != old_top || page_rows() < g_drawn_rows
             || g_transcript.dropped != g_shown_dropped || count < g_shown_lines) {
             inval(&g_r.transcript);
         } else if (count > g_shown_lines) {

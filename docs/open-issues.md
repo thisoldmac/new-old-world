@@ -63,6 +63,18 @@ NOW Chat remains reachable without Codex approval.
 The registry still treats the new address as a separate machine. Moving
 a grant on physical hardware after an address change needs verification.
 
+## PowerPC Chat Markdown (2026-12-25)
+
+**Native tests and PowerPC build passed.** Assistant text supports simple
+emphasis, inline code, lists, quotes, rules and links with visible destinations.
+Links are display-only. Nested spans and tables are outside this subset.
+Inline matching looks ahead at most 512 bytes per delimiter. Source text
+remains intact for copying. In Mac OS 9.1 QEMU, a saved reply showed the
+expected faces, hanging indents, quote bar, rule and link destination.
+A streamed reply switched from literal markers to bold when the closing
+delimiter arrived. A shrinking row count still needs an emulator check.
+Physical hardware verification is pending.
+
 ## PowerPC Chat workbench (2026-12-25)
 
 **Tested in a Mac OS 9.1 emulator with scripted providers.** The Work
