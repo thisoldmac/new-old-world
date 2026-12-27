@@ -88,6 +88,36 @@ extension CodexRelayTests {
         XCTAssertNotNil(try codec.receive(incoming(2)))
     }
 
+    func testDesktopMessageWithoutDeltasAppearsBeforeTurnEnds() async throws {
+        let thread: [String: Any] = ["id": "t", "cwd": "/fixture", "status": ["type": "idle"]]
+        let wire = ScriptedCodexTransport(responses: [
+            "thread/read": [["thread": thread]], "thread/resume": [["thread": thread]],
+            "turn/start": [["turn": ["id": "current"]]]])
+        let review = CodexReview(request: 1, hasLibraryGrant: { true }) { _ in }
+        let client = CodexAppServerClient(transport: wire, projectsEnabled: true, review: review, desktop: true)
+        let turn = try await CodexWorkspace.openDesktop(client, target: .init(id: "t", cwd: "/fixture"),
+                                                        prompt: "start", review: review)
+        func emit(_ method: String, _ fields: [String: Any]) {
+            var params = fields
+            params["threadId"] = "t"
+            params["turnId"] = "current"
+            wire.emit(["method": method, "params": params])
+        }
+        for (id, body) in [("first", "One"), ("second", "Choose"), ("last", "Done")] {
+            emit("item/started", ["item": ["type": "agentMessage", "id": id, "text": ""]])
+            if id != "second" {
+                emit("item/agentMessage/delta", ["itemId": id, "delta": body])
+            }
+            emit("item/completed", ["item": ["type": "agentMessage", "id": id, "text": body]])
+        }
+        emit("turn/completed", ["turn": ["id": "current", "status": "completed"]])
+        var text = ""
+        for try await event in turn.events {
+            if case .textDelta(let part) = event { text += part }
+        }
+        XCTAssertEqual(text, "One\nChoose\nDone")
+    }
+
     func testDesktopTurnScopeAndControls() async throws {
         let thread: [String: Any] = ["id": "t", "cwd": "/fixture", "status": ["type": "idle"]]
         let wire = ScriptedCodexTransport(responses: [

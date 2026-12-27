@@ -14,6 +14,8 @@ actor CodexAppServerClient {
             AsyncThrowingStream<ChatStreamEvent, Error>.Continuation
         let temporaryDirectory: URL?
         var hasMessage = false
+        var currentMessageID: String?
+        var deliveredMessages = Set<String>()
         var session: ChatToolSession?
         var calls = Set<String>()
         var worker: Task<Void, Never>?
@@ -401,6 +403,9 @@ actor CodexAppServerClient {
         switch method {
         case "item/agentMessage/delta":
             if let delta = params["delta"] as? String, !delta.isEmpty {
+                if desktop, let id = params["itemId"] as? String ?? active.currentMessageID {
+                    turns[turnID]?.deliveredMessages.insert(id)
+                }
                 active.continuation.yield(.textDelta(delta))
             }
         case "turn/completed":
@@ -421,6 +426,17 @@ actor CodexAppServerClient {
             if method == "item/started", type == "reasoning" {
                 active.continuation.yield(.activity("Thinking..."))
             }
+            // Desktop can deliver a whole message without streaming any text.
+            // Keep it visible while the turn is still waiting for a reply.
+            if desktop, type == "agentMessage", method == "item/completed",
+               let id = item?["id"] as? String, let text = item?["text"] as? String,
+               !text.isEmpty, turns[turnID]?.deliveredMessages.insert(id).inserted == true {
+                if active.currentMessageID != id && active.hasMessage {
+                    active.continuation.yield(.textDelta("\n"))
+                }
+                turns[turnID]?.hasMessage = true
+                active.continuation.yield(.textDelta(text))
+            }
             var allowed = ["agentMessage", "reasoning", "userMessage"]
             if active.session != nil { allowed.append("dynamicToolCall") }
             if active.temporaryDirectory == nil {
@@ -436,6 +452,7 @@ actor CodexAppServerClient {
                         // Commentary and the final response arrive as separate
                         // messages, with no separator in the streamed deltas.
                         if active.hasMessage { active.continuation.yield(.textDelta("\n")) }
+                        turns[turnID]?.currentMessageID = item?["id"] as? String
                         turns[turnID]?.hasMessage = true
                         active.continuation.yield(.activity("Writing a response"))
                     case "commandExecution":
