@@ -30,6 +30,24 @@ actor CodexAppServerClient {
     private var turnByToken: [UUID: String] = [:]
     private var earlyTurnEvents: [String: [(String, [String: Any])]] = [:]
 
+    private var startingThread: String?
+    private var earlyRequests: [String] = []
+    private var reviews: [CodexRequestID: (thread: String, turn: String, task: Task<Void, Never>)] = [:]
+
+    private func enqueueReview(_ id: CodexRequestID, turnID: String, active: ActiveTurn,
+                               operation: @escaping @Sendable (isolated CodexAppServerClient) async -> Void) {
+        guard reviews[id] == nil else { return }
+        let previous = active.worker
+        let task = Task {
+            defer { reviews[id] = nil }
+            await previous?.value
+            guard !Task.isCancelled, turns[turnID]?.token == active.token else { return }
+            await operation(self)
+        }
+        reviews[id] = (active.threadID, turnID, task)
+        turns[turnID]?.worker = task
+    }
+
     private let projectsEnabled: Bool
     let mode: CodexMode
     private let review: CodexReview?
@@ -166,6 +184,22 @@ actor CodexAppServerClient {
         ], timeout: 3, optionalRead: true)
     }
 
+    // The independent reader may know only the persisted history. A
+    // missing live status must never end a turn or fabricate a decision.
+    func desktopWait(_ id: String) async -> String? {
+        guard (try? await ensureStarted()) != nil,
+              let data = try? await rawRequest(method: "thread/read",
+            params: ["threadId": id, "includeTurns": false], timeout: 1, optionalRead: true),
+              let thread = try? CodexJSON.object(data)["thread"] as? [String: Any],
+              thread["id"] as? String == id,
+              let status = thread["status"] as? [String: Any],
+              status["type"] as? String == "active",
+              let flags = status["activeFlags"] as? [String] else { return nil }
+        if flags.contains("waitingOnApproval") { return "approval" }
+        if flags.contains("waitingOnUserInput") { return "question" }
+        return nil
+    }
+
     private func rawRequest(
         method: String, params: [String: Any], timeout: TimeInterval,
         optionalRead: Bool = false
@@ -231,7 +265,12 @@ actor CodexAppServerClient {
         }
         guard let method = object["method"] as? String else { return }
         let params = object["params"] as? [String: Any] ?? [:]
-        if let id = object["id"] as? Int {
+        if let id = CodexRequestID(object["id"]) {
+            if let thread = params["threadId"] as? String, startingThread == thread,
+               let turn = params["turnId"] as? String, turns[turn] == nil, earlyRequests.count < 32 {
+                earlyRequests.append(line)
+                return
+            }
             if method == "item/tool/call", let turnID = params["turnId"] as? String,
                let thread = params["threadId"] as? String, let active = turns[turnID],
                active.threadID == thread, let session = active.session,
@@ -250,7 +289,7 @@ actor CodexAppServerClient {
                     guard turns[turnID]?.token == active.token, !Task.isCancelled else { return }
                     do {
                         try transport.send(CodexJSON.data([
-                            "id": id, "result": CodexDynamicTools.response(result)]))
+                            "id": id.value, "result": CodexDynamicTools.response(result)]))
                     } catch { failTurn(turnID, reason: "Could not send tool result") }
                 }
                 return
@@ -265,30 +304,30 @@ actor CodexAppServerClient {
                     refuseServerRequest(id: id, method: method, params: params)
                     return
                 }
-                Task {
+                enqueueReview(id, turnID: turnID, active: active) { client in
                     var answers = [String: [String: [String]]]()
                     for question in questions {
-                        guard turns[turnID]?.token == active.token else { return }
-                        let response = await review.ask(question)
+                        guard !Task.isCancelled else { return }
+                        let response = await review.ask(question, source: id)
                         answers[question.id] = ["answers": response.map { [$0] } ?? []]
                     }
-                    guard turns[turnID]?.token == active.token else { return }
-                    do { try transport.send(CodexJSON.data(["id": id, "result": ["answers": answers]])) }
-                    catch { failTurn(turnID, reason: "Could not send user input") }
+                    guard !Task.isCancelled else { return }
+                    do { try client.transport.send(CodexJSON.data(["id": id.value, "result": ["answers": answers]])) }
+                    catch { client.failTurn(turnID, reason: "Could not send user input") }
                 }
                 return
             }
             if mode == .ask, let review,
                let turnID = params["turnId"] as? String,
                let threadID = params["threadId"] as? String,
-               turns[turnID]?.threadID == threadID,
+               let active = turns[turnID], active.threadID == threadID,
                let decision = CodexDecision(method: method, params: params) {
-                Task {
-                    let allowed = await review.ask(decision.detail)
-                    guard turns[turnID]?.threadID == threadID else { return }
+                enqueueReview(id, turnID: turnID, active: active) { client in
+                    let allowed = await review.ask(decision.detail, source: id)
+                    guard !Task.isCancelled else { return }
                     do {
-                        try transport.send(CodexJSON.data(["id": id, "result": decision.result(allowed)]))
-                    } catch { failTurn(turnID, reason: "Could not send approval") }
+                        try client.transport.send(CodexJSON.data(["id": id.value, "result": decision.result(allowed)]))
+                    } catch { client.failTurn(turnID, reason: "Could not send approval") }
                 }
                 return
             }
@@ -299,10 +338,10 @@ actor CodexAppServerClient {
     }
 
     private func refuseServerRequest(
-        id: Int, method: String, params: [String: Any]
+        id: CodexRequestID, method: String, params: [String: Any]
     ) {
         try? transport.send(CodexJSON.data([
-            "id": id,
+            "id": id.value,
             "error": [
                 "code": -32601,
                 "message": "Interactive and tool requests are disabled",
@@ -314,6 +353,12 @@ actor CodexAppServerClient {
     }
 
     private func handleNotification(method: String, params: [String: Any]) {
+        if method == "serverRequest/resolved", let id = CodexRequestID(params["requestId"]),
+           let current = reviews[id], params["threadId"] as? String == current.thread {
+            current.task.cancel()
+            Task { await review?.resolved(id) }
+            return
+        }
         if method == "account/login/completed" {
             let loginID = params["loginId"] as? String
             let success = params["success"] as? Bool == true
@@ -424,6 +469,13 @@ actor CodexAppServerClient {
             "sandboxPolicy": mode.turnSandbox,
         ]
         params["effort"] = effort
+        startingThread = target.id
+        defer {
+            startingThread = nil
+            let buffered = earlyRequests
+            earlyRequests.removeAll()
+            for line in buffered { receive(line) }
+        }
         let data = try await request(method: "turn/start", params: params)
         guard let turn = try CodexJSON.object(data)["turn"] as? [String: Any],
               let id = turn["id"] as? String, !id.isEmpty else {
@@ -563,6 +615,10 @@ actor CodexAppServerClient {
 
     private func removeTurn(_ turnID: String) {
         guard let active = turns.removeValue(forKey: turnID) else { return }
+        for (id, item) in reviews where item.turn == turnID {
+            item.task.cancel()
+            Task { await review?.resolved(id) }
+        }
         active.worker?.cancel()
         turnByToken.removeValue(forKey: active.token)
         if let directory = active.temporaryDirectory {

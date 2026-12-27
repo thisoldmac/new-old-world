@@ -43,6 +43,7 @@ struct CodexTarget: Equatable, Sendable {
 
     static func workspaceArguments(servers: [String]) throws -> [String] {
         var args = ["app-server", "--stdio", "-c", "web_search=\"disabled\""]
+        args += ["--enable", "default_mode_request_user_input"]
         for feature in ["plugins", "apps", "hooks", "multi_agent", "browser_use",
                         "in_app_browser", "image_generation", "computer_use",
                         "skill_mcp_dependency_install", "skill_search"] {
@@ -256,7 +257,9 @@ extension CodexAppServerClient {
                 params["dynamicTools"] = try CodexDynamicTools.definitions(tools)
                 params["developerInstructions"] = "Use now_ tools for the requesting classic Mac. "
                     + "Use local shell and file tools for the modern host workspace. "
-                    + "Use chat_load_skill to consult NOW skills when available."
+                    + "Use chat_load_skill to consult NOW skills when available. "
+                    + "Use request_user_input for non-secret questions while working. "
+                    + "Request sandbox escalation through Codex for commands that need it."
             }
         } else {
             params["threadId"] = target.id

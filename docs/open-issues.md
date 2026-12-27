@@ -7,6 +7,18 @@ search:
 
 # Open issues
 
+## Codex prompt ownership (2026-12-27)
+
+**Broken for Desktop-owned turns.** Queue submission preserves the thread
+but gives the reader no reply channel for approvals or model questions.
+The live waiting flags can also be absent on a separate reader. The
+thread creator does not determine who currently owns its turns.
+
+**Unverified on hardware.** Exercise a network escalation followed by
+a question on a NOW-owned turn, disconnect while the question is open
+and verify one answer reaches the original request. Long details need
+a guest advertising reviewParts. Secret questions remain unsupported.
+
 ## Guest exit during Chat turns (2026-12-26)
 
 Loopback tests cover offline Codex completion, rejoining the first turn

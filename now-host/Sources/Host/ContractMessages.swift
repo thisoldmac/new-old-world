@@ -780,6 +780,7 @@ struct ChatCatalog: Codable, Equatable, Sendable {
 enum ChatFollowUp: String, Codable, Sendable { case steer, queue }
 
 struct ChatSend: Codable, Equatable, Sendable {
+    var reviewParts: Bool? = nil
     var questions: Bool? = nil
     var submission: String? = nil
     var followUpTo: Int? = nil
@@ -981,6 +982,11 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// family's keep-alive. Empty clears.
     var text: String
     var question: String?
+    var desktopWait: String?
+    var reviewPart: String?
+    var reviewKind: String?
+    var reviewIndex: Int?
+    var reviewCount: Int?
     var choiceLabels: [String]?
     var freeText: Bool?
     var expiredRef: String?

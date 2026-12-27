@@ -20,7 +20,7 @@ struct CodexQuestion: Sendable {
             lines.append("\(index + 1). \(labels[index])" + (description.isEmpty ? "" : " - " + description))
         }
         let text = lines.joined(separator: "\n")
-        guard text.utf8.count <= 768 else { return nil }
+        guard text.utf8.count <= 8192 else { return nil }
         self.id = id
         self.prompt = CloudText.displayable(text)
         self.choices = labels

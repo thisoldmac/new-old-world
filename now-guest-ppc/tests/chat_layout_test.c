@@ -299,6 +299,20 @@ static void check_request(void)
     assert(!chat_review_read(&r, "{\"question\":\"Other\",\"allowRef\":\"q2\"}", 1));
     assert(!strcmp(r.allow, "q1") && !strcmp(r.deny, "d2"));
     memset(widths, 6, sizeof widths);
+    {
+        const char *first = "{\"reviewKind\":\"approval\",\"reviewPart\":\"Run command \","
+            "\"reviewIndex\":0,\"reviewCount\":2,\"allowRef\":\"a4\",\"denyRef\":\"d4\"}";
+        const char *last = "{\"reviewKind\":\"approval\",\"reviewPart\":\"make\","
+            "\"reviewIndex\":1,\"reviewCount\":2,\"allowRef\":\"a4\",\"denyRef\":\"d4\"}";
+        assert(!chat_review_read(&r, last, 1));
+        assert(!chat_review_read(&r, first, 1));
+        assert(!chat_review_read(&r, "{\"reviewKind\":\"approval\",\"reviewPart\":\"wrong\","
+            "\"reviewIndex\":1,\"reviewCount\":2,\"allowRef\":\"a5\",\"denyRef\":\"d5\"}", 1));
+        assert(!chat_review_read(&r, last, 1));
+        assert(!chat_review_read(&r, first, 1));
+        assert(chat_review_read(&r, last, 1));
+        assert(!strcmp(r.text, "Run command make") && !r.question);
+    }
     assert(chat_review_line("abc def", 30, widths) == 4);
     assert(chat_review_line("abcdef", 30, widths) == 5);
     assert(chat_review_line("a\rb", 30, widths) == 2);

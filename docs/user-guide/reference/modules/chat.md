@@ -219,7 +219,10 @@ a Codex request is waiting for approval.
    workspace root. Codex and NOW Chat keep separate project lists.
 3. For a thread you control, choose a model, reasoning level and permission
    mode below the prompt. Reasoning choices come from the selected model.
-   **Ask** shows requests above the prompt, even while you scroll.
+   **Ask** shows Codex permission requests above the prompt, even while you
+   scroll. Ordinary workspace operations can run without asking. When NOW
+   runs the turn, it presents one request at a time. Reopening a pending
+   request on the same Mac gives it fresh controls without granting access.
    Choose **Details** (Command-J) to inspect the complete action, then
    **Allow** (Control-Y) or **Deny** (Control-N). Return never grants access.
    For a question, select an option or type an answer and choose **Answer**.
@@ -250,7 +253,10 @@ is saved. Make changes there while it owns the thread.
 
 Once this Mac has Codex access, sending to a Desktop-owned thread
 automatically queues the prompt on that thread. Desktop keeps its
-model and permissions and handles tool approvals. Opening the thread
+model and permissions and handles tool approvals and questions. If Desktop
+reports a pending request, Chat can show what it needs. Some Desktop
+versions only expose saved history. The queue cannot answer a pending
+request. Opening the thread
 only reads its history. Activity and tool summaries can lag behind
 Desktop. **Stop** requests
 withdrawal while queued. Once the owner takes the turn, **Stop** only

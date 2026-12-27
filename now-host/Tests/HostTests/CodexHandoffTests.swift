@@ -2,6 +2,22 @@ import XCTest
 @testable import Host
 
 final class CodexHandoffTests: XCTestCase {
+    func testDesktopWaitUsesOnlyMatchingLiveStatus() async throws {
+        func status(_ id: String, _ flag: String) -> [String: Any] {
+            ["thread": ["id": id, "status": ["type": "active", "activeFlags": [flag]]]]
+        }
+        let transport = ScriptedCodexTransport(responses: ["thread/read": [
+            status("other", "waitingOnApproval"), status("one", "waitingOnApproval"),
+            status("one", "waitingOnUserInput"), ["thread": ["id": "one", "status": ["type": "notLoaded"]]]
+        ]])
+        let client = CodexAppServerClient(transport: transport)
+        for expected: String? in [nil, "approval", "question", nil] {
+            let state = await client.desktopWait("one")
+            XCTAssertEqual(state, expected)
+        }
+        await client.stopServer()
+    }
+
     func testProjectlessStartOmitsBothProjectAndResumeIdentity() async throws {
         let transport = ScriptedCodexTransport(responses: [
             "config/read": [["config": [
@@ -202,6 +218,12 @@ final class CodexHandoffTests: XCTestCase {
         let message = try XCTUnwrap(sent)
         XCTAssertTrue(message.approval?.contains("build") == true)
         XCTAssertTrue(message.approval?.contains("/other") == true)
+        transport.emit(["id": "input", "method": "item/tool/requestUserInput",
+            "params": ["turnId": "turn", "threadId": "one", "questions": [
+                ["id": "size", "question": "Which size?", "options": [["label": "Small"], ["label": "Large"]]]
+            ]]])
+        try await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertEqual(sent?.allowRef, message.allowRef)
         XCTAssertFalse(review.answer("wrong"))
         let ref = try XCTUnwrap(message.allowRef)
         XCTAssertTrue(review.answer(ref))
@@ -215,7 +237,46 @@ final class CodexHandoffTests: XCTestCase {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         await fulfillment(of: [ready], timeout: 1)
+        for _ in 0..<100 where sent?.question == nil { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(sent?.choiceLabels, ["Small", "Large"])
+        let old = try XCTUnwrap(sent?.allowRef)
+        review.renewReferences()
+        review.present()
+        XCTAssertFalse(review.answer(old, text: "1"))
+        XCTAssertTrue(review.answer(try XCTUnwrap(sent?.allowRef), text: "2"))
+        for _ in 0..<100 where !transport.snapshot().contains(where: { $0["id"] as? String == "input" }) {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let reply = transport.snapshot().first { $0["id"] as? String == "input" }
+        let answers = reply?["result"] as? [String: [String: [String: [String]]]]
+        XCTAssertEqual(answers?["answers"]?["size"]?["answers"], ["Large"])
         await client.stopServer()
+    }
+
+    @MainActor
+    func testLongNetworkApprovalIsCompleteOrRefused() async throws {
+        let decision = try XCTUnwrap(CodexDecision(method: "item/commandExecution/requestApproval", params: [
+            "networkApprovalContext": ["host": "example.test", "protocol": "https"],
+            "command": String(repeating: "x", count: 3400), "reason": "Download source"
+        ]))
+        var frames = [ChatStatus]()
+        let legacy = CodexReview(request: 5) { frames.append($0) }
+        let allowed = await legacy.ask(decision.detail)
+        XCTAssertFalse(allowed)
+        XCTAssertNil(frames.last?.allowRef)
+        frames.removeAll()
+        let review = CodexReview(request: 6, parts: true) { frames.append($0) }
+        let task = Task { await review.ask(decision.detail, source: .number(0)) }
+        for _ in 0..<100 where frames.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(frames.compactMap(\.reviewPart).joined(), decision.detail)
+        XCTAssertEqual(frames.compactMap(\.reviewIndex), Array(frames.indices))
+        XCTAssertTrue(frames.allSatisfy { $0.reviewCount == frames.count && $0.reviewKind == "approval" })
+        let ref = try XCTUnwrap(frames.last?.allowRef)
+        review.resolved(.number(0))
+        XCTAssertEqual(frames.last?.expiredRef, ref)
+        XCTAssertFalse(review.answer(ref))
+        let result = await task.value
+        XCTAssertFalse(result)
     }
 
     func testResumedWorkspaceUsesSelectedReviewerWithoutInheritingExtraWrites() async throws {

@@ -50,6 +50,7 @@ extension CodexAppServerClient {
         sink.yield(.activity("Queued in Codex. Approvals appear on the host."))
         var accepted = false
         var detailed = true
+        var nextStatus = ContinuousClock.now
         var progress = OwnerProgress()
         do {
             let deadline = ContinuousClock.now.advanced(by: .seconds(600))
@@ -93,6 +94,12 @@ extension CodexAppServerClient {
                     }
                     if let failure = match.failure {
                         throw ChatFault.refuse(code: "provider-error", reason: failure)
+                    }
+                    if let review, ContinuousClock.now >= nextStatus {
+                        let state = await desktopWait(target.id)
+                        try Task.checkCancellation()
+                        await review.desktopWaiting(state)
+                        nextStatus = .now.advanced(by: .seconds(3))
                     }
                     // Another app-server can report an unfinished rollout as
                     // interrupted until the owner persists its completion.

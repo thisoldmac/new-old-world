@@ -212,7 +212,7 @@ static char g_codex_ref[kChatRefMax + 1];
 static short g_saved_start, g_saved_end;
 static void find_in_page(void);
 static Boolean g_reattached;
-static char g_follow_up[8];
+static char g_follow_up[8], g_desktop_wait[12];
 static Boolean g_submitting;
 static Boolean g_submitted_queue;
 static char g_submitted[kChatPromptMax + 1];
@@ -768,7 +768,7 @@ static void finish_turn(void)
     Boolean queued = g_running_queue;
 
     g_streaming = false;
-    g_follow_up[0] = 0;
+    g_desktop_wait[0] = g_follow_up[0] = 0;
     g_running_queue = false;
     g_running_queue_committed = false;
     if (queued) g_want_queue_list = true;
@@ -888,6 +888,7 @@ static void rebuild_provider_popup(void)
 
 static Boolean desktop_owned(void)
 {
+    if (in_codex() && g_streaming && *g_follow_up) return !strcmp(g_follow_up, "queue");
     return in_codex() && g_model_sel >= 0 && g_model_sel < g_model_count
         && g_models[g_model_sel].desktop;
 }
@@ -1513,7 +1514,8 @@ static void ask_models(void)
 /* --- wire notes --------------------------------------------------------- */
 
 /* Layout uses the same measured glyph advances as the transcript. */
-static int panel_lines(int *start, int *end)
+static short g_review_lines[kChatReviewMax + 1];
+static int panel_lines(short *start, int *end)
 {
     const char *text = g_detail_page ? g_request.text : g_request.summary;
     int width = g_panel.frame.right - g_panel.frame.left - 20;
@@ -1536,11 +1538,11 @@ static void panel_title(int i, const char *label)
 
 static void sync_panel(void)
 {
-    int lines[770], count, pages;
+    int count, pages;
     Boolean pending = *g_request.text && g_visible;
     if (!g_panel_btn[0]) return;
     if (pending) {
-        pages = panel_lines(lines, &count);
+        pages = panel_lines(g_review_lines, &count);
         if (g_detail_page > pages) g_detail_page = pages;
         panel_title(kDetails, !g_detail_page ? "Details" : g_detail_page < pages ? "Next" : "Less");
         panel_title(kDecline, g_request.question ? "Skip" : "Deny");
@@ -1557,7 +1559,7 @@ static void draw_panel(void)
     RGBColor paper = {65535, 64250, 57825}, ink = {10280, 8995, 6425}, saved, back;
     Rect area = g_panel.frame;
     char title[96];
-    int lines[770], count, pages = panel_lines(lines, &count);
+    int count, pages = panel_lines(g_review_lines, &count);
     const char *text = g_detail_page ? g_request.text : g_request.summary;
     int first = g_detail_page ? (g_detail_page - 1) * g_panel.rows : 0;
     int last = first + g_panel.rows;
@@ -1582,10 +1584,10 @@ static void draw_panel(void)
     TextSize(9);
     TextFace(normal);
     for (int i = first; i < last && i < count; ++i) {
-        int end = lines[i+1];
-        while (end > lines[i] && (text[end-1] == '\r' || text[end-1] == '\n')) --end;
+        int end = g_review_lines[i+1];
+        while (end > g_review_lines[i] && (text[end-1] == '\r' || text[end-1] == '\n')) --end;
         MoveTo(area.left + 9, area.top + 28 + 13 * (i - first));
-        DrawText(text, lines[i], end - lines[i]);
+        DrawText(text, g_review_lines[i], end - g_review_lines[i]);
     }
     RGBForeColor(&saved);
     RGBBackColor(&back);
@@ -1603,8 +1605,8 @@ static void refresh_panel(void)
 
 static void detail_page(void)
 {
-    int lines[770], count;
-    if (!g_detail_page || g_detail_page < panel_lines(lines, &count)) ++g_detail_page;
+    int count;
+    if (!g_detail_page || g_detail_page < panel_lines(g_review_lines, &count)) ++g_detail_page;
     else g_detail_page = 0;
     refresh_panel();
 }
@@ -1631,7 +1633,8 @@ static void dismiss_request(const char *marker)
 static void receive_request(const char *reply)
 {
     char expired[9];
-    ChatReview next = g_request;
+    static ChatReview next;
+    strcpy(next.allow, g_request.allow);
     if (*g_request.text && now_json_find_string(reply, "expiredRef", expired, sizeof expired)
         && !strcmp(expired, g_request.allow)) dismiss_request("Request expired.");
     if (!chat_review_read(&next, reply, in_codex())) return;
@@ -1977,9 +1980,12 @@ static void chat_note(int kind, const char *reply)
             if (now_json_find_string(reply, "followUp", action, sizeof action)
                 && (!strcmp(action, "steer") || !strcmp(action, "queue"))) {
                 strcpy(g_follow_up, action);
+                sync_mode_popup();
                 sync_workbench_controls();
             }
         }
+        if (in_codex() && now_json_value(reply, "desktopWait"))
+            now_json_find_string(reply, "desktopWait", g_desktop_wait, sizeof g_desktop_wait);
         receive_request(reply);
         if (chat_parse_activity(reply, &g_activity)) {
             char marker[128];
@@ -2126,7 +2132,7 @@ static void chat_note(int kind, const char *reply)
         g_last_sent[0] = 0;
         g_streaming = now_wire_chat_turn_active();
         g_reattached = g_streaming;
-        g_follow_up[0] = 0;
+        g_desktop_wait[0] = g_follow_up[0] = 0;
         opened_chat(row);
         if (g_reattached) {
             int n = chat_parse_history(reply, g_history_rows, kChatHistoryRows, NULL);
@@ -3314,6 +3320,10 @@ static void draw_status_line(void)
         : g_search ? "Find in conversation"
         : g_view ? (*g_view_query ? "Search results" : !strcmp(g_view, "changes")
             ? "Changes" : !strcmp(g_view, "output") ? "Command output" : !strcmp(g_view, "setup") ? "Development setup" : "Work history")
+        : g_streaming && !*g_request.text && !strcmp(g_follow_up, "queue")
+            && !strcmp(g_desktop_wait, "approval") ? "Waiting for Desktop approval"
+        : g_streaming && !*g_request.text && !strcmp(g_follow_up, "queue")
+            && !strcmp(g_desktop_wait, "question") ? "Waiting for a Desktop answer"
         : g_streaming ? (*g_status ? g_status : NULL)
         : g_status[0] ? g_status
         : g_history.newer ? "Choose Latest to reply"
@@ -4847,7 +4857,7 @@ static void chat_status_text(char *out, long cap)
     }
     if (g_streaming) {
         snprintf(out, (size_t)cap, "%s", !strcmp(g_follow_up,"queue")
-            ? "Desktop owns execution. Detach ends monitoring after pickup."
+            ? "Desktop owns this turn. Check Desktop for unanswered requests."
             : g_status[0] ? g_status : "Receiving reply...");
         return;
     }
@@ -4878,7 +4888,7 @@ static void chat_status_text(char *out, long cap)
     }
     if (in_codex()) {
         snprintf(out, (size_t)cap, "%s", reading_only() ? "Read only"
-                 : desktop_owned() ? "Desktop controls model and reasoning. Last reported settings shown."
+                 : desktop_owned() ? "Desktop controls this thread and handles its prompts."
                  : g_codex_mode == 2 ? "Bypass: full host and network access"
                  : g_codex_mode == 1 ? "Codex reviews requests" : "Ask before escalation");
         return;

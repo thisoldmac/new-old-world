@@ -230,7 +230,7 @@ final class ChatWireService: ObservableObject {
         handle(.activity(!target.isDraft ? "Resuming Codex" : "Starting Codex"), key: key, on: asker)
         let replay = ChatTurnReplay(history: grant.recentRows, prompt: request.prompt)
         let route = WorkspaceRoute(target, key: key, session: asker)
-        let review = CodexReview(request: request.id, hasLibraryGrant: { [weak self] in
+        let review = CodexReview(request: request.id, parts: request.reviewParts == true, hasLibraryGrant: { [weak self] in
             self?.approvedMachine == route.owner.slug && self?.jobs[route.target.id]?.route === route
         }) { [weak self] status in
             self?.subscriber(route)?.1.send(.chatStatus(status))
@@ -257,7 +257,7 @@ final class ChatWireService: ObservableObject {
             do {
                 let effort = request.effort.flatMap { $0.isEmpty ? nil : $0 }
                 let transfer = ChatArtifactTransfer(directory: target.cwd, machine: key.machine.slug, review: review)
-                let tools = await harness.toolSession(selector: key.machine.slug, mode: .build, transfer: transfer) { [weak self] event in
+                let tools = await harness.toolSession(selector: key.machine.slug, mode: .build, transfer: transfer, questions: request.questions == true ? review : nil) { [weak self] event in
                     Task { @MainActor [weak self] in
                         guard let self, let (key, asker) = self.subscriber(route) else { return }
                         self.handle(event, key: key, on: asker)
@@ -781,7 +781,7 @@ final class ChatWireService: ObservableObject {
         startTurn(
             id: request.id, wireModelID: wireModelID, mode: mode,
             loadedSkills: loaded,
-            project: project, turns: turns, key: key, on: asker, questions: request.questions == true,
+            project: project, turns: turns, key: key, on: asker, questions: request.questions == true, parts: request.reviewParts == true,
             submission: request.submission
         ) { [weak self] in
             guard let self else { return }
@@ -810,7 +810,7 @@ final class ChatWireService: ObservableObject {
     private func startTurn(
         id: Int, wireModelID: String, mode: ChatMode,
         loadedSkills: [String], project: ChatProjectContext?,
-        turns: [ChatTurn], key: GuestKey, on asker: Session, questions: Bool = false,
+        turns: [ChatTurn], key: GuestKey, on asker: Session, questions: Bool = false, parts: Bool = false,
         submission: String? = nil,
         accepted: (@MainActor () throws -> Void)? = nil
     ) {
@@ -820,7 +820,7 @@ final class ChatWireService: ObservableObject {
             return
         }
         let route = LocalRoute(key, asker)
-        let review = questions && currentChat[key] != nil ? CodexReview(request: id) { [weak self] status in
+        let review = questions && currentChat[key] != nil ? CodexReview(request: id, parts: parts) { [weak self] status in
             guard self?.active[route.key]?.requestID == id,
                   self?.localRuns[route.key]?.parked == nil else { return }
             route.session?.send(.chatStatus(status))

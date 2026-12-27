@@ -3,8 +3,10 @@
 
 #include "chat_layout.h"
 
+enum { kChatReviewMax = 8192 };
+
 typedef struct ChatReview {
-    char text[769], summary[769], title[48], allow[9], deny[9];
+    char text[kChatReviewMax + 1], summary[kChatReviewMax + 1], title[48], allow[9], deny[9];
     Boolean question, free_text;
 } ChatReview;
 

@@ -3806,6 +3806,9 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.send }
+        reviewParts:
+          type: boolean
+          description: Guest can assemble up to 8192 bytes of review text from ordered chat.status frames.
         questions:
           type: boolean
           description: >
@@ -3826,13 +3829,6 @@ components:
             selected Codex job only. A separate chat.result acknowledges
             the new id without changing the original stream or sequence.
             Never start a fresh turn on a mismatch or failed steer.
-        choiceLabels:
-          type: array
-          items: { type: string }
-          description: Optional display labels in numbered question order. Send the one-based index as answer text.
-        freeText:
-          type: boolean
-          description: True if the question also accepts a custom answer.
         followUp:
           enum: [steer, queue]
           description: >
@@ -3935,6 +3931,29 @@ components:
           type: string
           maxLength: 8
           description: Allow ref of an expired request. Clear only that matching prompt.
+        choiceLabels:
+          type: array
+          items: { type: string }
+          description: Optional display labels in numbered question order. Send the one-based index as answer text.
+        freeText:
+          type: boolean
+          description: True if the question also accepts a custom answer.
+        desktopWait:
+          enum: [approval, question, clear]
+          description: Desktop owns this turn. Only the owning window can answer its requests.
+        reviewPart:
+          type: string
+          maxLength: 512
+          description: Ordered fragment of a long request. Display only after assembling every part with the same refs and kind. Never accept partial actions.
+        reviewKind:
+          enum: [approval, question]
+        reviewIndex:
+          type: integer
+          minimum: 0
+        reviewCount:
+          type: integer
+          minimum: 1
+          maximum: 16
         question:
           type: string
           maxLength: 768

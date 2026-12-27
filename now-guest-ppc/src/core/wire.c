@@ -3447,7 +3447,7 @@ int now_wire_chat_send(const char *ref, const char *prompt,
    on a machine where that memory is part of the product contract. */
 static char g_chat_frame[kNowMaxControl];
 #include "../chat/chat_model.h"
-static char g_chat_escaped_prompt[kNowMaxControl - 320 + 1];
+static char g_chat_escaped_prompt[kNowMaxControl - 352 + 1];
 
 /* Reserve envelope space for the longest queue request and the reply.
    Escaping MacRoman may cost six JSON bytes per character. */
@@ -3520,7 +3520,7 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
         char esc_model[64];
         now_json_escape(model, esc_model, sizeof esc_model);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"submission\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"reviewParts\":true,\"submission\":\"%s\","
                  "\"mode\":\"build\",\"modelRef\":\"%s\",\"codexMode\":\"%s\",\"effort\":\"%s\",\"prompt\":\"%s\"}",
                  g.offer_seq, esc_ref, submission, esc_model, mode, effort, g_chat_escaped_prompt);
     } else if (mode != NULL && mode[0] != '\0') {
@@ -3528,7 +3528,7 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
 
         now_json_escape(mode, esc_mode, sizeof esc_mode);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"submission\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"reviewParts\":true,\"submission\":\"%s\","
                  "\"mode\":\"%s\",\"prompt\":\"%s\"}",
                  g.offer_seq, esc_ref, submission, esc_mode, g_chat_escaped_prompt);
     } else {
