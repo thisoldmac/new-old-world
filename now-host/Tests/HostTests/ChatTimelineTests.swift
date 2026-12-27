@@ -109,6 +109,19 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(replay.rows.last?.action, .tool)
     }
 
+    @MainActor func testDeclinedCommandNeverClaimsExecution() throws {
+        var item = command
+        item["status"] = "declined"
+        item.removeValue(forKey: "exitCode")
+        let step = try XCTUnwrap(CodexStep.project(item))
+        XCTAssertEqual(step.text, "Command denied")
+        XCTAssertTrue(step.failed)
+        let data = try CodexJSON.data(["data": [["items": [item]]]])
+        let row = try XCTUnwrap(CodexTarget.recent(data, activity: true).first)
+        XCTAssertEqual(row.text, "Command denied")
+        XCTAssertEqual(row.call, step.call)
+    }
+
     func testActionLabelsDoNotExposeArguments() {
         for (cmd, label) in [("git -C /private/path diff", "Ran git diff"),
                              ("rg secret", "Searched files with rg"),

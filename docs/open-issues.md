@@ -16,10 +16,17 @@ the interruption. After a host restart and manual reconnect, an asynchronous
 question appeared as a complete message during the turn. The guest replied
 through Steer and Desktop returned the answer.
 
-**Still unverified live.** The tested Desktop thread did not issue a
-permission or command approval. It delivered the question as message text
-without a structured answer request. The numbered Answer and approval
-controls have scripted QEMU coverage only. Physical hardware remains open.
+**Live command approvals.** A test-only setup step set a disposable
+Desktop thread to on-request approval, user review and a read-only
+sandbox. The QEMU guest denied a command, allowed it once and denied
+the same request on the next turn. Desktop recorded two declines without
+exit codes and one completed command with exit code zero. Normal NOW
+turns inherit the Desktop thread settings.
+
+**Still unverified live.** The question arrived as message text without
+a structured answer request. The numbered Answer control, file changes
+and permission grants still need live verification. Physical hardware
+remains open.
 Enrollment still needs the external probe, a single paired environment at
 setup and Keychain access. Existing grants default to queue mode.
 

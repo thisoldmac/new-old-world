@@ -128,8 +128,10 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   login. Live control applies to new turns in idle Desktop threads. Desktop
   keeps its model and permissions. The guest can steer and stop the turn
   it starts. If Desktop shows a question as ordinary text, type the answer
-  and choose Steer while the turn is running. Structured question and
-  approval controls have only been tested with a scripted host.
+  and choose Steer while the turn is running. When Desktop asks to run a
+  command, choose Allow to approve it once or Deny to prevent it from
+  running. Structured question and file or permission approval controls
+  still have scripted coverage only.
   If a connection fails, check Desktop
   before retrying. NOW never resends a live turn through the queue.
   Enrollment still requires the separate local setup probe. The live

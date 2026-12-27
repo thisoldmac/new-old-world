@@ -56,6 +56,9 @@ enum CodexStep {
         let id = item["id"] as? String
         switch item["type"] as? String {
         case "commandExecution":
+            if status == "declined" {
+                return ChatStep("Command denied", action: .run, id: id, failed: true)
+            }
             let (action, name) = command(item)
             let suffix = failed ? (exit.map { " (exit \($0))" } ?? " (failed)") : ""
             return ChatStep(String(name.prefix(60)) + suffix, action: action, id: id, failed: failed)
