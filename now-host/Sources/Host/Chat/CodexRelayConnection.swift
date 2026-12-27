@@ -1,0 +1,156 @@
+import Foundation
+
+private final class RelayOrigin: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+struct CodexRelayConnection: Sendable {
+    typealias Fault = CodexController.Fault
+    let session: URLSession
+    let socket: URLSessionWebSocketTask
+    let client: String
+    let host: String
+    let name: String
+
+    static func connect(reader: CodexAppServerClient, expected: String?) async throws -> Self {
+        let device = try CodexController.load()
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 15
+        let network = URLSession(configuration: config, delegate: RelayOrigin(), delegateQueue: nil)
+        do {
+            let auth = try await reader.request(method: "getAuthStatus", params: [
+                "includeToken": true, "refreshToken": false])
+            let api = try ControllerAPI(auth: auth, device: device, network: network)
+            let host = try await api.destination(expected)
+            let (user, ticket) = try await api.refresh()
+            let socket = try await api.open(user: user, ticket: ticket)
+            return Self(session: network, socket: socket, client: device.client_id, host: host.id, name: host.name)
+        } catch {
+            network.invalidateAndCancel()
+            throw error
+        }
+    }
+}
+
+private struct ControllerAPI {
+    typealias Fault = CodexController.Fault
+    typealias Object = [String: Any]
+    let device: CodexController
+    let network: URLSession
+    let account: String
+    let users: [String]
+    private let authorization: String
+
+    init(auth: Data, device: CodexController, network: URLSession) throws {
+        let status = try CodexJSON.object(auth)
+        guard status["authMethod"] as? String == "chatgpt", let token = status["authToken"] as? String,
+              token.split(separator: ".").count == 3 else { throw Fault.account }
+        var part = String(token.split(separator: ".")[1]).replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        part += String(repeating: "=", count: (4 - part.count % 4) % 4)
+        guard let bytes = Data(base64Encoded: part),
+              let claims = try CodexJSON.object(bytes)["https://api.openai.com/auth"] as? Object,
+              let account = claims["chatgpt_account_id"] as? String, !account.isEmpty else { throw Fault.account }
+        self.account = account
+        users = ["chatgpt_account_user_id", "account_user_id", "user_id"].compactMap { claims[$0] as? String }
+        authorization = "Bearer " + token
+        self.device = device
+        self.network = network
+    }
+
+    private func request(_ endpoint: String) throws -> URLRequest {
+        guard let url = URL(string: endpoint), url.host == "chatgpt.com" else { throw Fault.relay }
+        var request = URLRequest(url: url)
+        request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        request.setValue(account, forHTTPHeaderField: "ChatGPT-Account-Id")
+        request.setValue("NewOldWorld/0.2", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    private func call(_ suffix: String, body: Object? = nil) async throws -> Object {
+        var req = try request("https://chatgpt.com" + CodexController.path + suffix)
+        if let body {
+            req.httpMethod = "POST"
+            req.httpBody = try CodexJSON.data(body)
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response) = try await network.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 { throw Fault.account }
+        guard (200..<300).contains(code) else { throw Fault.relay }
+        return try CodexJSON.object(data)
+    }
+
+    func destination(_ expected: String?) async throws -> (id: String, name: String) {
+        guard let client = device.client_id.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let items = try await call("s/" + client + "/environments?limit=100")["items"] as? [Object]
+        else { throw Fault.pairing }
+        let matches = items.filter { expected == nil || $0["env_id"] as? String == expected }
+        guard matches.count == 1, let item = matches.first, let id = item["env_id"] as? String,
+              !id.isEmpty else { throw Fault.pairing }
+        guard item["online"] as? Bool == true else { throw Fault.offline }
+        return (id, item["display_name"] as? String ?? item["name"] as? String ?? "Desktop")
+    }
+
+    func refresh() async throws -> (String, CodexController.Session) {
+        let start = try await call("/refresh/start", body: ["client_id": device.client_id])
+        guard start["client_id"] as? String == device.client_id,
+              let user = start["account_user_id"] as? String, !user.isEmpty, users.contains(user),
+              let c = start["device_key_challenge"] as? Object,
+              let challenge = c["challenge_token"] as? String, !challenge.isEmpty else { throw Fault.challenge }
+        let message = try device.payload(c, user: user)
+        let proof = ["algorithm": device.identity.algorithm, "key_id": device.identity.key_id,
+                     "challenge_token": challenge, "signed_payload_base64": message.base64EncodedString(),
+                     "signature_der_base64": try device.sign(message)]
+        let finish = try await call("/refresh/finish", body: ["client_id": device.client_id, "device_key_proof": proof])
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard finish["client_id"] as? String == device.client_id, finish["account_user_id"] as? String == user,
+              finish["scopes"] as? [String] == CodexController.scope,
+              let token = finish["remote_control_token"] as? String, !token.isEmpty,
+              token.utf8.allSatisfy({ (33...126).contains($0) }),
+              let timestamp = finish["expires_at"] as? String,
+              let date = fractional.date(from: timestamp) ?? ISO8601DateFormatter().date(from: timestamp),
+              date > Date() else { throw Fault.challenge }
+        return (user, .init(token: token, expiry: Int(date.timeIntervalSince1970)))
+    }
+
+    func open(user: String, ticket: CodexController.Session) async throws -> URLSessionWebSocketTask {
+        var req = try request("wss://chatgpt.com" + CodexController.path)
+        req.setValue(device.client_id, forHTTPHeaderField: "x-codex-client-id")
+        req.setValue("3", forHTTPHeaderField: "x-codex-protocol-version")
+        req.setValue("Bearer " + ticket.token, forHTTPHeaderField: "x-codex-client-session-token")
+        let socket = network.webSocketTask(with: req)
+        socket.maximumMessageSize = CodexRelayFrames.frameLimit
+        socket.resume()
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(15))
+            socket.cancel()
+        }
+        defer { timeout.cancel() }
+        let frame = try await socket.readFrame()
+        let payload = try device.payload(CodexJSON.object(frame), user: user, session: ticket)
+        let proof = try CodexJSON.data(["type": "device_key_proof", "keyId": device.identity.key_id,
+            "algorithm": device.identity.algorithm, "signedPayloadBase64": payload.base64EncodedString(),
+            "signatureDerBase64": try device.sign(payload)])
+        try await socket.send(.string(String(decoding: proof, as: UTF8.self)))
+        return socket
+    }
+}
+
+extension URLSessionWebSocketTask {
+    func readFrame() async throws -> Data {
+        switch try await receive() {
+        case .string(let text): return Data(text.utf8)
+        case .data(let data): return data
+        @unknown default: throw CodexController.Fault.relay
+        }
+    }
+}

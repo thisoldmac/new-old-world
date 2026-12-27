@@ -1,0 +1,108 @@
+import CryptoKit
+import Foundation
+import Security
+
+/// Only NOW's public enrollment record is stored on disk. The private key
+/// remains in the Secure Enclave, scoped to the original enrollment tag.
+struct CodexController: Decodable, Sendable {
+    enum Fault: String, Error {
+        case enrollment = "Set up NOW Remote Control on the host."
+        case key = "Unlock this Mac and allow NOW to use its controller key."
+        case account = "Sign in to Codex with the paired account."
+        case pairing = "Check the paired computer in Codex Desktop."
+        case offline = "Open Codex Desktop on the paired Mac."
+        case challenge = "Check the controller identity and the host clock."
+        case relay = "Check the host connection to Codex."
+    }
+
+    struct Identity: Decodable, Sendable {
+        let key_id, algorithm, protection_class, public_key_spki_der_base64: String
+    }
+    let client_id: String
+    let identity: Identity
+    static let path = "/backend-api/codex/remote/control/client"
+    static let scope = ["remote_control_controller_websocket"]
+
+    static func load() throws -> Self {
+        let file = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/New Old World/Remote Control Probe.json")
+        guard let value = try? JSONDecoder().decode(Self.self, from: Data(contentsOf: file)),
+              !value.client_id.isEmpty, value.client_id.utf8.count <= 160,
+              value.client_id.utf8.allSatisfy({ (33...126).contains($0) }),
+              value.identity.key_id.hasPrefix("now-"),
+              UUID(uuidString: String(value.identity.key_id.dropFirst(4))) != nil,
+              value.identity.algorithm == "ecdsa_p256_sha256",
+              value.identity.protection_class == "os_protected_nonextractable" else { throw Fault.enrollment }
+        return value
+    }
+
+    static func digest(_ data: Data) -> String {
+        Data(SHA256.hash(data: data)).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private func canonical(_ value: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
+    func payload(_ c: [String: Any], user: String, session: Session? = nil) throws -> Data {
+        let purpose = session == nil ? "remote_control_client_enrollment" : "remote_control_client_websocket"
+        let path = Self.path + (session == nil ? "/refresh/finish" : "")
+        guard c["purpose"] as? String == purpose, c["audience"] as? String == purpose,
+              c["target_origin"] as? String == "https://chatgpt.com", c["target_path"] as? String == path,
+              c["client_id"] as? String == client_id, c["account_user_id"] as? String == user,
+              let nonce = c["nonce"] as? String, nonce.utf8.count >= 43,
+              nonce.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { throw Fault.challenge }
+        var fields: [String: Any] = ["accountUserId": user, "clientId": client_id, "audience": purpose,
+                                     "nonce": nonce, "targetOrigin": "https://chatgpt.com", "targetPath": path]
+        if let session {
+            let digest = Self.digest(Data(session.token.utf8))
+            guard c["type"] as? String == "device_key_challenge",
+                  c["scopes"] as? [String] == Self.scope,
+                  c["token_expires_at"] as? Int == session.expiry, Double(session.expiry) > Date().timeIntervalSince1970,
+                  c["token_sha256_base64url"] as? String == digest,
+                  let id = c["session_id"] as? String, !id.isEmpty else { throw Fault.challenge }
+            fields["type"] = "remoteControlClientConnection"
+            fields["sessionId"] = id
+            fields["tokenExpiresAt"] = session.expiry
+            fields["tokenSha256Base64url"] = digest
+            fields["scopes"] = Self.scope
+        } else {
+            let hash = Self.digest(try canonical(["algorithm": identity.algorithm, "keyId": identity.key_id,
+                "protectionClass": identity.protection_class, "publicKeySpkiDerBase64": identity.public_key_spki_der_base64]))
+            guard c["device_identity_hash"] as? String == hash,
+                  let expiry = c["challenge_expires_at"] as? Int, Double(expiry) > Date().timeIntervalSince1970,
+                  let id = c["challenge_id"] as? String, !id.isEmpty else { throw Fault.challenge }
+            fields["type"] = "remoteControlClientEnrollment"
+            fields["challengeExpiresAt"] = expiry
+            fields["challengeId"] = id
+            fields["deviceIdentitySha256Base64url"] = hash
+        }
+        return try canonical(["domain": "codex-device-key-sign-payload/v1", "payload": fields])
+    }
+
+    struct Session: Sendable {
+        let token: String
+        let expiry: Int
+    }
+
+    func sign(_ data: Data) throws -> String {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassKey, kSecAttrApplicationTag: Data(identity.key_id.utf8),
+            kSecAttrKeyClass: kSecAttrKeyClassPrivate, kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecUseDataProtectionKeychain: false, kSecReturnRef: true
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let result, CFGetTypeID(result) == SecKeyGetTypeID() else { throw Fault.key }
+        let key = result as! SecKey
+        guard let pub = SecKeyCopyPublicKey(key),
+              let bytes = SecKeyCopyExternalRepresentation(pub, nil) as Data?,
+              let expected = Data(base64Encoded: identity.public_key_spki_der_base64),
+              bytes.count == 65, expected.suffix(65) == bytes,
+              let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, data as CFData, nil)
+        else { throw Fault.key }
+        return (signature as Data).base64EncodedString()
+    }
+}

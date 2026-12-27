@@ -3940,7 +3940,7 @@ components:
           description: True if the question also accepts a custom answer.
         desktopWait:
           enum: [approval, question, clear]
-          description: Desktop owns this turn. Only the owning window can answer its requests.
+          description: Queue-only Desktop handoff. Answer in the owning window. A live controller sends actionable review refs instead.
         reviewPart:
           type: string
           maxLength: 512
@@ -3969,10 +3969,12 @@ components:
             Full printable action for explicit review. Never truncate.
             An authorized Codex session automatically uses the existing
             writer's model and permissions for a Desktop-owned thread.
-            Attaching never approves an individual tool action. Only
-            a matching client message ID may supply the final reply.
-            Stop can withdraw a pending submission. Once accepted, the
-            original writer owns execution and cancellation.
+            Attaching never approves an individual tool action. With
+            live control, steer and stop target only the turn started
+            by this guest. Review refs belong to that turn. For queued
+            submissions, match replies by client message ID. Stop can
+            withdraw a pending submission. After acceptance only the
+            original writer can cancel queued work.
         allowRef: { type: string, maxLength: 8 }
         denyRef: { type: string, maxLength: 8 }
         text:
