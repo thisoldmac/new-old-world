@@ -126,8 +126,11 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   The host reuses that connection. After a disconnect or host restart,
   choose Reconnect Desktop in Connections. A guest cannot trigger a new
   login. Live control applies to new turns in idle Desktop threads. Desktop
-  keeps its model and permissions. The guest can steer, stop and answer
-  requests for the turn it starts. If a connection fails, check Desktop
+  keeps its model and permissions. The guest can steer and stop the turn
+  it starts. If Desktop shows a question as ordinary text, type the answer
+  and choose Steer while the turn is running. Structured question and
+  approval controls have only been tested with a scripted host.
+  If a connection fails, check Desktop
   before retrying. NOW never resends a live turn through the queue.
   Enrollment still requires the separate local setup probe. The live
   path is experimental. Use only on a trusted LAN.

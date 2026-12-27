@@ -9,13 +9,19 @@ search:
 
 ## Codex prompt ownership (2026-12-27)
 
-**Experimental live control.** A paired controller passed a read-only
-Desktop RPC over the native relay. PowerPC Mac OS 9.1 in QEMU exercised
-streaming, steer, a permission reply, a numbered answer and Stop against
-a scripted host. These are separate checks. Full guest-to-Desktop
-verification and physical hardware remain open. The host still requires
-the external enrollment probe, a single paired environment at setup and
-Keychain access. Existing guest grants default to queue mode.
+**Experimental live control.** A PowerPC Mac OS 9.1 guest in QEMU used
+the native NOW app and a paired Desktop in a disposable thread. The guest
+streamed text, steered the same turn and stopped it. Desktop confirmed
+the interruption. After a host restart and manual reconnect, an asynchronous
+question appeared as a complete message during the turn. The guest replied
+through Steer and Desktop returned the answer.
+
+**Still unverified live.** The tested Desktop thread did not issue a
+permission or command approval. It delivered the question as message text
+without a structured answer request. The numbered Answer and approval
+controls have scripted QEMU coverage only. Physical hardware remains open.
+Enrollment still needs the external probe, a single paired environment at
+setup and Keychain access. Existing grants default to queue mode.
 
 **Queue-only limitation.** Queue submission preserves the thread
 but gives the reader no reply channel for approvals or model questions.
