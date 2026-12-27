@@ -69,9 +69,10 @@ struct CodexTarget: Equatable, Sendable {
                 let text: String
                 if person {
                     let content = item["content"] as? [[String: Any]] ?? []
-                    text = content.compactMap {
+                    let raw = content.compactMap {
                         $0["type"] as? String == "text" ? $0["text"] as? String : nil
                     }.joined(separator: " ")
+                    text = CodexAsyncQuestion.Reply.parse(raw)?.map(\.answer).joined(separator: "\n") ?? raw
                 } else if item["type"] as? String == "agentMessage",
                           (item["phase"] as? String == "final_answer" ||
                            (activity && (item["phase"] == nil || item["phase"] as? String == "commentary"))) {

@@ -3957,7 +3957,13 @@ components:
         question:
           type: string
           maxLength: 768
-          description: Non-secret question and numbered choices. Reply via chat.open answer and the one-use allowRef or decline via denyRef. Never treat as permission.
+          description: >
+            Non-secret question and numbered choices. Reply via chat.open answer
+            and the one-use allowRef or decline via denyRef. Never treat as
+            permission. A live Desktop turn can continue while a question is
+            open. The host correlates each answer to its original question
+            and turn. Skipping an asynchronous question sends no answer.
+            A closed request or ended turn invalidates its references.
         followUp:
           enum: [steer, queue]
           description: Available input action on the active or rejoined turn.

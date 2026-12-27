@@ -16,6 +16,9 @@ actor CodexAppServerClient {
         var hasMessage = false
         var currentMessageID: String?
         var deliveredMessages = Set<String>()
+        var questionMessages = Set<String>()
+        var answeredQuestions = Set<String>()
+        var asking: (key: String, source: CodexRequestID)?
         var session: ChatToolSession?
         var calls = Set<String>()
         var worker: Task<Void, Never>?
@@ -396,6 +399,51 @@ actor CodexAppServerClient {
         deliver(method: method, params: params, turnID: turnID)
     }
 
+    private func desktopQuestions(_ item: [String: Any], turnID: String, active: ActiveTurn) {
+        guard let review else { return }
+        if item["type"] as? String == "userMessage" {
+            // Desktop can answer while the guest is still editing.
+            for part in item["content"] as? [[String: Any]] ?? [] {
+                guard let text = part["text"] as? String,
+                      let replies = CodexAsyncQuestion.Reply.parse(text) else { continue }
+                for reply in replies {
+                    turns[turnID]?.answeredQuestions.insert(reply.questionItemId)
+                    if let asking = active.asking, asking.key == reply.questionItemId {
+                        Task { await review.resolved(asking.source) }
+                    }
+                }
+            }
+            return
+        }
+        let questions = CodexAsyncQuestion.questions(in: item)
+        guard !questions.isEmpty, let id = item["id"] as? String,
+              turns[turnID]?.questionMessages.insert(id).inserted == true else { return }
+        // Only the local review queue uses this ID. There is no RPC to resolve.
+        let source = CodexRequestID.string(UUID().uuidString)
+        enqueueReview(source, turnID: turnID, active: active) { client in
+            var replies = [CodexAsyncQuestion.Reply]()
+            for question in questions {
+                let key = question.prompt.id
+                guard !Task.isCancelled, client.turns[turnID]?.token == active.token else { return }
+                if client.turns[turnID]?.answeredQuestions.contains(key) == true { continue }
+                client.turns[turnID]?.asking = (key, source)
+                let answer = await review.ask(question.prompt, source: source)
+                client.turns[turnID]?.asking = nil
+                if let answer {
+                    replies.append(.init(questionItemId: key, question: question.title, answer: answer))
+                }
+            }
+            guard !Task.isCancelled, let current = client.turns[turnID], current.token == active.token else { return }
+            replies.removeAll { current.answeredQuestions.contains($0.questionItemId) }
+            guard !replies.isEmpty else { return }
+            do {
+                try await client.steer(threadID: active.threadID, text: CodexAsyncQuestion.Reply.message(replies))
+            } catch {
+                client.turns[turnID]?.continuation.yield(.activity("Answer not confirmed. Check Desktop."))
+            }
+        }
+    }
+
     private func deliver(
         method: String, params: [String: Any], turnID: String
     ) {
@@ -423,6 +471,9 @@ actor CodexAppServerClient {
         case "item/started", "item/completed":
             let item = params["item"] as? [String: Any]
             let type = item?["type"] as? String ?? ""
+            if desktop, method == "item/completed", let item {
+                desktopQuestions(item, turnID: turnID, active: active)
+            }
             if method == "item/started", type == "reasoning" {
                 active.continuation.yield(.activity("Thinking..."))
             }

@@ -257,3 +257,64 @@ extension CodexRelayTests {
         XCTAssertTrue(wire.stopped)
     }
 }
+
+extension CodexRelayTests {
+    func testDesktopAsyncQuestionsAreScopedAndAnsweredOnce() async throws {
+        let thread: [String: Any] = ["id": "t", "cwd": "/fixture", "status": ["type": "idle"]]
+        let wire = ScriptedCodexTransport(responses: [
+            "thread/read": [["thread": thread]], "thread/resume": [["thread": thread]],
+            "turn/start": [["turn": ["id": "current"]]], "turn/steer": [["turnId": "current"]]])
+        var prompts = [ChatStatus]()
+        let review = CodexReview(request: 1, hasLibraryGrant: { true }) {
+            if $0.question != nil { prompts.append($0) }
+        }
+        let client = CodexAppServerClient(transport: wire, projectsEnabled: true, review: review, desktop: true)
+        let turn = try await CodexWorkspace.openDesktop(client, target: .init(id: "t", cwd: "/fixture"),
+                                                        prompt: "start", review: review)
+        func emit(_ id: String, thread: String = "t", structured: Bool = true) {
+            var item: [String: Any] = ["type": "agentMessage", "id": id, "text": "Theme?\n- A\n- B"]
+            if structured {
+                item["delivery"] = "async"
+                item["questions"] = [["title": "Notes?"], ["title": "Theme?", "options": ["A", "B"]]] as [[String: Any]]
+            }
+            wire.emit(["method": "item/completed", "params": [
+                "threadId": thread, "turnId": "current", "item": item]])
+        }
+        emit("foreign", thread: "other")
+        emit("plain", structured: false)
+        emit("call_x")
+        emit("call_x")
+        for _ in 0..<100 where prompts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let first = try XCTUnwrap(prompts.first)
+        XCTAssertEqual(first.question, "Notes?")
+        XCTAssertTrue(review.answer(try XCTUnwrap(first.denyRef)))
+        for _ in 0..<100 where prompts.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        let second = try XCTUnwrap(prompts.last)
+        XCTAssertEqual(second.choiceLabels, ["A", "B"])
+        let ref = try XCTUnwrap(second.allowRef)
+        XCTAssertTrue(review.answer(ref, text: "2"))
+        XCTAssertFalse(review.answer(ref, text: "1"))
+        func sent() -> [[String: Any]] { wire.snapshot().filter { $0["method"] as? String == "turn/steer" } }
+        for _ in 0..<100 where sent().isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let params = try XCTUnwrap(sent().first?["params"] as? [String: Any])
+        XCTAssertEqual(params["expectedTurnId"] as? String, "current")
+        XCTAssertEqual(params["threadId"] as? String, "t")
+        let text = try XCTUnwrap((params["input"] as? [[String: String]])?.first?["text"])
+        let lines = text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.first, "<send_user_message_question_reply>")
+        XCTAssertEqual(lines.last, "</send_user_message_question_reply>")
+        let payload = try JSONDecoder().decode([[String: String]].self, from: Data(lines[1].utf8))
+        XCTAssertEqual(payload, [["questionItemId": #"["request_user_input_async","call_x",1]"#,
+                                  "question": "Theme?", "answer": "B"]])
+        let history = try CodexJSON.data(["data": [["items": [["type": "userMessage", "content": params["input"]!]]]]])
+        XCTAssertEqual(try CodexTarget.recent(history).map(\.text), ["B"])
+        emit("call_y")
+        for _ in 0..<100 where prompts.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        let stale = try XCTUnwrap(prompts.last?.allowRef)
+        await turn.stop()
+        for _ in 0..<100 where review.awaitingDecision { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(review.answer(stale, text: "late"))
+        XCTAssertEqual(prompts.count, 3)
+        XCTAssertEqual(sent().count, 1)
+    }
+}
