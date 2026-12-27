@@ -203,7 +203,10 @@ final class CodexReview {
 
     func stop() { stopped = true; finish(false) }
 
-    func resolved(_ id: CodexRequestID) {
+    func resolved(_ id: CodexRequestID, questionID: String? = nil) {
+        // A Desktop answer can reach the main actor after the guest has
+        // advanced to another question under the same batch identity.
+        if let questionID, question?.id != questionID { return }
         guard currentRequest == id, let ref = pending?.allowRef else { return }
         finish(false)
         deliver(ChatStatus(id: request, text: "Request closed", expiredRef: ref))

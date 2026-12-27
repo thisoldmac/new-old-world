@@ -127,11 +127,13 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   choose Reconnect Desktop in Connections. A guest cannot trigger a new
   login. Live control applies to new turns in idle Desktop threads. Desktop
   keeps its model and permissions. The guest can steer and stop the turn
-  it starts. If Desktop shows a question as ordinary text, type the answer
-  and choose Steer while the turn is running. When Desktop asks to run a
-  command, choose Allow to approve it once or Deny to prevent it from
-  running. Structured question and file or permission approval controls
-  still have scripted coverage only.
+  it starts. When a Question appears, choose an option, type its number or
+  enter a custom answer, then choose Answer. Skip leaves that question
+  unanswered. NOW sends the answers together after the last question in
+  a group. Answer while the turn is running. For ordinary text without
+  a Question panel, use Steer. When Desktop asks to run a command, choose
+  Allow to approve it once or Deny to prevent it from running.
+  File and permission approvals still have scripted coverage only.
   If a connection fails, check Desktop
   before retrying. NOW never resends a live turn through the queue.
   Enrollment still requires the separate local setup probe. The live

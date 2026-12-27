@@ -409,7 +409,7 @@ actor CodexAppServerClient {
                 for reply in replies {
                     turns[turnID]?.answeredQuestions.insert(reply.questionItemId)
                     if let asking = active.asking, asking.key == reply.questionItemId {
-                        Task { await review.resolved(asking.source) }
+                        Task { await review.resolved(asking.source, questionID: asking.key) }
                     }
                 }
             }

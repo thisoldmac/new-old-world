@@ -23,15 +23,18 @@ the same request on the next turn. Desktop recorded two declines without
 exit codes and one completed command with exit code zero. Normal NOW
 turns inherit the Desktop thread settings.
 
-**Plan mode questions.** A thread-only switch to Plan mode was confirmed
-by reading back the disposable thread settings. In this Desktop session
-the model reported only asynchronous question tools. The guest displayed
-both choices and the model echoed the reply sent through Steer. NOW saw
-an assistant message and no `item/tool/requestUserInput` request. Plan
-mode alone did not exercise the numbered Answer control.
+**Live asynchronous questions.** Desktop sent questions on completed
+assistant messages rather than issuing a blocking RPC. The PowerPC guest
+in QEMU used Answer for a numbered choice and a two-question batch with
+free text. Desktop recorded the selected labels and text against the
+original message and zero-based question indexes. Skipping the first
+question sent only the second answer at its original index. These checks
+used a disposable thread previously switched to Plan mode. NOW does not
+change the thread's mode.
 
-**Still unverified live.** Structured answers, file changes and permission
-grants still need live verification. Physical hardware remains open.
+**Still unverified live.** The separate blocking question RPC, file changes
+and permission grants still need live verification. Physical hardware
+remains open.
 Enrollment still needs the external probe, a single paired environment at
 setup and Keychain access. Existing grants default to queue mode.
 

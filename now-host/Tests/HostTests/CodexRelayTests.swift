@@ -259,6 +259,24 @@ extension CodexRelayTests {
 }
 
 extension CodexRelayTests {
+    func testDesktopAnswerCannotCloseNextQuestionInSameBatch() async throws {
+        var status: ChatStatus?
+        let review = CodexReview(request: 1) { status = $0 }
+        let source = CodexRequestID.string("batch")
+        let next = try XCTUnwrap(CodexQuestion(["id": "second", "question": "Next?"]))
+        let task = Task { await review.ask(next, source: source) }
+        defer { review.stop() }
+        for _ in 0..<100 where status?.question == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let ref = try XCTUnwrap(status?.allowRef)
+        review.resolved(source, questionID: "first")
+        XCTAssertTrue(review.awaitingDecision)
+        review.resolved(source, questionID: "second")
+        XCTAssertEqual(status?.expiredRef, ref)
+        XCTAssertFalse(review.answer(ref, text: "late"))
+        let result = await task.value
+        XCTAssertNil(result)
+    }
+
     func testDesktopAsyncQuestionsAreScopedAndAnsweredOnce() async throws {
         let thread: [String: Any] = ["id": "t", "cwd": "/fixture", "status": ["type": "idle"]]
         let wire = ScriptedCodexTransport(responses: [
