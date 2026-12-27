@@ -4,6 +4,30 @@ struct CodexHandoffView: View {
     @ObservedObject var service: ChatWireService
     let listener: GuestListener
     let key: GuestKey
+    @State private var checking = false
+    @State private var status: String?
+    @State private var verified: String?
+
+    private func checkDesktop() {
+        checking = true
+        verified = nil
+        status = nil
+        let expected = service.liveDesktop
+        Task { @MainActor in
+            defer { checking = false }
+            do {
+                let connection = try await CodexRelayConnection.connect(reader: service.reader, expected: expected)
+                let client = CodexAppServerClient(transport: CodexRelayTransport(connection), projectsEnabled: true)
+                defer { Task { await client.stopServer() } }
+                try await client.checkDesktop()
+                guard service.approvedMachine == key.machine.slug, service.liveDesktop == expected else { return }
+                status = "Connected to " + connection.name
+                verified = connection.host
+            } catch {
+                status = ((error as? CodexController.Fault) ?? .relay).rawValue
+            }
+        }
+    }
 
     @MainActor
     static func request(_ key: GuestKey, name: String, replacing previous: String?, complete: @escaping (Bool) -> Void) {
@@ -27,7 +51,25 @@ struct CodexHandoffView: View {
             Text("Codex library").font(.headline)
             if service.approvedMachine == key.machine.slug {
                 Text("Remembered for this Mac · All projects and threads")
-                Text("Desktop threads use their own model and permissions.")
+                Text("Desktop keeps its model and permissions.")
+                if service.liveDesktop == nil {
+                    Text("Desktop messages are queued. Enable live control to steer, stop, answer questions and review requests from this Mac.")
+                } else {
+                    Text("Live control is on for new Desktop turns.")
+                }
+                if let status { Text(status).foregroundStyle(.secondary) }
+                HStack {
+                    Button(checking ? "Checking…" : "Check Desktop") { checkDesktop() }.disabled(checking)
+                    if service.liveDesktop != nil {
+                        Button("Use Queue for New Turns") {
+                            service.setLiveDesktop(nil, for: key)
+                            verified = nil
+                            status = nil
+                        }
+                    } else if let verified {
+                        Button("Enable Live Control") { service.setLiveDesktop(verified, for: key) }
+                    }
+                }
                 Button("Revoke Codex Access") { service.revoke() }
             } else if service.handoff != nil {
                 Text("Another Mac has access to Codex.")

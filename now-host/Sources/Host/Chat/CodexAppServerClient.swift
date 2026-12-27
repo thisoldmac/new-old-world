@@ -48,12 +48,15 @@ actor CodexAppServerClient {
         turns[turnID]?.worker = task
     }
 
+    private let desktop: Bool
+    private var interruption: Task<Void, Never>?
     private let projectsEnabled: Bool
     let mode: CodexMode
     private let review: CodexReview?
 
     init(transport: CodexAppServerTransport = SystemCodexAppServerTransport(),
-         projectsEnabled: Bool = false, mode: CodexMode = .ask, review: CodexReview? = nil) {
+         projectsEnabled: Bool = false, mode: CodexMode = .ask, review: CodexReview? = nil, desktop: Bool = false) {
+        self.desktop = desktop
         self.mode = mode
         self.review = review
         self.projectsEnabled = projectsEnabled
@@ -331,6 +334,11 @@ actor CodexAppServerClient {
                 }
                 return
             }
+            // Other Desktop subscribers own requests outside this turn.
+            if desktop {
+                guard let id = params["turnId"] as? String, let active = turns[id],
+                      params["threadId"] as? String == active.threadID else { return }
+            }
             refuseServerRequest(id: id, method: method, params: params)
         } else {
             handleNotification(method: method, params: params)
@@ -373,6 +381,10 @@ actor CodexAppServerClient {
         let turn = params["turn"] as? [String: Any]
         guard let turnID = (params["turnId"] as? String)
             ?? (turn?["id"] as? String) else { return }
+        if desktop {
+            guard let thread = params["threadId"] as? String,
+                  thread == (turns[turnID]?.threadID ?? startingThread) else { return }
+        }
         guard turns[turnID] != nil else {
             if earlyTurnEvents[turnID, default: []].count < 100 {
                 earlyTurnEvents[turnID, default: []].append((method, params))
@@ -436,7 +448,7 @@ actor CodexAppServerClient {
                     }
                 }
             }
-            if !type.isEmpty && !allowed.contains(type) {
+            if !desktop && !type.isEmpty && !allowed.contains(type) {
                 failTurn(turnID, reason: "Codex attempted a disabled tool")
                 Task { try? await interrupt(
                     threadID: active.threadID, turnID: turnID) }
@@ -451,7 +463,13 @@ actor CodexAppServerClient {
         CodexStep.project(item)
     }
 
-    func stopServer() { transport.stop() }
+    func stopServer() async {
+        if desktop {
+            if let token = turns.values.first?.token { cancelTurn(token: token) }
+            await interruption?.value
+        }
+        transport.stop()
+    }
 
     func continueThread(_ target: CodexTarget, prompt: String, model: String? = nil, effort: String? = nil) async throws
         -> AsyncThrowingStream<ChatStreamEvent, Error> {
@@ -469,6 +487,10 @@ actor CodexAppServerClient {
             "sandboxPolicy": mode.turnSandbox,
         ]
         params["effort"] = effort
+        if desktop {
+            // Desktop owns model, approvals, sandbox and working directory.
+            params = ["threadId": target.id, "input": [["type": "text", "text": prompt]]]
+        }
         startingThread = target.id
         defer {
             startingThread = nil
@@ -476,7 +498,15 @@ actor CodexAppServerClient {
             earlyRequests.removeAll()
             for line in buffered { receive(line) }
         }
-        let data = try await request(method: "turn/start", params: params)
+        // Even if Stop races submission, collect the assigned ID before
+        // interrupting. Cancelling the RPC waiter would orphan the turn.
+        let data: Data
+        if desktop {
+            let submission = Task { try await self.request(method: "turn/start", params: params) }
+            data = try await submission.value
+        } else {
+            data = try await request(method: "turn/start", params: params)
+        }
         guard let turn = try CodexJSON.object(data)["turn"] as? [String: Any],
               let id = turn["id"] as? String, !id.isEmpty else {
             throw CodexDiagnostics.failure("Missing turn ID. Check Codex before retrying.")
@@ -584,8 +614,9 @@ actor CodexAppServerClient {
             let active = turns[turnID] else { return }
         active.continuation.finish(throwing: CancellationError())
         removeTurn(turnID)
-        Task { try? await interrupt(
-            threadID: active.threadID, turnID: turnID) }
+        interruption = Task {
+            try? await interrupt(threadID: active.threadID, turnID: turnID)
+        }
     }
 
     // Each workspace client owns one turn. Never fall back to turn/start
@@ -598,6 +629,13 @@ actor CodexAppServerClient {
             "input": [["type": "text", "text": text]]
         ])
         guard try CodexJSON.object(data)["turnId"] as? String == id else { throw CodexTarget.unavailable }
+    }
+
+    func interruptDesktop() async throws {
+        guard desktop, turns.count == 1, let (id, active) = turns.first else { throw CodexTarget.unavailable }
+        try await interrupt(threadID: active.threadID, turnID: id)
+        removeTurn(id)
+        active.continuation.finish(throwing: CancellationError())
     }
 
     private func interrupt(threadID: String, turnID: String) async throws {

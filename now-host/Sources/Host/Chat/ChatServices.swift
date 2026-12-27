@@ -78,6 +78,15 @@ final class ChatWireService: ObservableObject {
     @Published private(set) var handoff: CodexLibrary?
     let reader: CodexAppServerClient
     private let permissions: UserDefaults?
+    private static let desktopKey = "Chat.CodexLiveDesktop"
+    @Published private(set) var liveDesktop: String?
+
+    func setLiveDesktop(_ id: String?, for key: GuestKey) {
+        guard approvedMachine == key.machine.slug else { return }
+        liveDesktop = id
+        permissions?.set(id, forKey: Self.desktopKey)
+    }
+
     private static let permissionKey = "Chat.CodexApprovedMachine"
     @Published private(set) var approvedMachine: String?
     @Published private(set) var pendingAccess: GuestKey?
@@ -162,6 +171,8 @@ final class ChatWireService: ObservableObject {
     func revoke() {
         if let approvedMachine { ChatRecovery(defaults: permissions, machine: approvedMachine).select(nil) }
         pendingAccess = nil
+        liveDesktop = nil
+        permissions?.removeObject(forKey: Self.desktopKey)
         approvedMachine = nil
         permissions?.removeObject(forKey: Self.permissionKey)
         detachLibrary()
@@ -235,6 +246,7 @@ final class ChatWireService: ObservableObject {
         }) { [weak self] status in
             self?.subscriber(route)?.1.send(.chatStatus(status))
         }
+        review.desktopID = liveDesktop
         let task = Task { @MainActor [self] in
             var ok = false
             var notSubmitted = false
@@ -511,6 +523,7 @@ final class ChatWireService: ObservableObject {
         self.reader = reader
         self.permissions = permissions
         approvedMachine = permissions?.string(forKey: Self.permissionKey)
+        liveDesktop = permissions?.string(forKey: Self.desktopKey)
         self.harness = harness
         self.skills = harness.skills
         self.providers = providers

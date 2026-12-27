@@ -50,8 +50,8 @@ struct CodexController: Decodable, Sendable {
         let purpose = session == nil ? "remote_control_client_enrollment" : "remote_control_client_websocket"
         let path = Self.path + (session == nil ? "/refresh/finish" : "")
         guard c["purpose"] as? String == purpose, c["audience"] as? String == purpose,
-              c["target_origin"] as? String == "https://chatgpt.com", c["target_path"] as? String == path,
-              c["client_id"] as? String == client_id, c["account_user_id"] as? String == user,
+              c[session == nil ? "target_origin" : "targetOrigin"] as? String == "https://chatgpt.com", c[session == nil ? "target_path" : "targetPath"] as? String == path,
+              c[session == nil ? "client_id" : "clientId"] as? String == client_id, c[session == nil ? "account_user_id" : "accountUserId"] as? String == user,
               let nonce = c["nonce"] as? String, nonce.utf8.count >= 43,
               nonce.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { throw Fault.challenge }
         var fields: [String: Any] = ["accountUserId": user, "clientId": client_id, "audience": purpose,
@@ -60,9 +60,9 @@ struct CodexController: Decodable, Sendable {
             let digest = Self.digest(Data(session.token.utf8))
             guard c["type"] as? String == "device_key_challenge",
                   c["scopes"] as? [String] == Self.scope,
-                  c["token_expires_at"] as? Int == session.expiry, Double(session.expiry) > Date().timeIntervalSince1970,
-                  c["token_sha256_base64url"] as? String == digest,
-                  let id = c["session_id"] as? String, !id.isEmpty else { throw Fault.challenge }
+                  c["tokenExpiresAt"] as? Int == session.expiry, Double(session.expiry) > Date().timeIntervalSince1970,
+                  c["tokenSha256Base64url"] as? String == digest,
+                  let id = c["sessionId"] as? String, !id.isEmpty else { throw Fault.challenge }
             fields["type"] = "remoteControlClientConnection"
             fields["sessionId"] = id
             fields["tokenExpiresAt"] = session.expiry

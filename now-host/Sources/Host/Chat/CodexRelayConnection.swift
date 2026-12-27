@@ -154,3 +154,10 @@ extension URLSessionWebSocketTask {
         }
     }
 }
+
+extension CodexAppServerClient {
+    func checkDesktop() async throws {
+        let data = try await request(method: "thread/loaded/list", params: ["limit": 1])
+        guard try CodexJSON.object(data)["data"] is [String] else { throw CodexController.Fault.relay }
+    }
+}

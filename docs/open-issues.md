@@ -9,7 +9,15 @@ search:
 
 ## Codex prompt ownership (2026-12-27)
 
-**Broken for Desktop-owned turns.** Queue submission preserves the thread
+**Experimental live control.** A paired controller passed a read-only
+Desktop RPC over the native relay. PowerPC Mac OS 9.1 in QEMU exercised
+streaming, steer, a permission reply, a numbered answer and Stop against
+a scripted host. These are separate checks. Full guest-to-Desktop
+verification and physical hardware remain open. The host still requires
+the external enrollment probe, a single paired environment at setup and
+Keychain access. Existing guest grants default to queue mode.
+
+**Queue-only limitation.** Queue submission preserves the thread
 but gives the reader no reply channel for approvals or model questions.
 The live waiting flags can also be absent on a separate reader. The
 thread creator does not determine who currently owns its turns.

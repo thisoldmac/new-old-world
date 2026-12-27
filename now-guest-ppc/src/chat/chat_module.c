@@ -888,7 +888,8 @@ static void rebuild_provider_popup(void)
 
 static Boolean desktop_owned(void)
 {
-    if (in_codex() && g_streaming && *g_follow_up) return !strcmp(g_follow_up, "queue");
+    /* A live Desktop turn can steer while Desktop still owns settings. */
+    if (in_codex() && g_streaming && !strcmp(g_follow_up, "queue")) return true;
     return in_codex() && g_model_sel >= 0 && g_model_sel < g_model_count
         && g_models[g_model_sel].desktop;
 }
@@ -4888,7 +4889,7 @@ static void chat_status_text(char *out, long cap)
     }
     if (in_codex()) {
         snprintf(out, (size_t)cap, "%s", reading_only() ? "Read only"
-                 : desktop_owned() ? "Desktop controls this thread and handles its prompts."
+                 : desktop_owned() ? "Desktop sets the model and permissions."
                  : g_codex_mode == 2 ? "Bypass: full host and network access"
                  : g_codex_mode == 1 ? "Codex reviews requests" : "Ask before escalation");
         return;
