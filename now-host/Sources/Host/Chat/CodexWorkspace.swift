@@ -57,15 +57,11 @@ enum CodexWorkspace {
             await client.stopServer()
             try await validateDesktopAttachment(reader: reader, target: target, review: review)
             if let desktop = review.desktopID {
-                let remote: CodexAppServerClient
-                do {
-                    let connection = try await CodexRelayConnection.connect(reader: reader, expected: desktop)
-                    remote = CodexAppServerClient(transport: CodexRelayTransport(connection),
-                                                  projectsEnabled: true, review: review, desktop: true)
-                } catch {
-                    let fault = (error as? CodexController.Fault) ?? .relay
-                    throw CodexNotSubmitted(reason: fault.rawValue)
+                guard let session = review.desktopSession, session.host == desktop, session.connected else {
+                    throw CodexNotSubmitted(reason: "Not sent. Reconnect Desktop in Connections on the host.")
                 }
+                let remote = CodexAppServerClient(transport: session.transport(), projectsEnabled: true,
+                                                  review: review, desktop: true)
                 return try await openDesktop(remote, target: target, prompt: input.prompt, review: review)
             }
             let events = await reader.ownerStream(target, prompt: input.prompt, review: review)
@@ -106,7 +102,7 @@ enum CodexWorkspace {
 extension CodexAppServerClient {
     func attachDesktop(_ target: CodexTarget) async throws {
         // Subscribe through the existing writer without changing its settings.
-        let data = try await request(method: "thread/resume", params: ["threadId": target.id])
+        let data = try await request(method: "thread/resume", params: ["threadId": target.id, "excludeTurns": true])
         guard let thread = try CodexJSON.object(data)["thread"] as? [String: Any],
               thread["id"] as? String == target.id, target.matchesDirectory(thread["cwd"] as? String),
               let status = thread["status"] as? [String: Any], status["type"] as? String == "idle"

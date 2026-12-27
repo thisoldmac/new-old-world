@@ -92,6 +92,7 @@ final class CodexReview {
     // The library grant covers the writer handoff only. A parked turn
     // keeps its original grant, even if the same machine reconnects.
     var desktopID: String?
+    var desktopSession: CodexRelaySession?
     var canAttachToDesktop: Bool { !stopped && hasLibraryGrant() }
 
     func ask(_ detail: String, source: CodexRequestID? = nil) async -> Bool {

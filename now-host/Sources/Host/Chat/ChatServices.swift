@@ -81,10 +81,51 @@ final class ChatWireService: ObservableObject {
     private static let desktopKey = "Chat.CodexLiveDesktop"
     @Published private(set) var liveDesktop: String?
 
-    func setLiveDesktop(_ id: String?, for key: GuestKey) {
-        guard approvedMachine == key.machine.slug else { return }
-        liveDesktop = id
-        permissions?.set(id, forKey: Self.desktopKey)
+    @Published private(set) var desktopSession: CodexRelaySession?
+    @Published private(set) var desktopStatus: String?
+    @Published private(set) var checkingDesktop = false
+    private var desktopAttempt = UUID()
+
+    func checkDesktop(for key: GuestKey) async {
+        guard approvedMachine == key.machine.slug, !checkingDesktop, desktopSession == nil else { return }
+        let attempt = UUID()
+        desktopAttempt = attempt
+        checkingDesktop = true
+        desktopStatus = nil
+        defer { if desktopAttempt == attempt { checkingDesktop = false } }
+        do {
+            let connection = try await CodexRelayConnection.connect(reader: reader, expected: liveDesktop)
+            let session = CodexRelaySession(connection) { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.desktopAttempt == attempt, self.desktopSession != nil else { return }
+                    self.desktopSession = nil
+                    self.desktopStatus = "Connection closed. Reconnect to Desktop."
+                }
+            }
+            let client = CodexAppServerClient(transport: session.transport(), projectsEnabled: true)
+            defer { Task { await client.stopServer() } }
+            try await client.checkDesktop()
+            guard desktopAttempt == attempt, session.connected else { session.close(); return }
+            desktopSession = session
+        } catch {
+            if desktopAttempt == attempt {
+                desktopStatus = ((error as? CodexController.Fault) ?? .relay).rawValue
+            }
+        }
+    }
+
+    func setLiveDesktop(_ enabled: Bool, for key: GuestKey) {
+        guard approvedMachine == key.machine.slug, !checkingDesktop else { return }
+        if enabled {
+            guard let session = desktopSession, session.connected else { return }
+            liveDesktop = session.host
+        } else {
+            desktopAttempt = UUID()
+            desktopSession = nil
+            desktopStatus = nil
+            liveDesktop = nil
+        }
+        permissions?.set(liveDesktop, forKey: Self.desktopKey)
     }
 
     private static let permissionKey = "Chat.CodexApprovedMachine"
@@ -171,6 +212,10 @@ final class ChatWireService: ObservableObject {
     func revoke() {
         if let approvedMachine { ChatRecovery(defaults: permissions, machine: approvedMachine).select(nil) }
         pendingAccess = nil
+        desktopAttempt = UUID()
+        checkingDesktop = false
+        desktopStatus = nil
+        desktopSession = nil
         liveDesktop = nil
         permissions?.removeObject(forKey: Self.desktopKey)
         approvedMachine = nil
@@ -247,6 +292,7 @@ final class ChatWireService: ObservableObject {
             self?.subscriber(route)?.1.send(.chatStatus(status))
         }
         review.desktopID = liveDesktop
+        review.desktopSession = desktopSession
         let task = Task { @MainActor [self] in
             var ok = false
             var notSubmitted = false

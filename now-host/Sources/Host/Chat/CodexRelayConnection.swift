@@ -8,13 +8,40 @@ private final class RelayOrigin: NSObject, URLSessionTaskDelegate {
     }
 }
 
-struct CodexRelayConnection: Sendable {
+protocol CodexRelayChannel: Sendable {
+    var client: String { get }
+    var host: String { get }
+    var name: String { get }
+    func sendFrame(_ text: String) async throws
+    func readFrame() async throws -> Data
+    func ping() async throws
+    func close()
+}
+
+struct CodexRelayConnection: CodexRelayChannel {
     typealias Fault = CodexController.Fault
     let session: URLSession
     let socket: URLSessionWebSocketTask
     let client: String
     let host: String
     let name: String
+
+    func readFrame() async throws -> Data { try await socket.readFrame() }
+    func sendFrame(_ text: String) async throws { try await socket.send(.string(text)) }
+
+    func ping() async throws {
+        try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+            socket.sendPing { error in
+                if let error { reply.resume(throwing: error) }
+                else { reply.resume() }
+            }
+        }
+    }
+
+    func close() {
+        socket.cancel(with: .normalClosure, reason: nil)
+        session.invalidateAndCancel()
+    }
 
     static func connect(reader: CodexAppServerClient, expected: String?) async throws -> Self {
         let device = try CodexController.load()
@@ -106,9 +133,13 @@ private struct ControllerAPI {
               let c = start["device_key_challenge"] as? Object,
               let challenge = c["challenge_token"] as? String, !challenge.isEmpty else { throw Fault.challenge }
         let message = try device.payload(c, user: user)
+        let signature = try device.sign(message)
+        // Keychain approval can outlast the challenge. Never send a stale proof.
+        guard let expiry = c["challenge_expires_at"] as? Int,
+              Double(expiry) > Date().timeIntervalSince1970 else { throw Fault.challenge }
         let proof = ["algorithm": device.identity.algorithm, "key_id": device.identity.key_id,
                      "challenge_token": challenge, "signed_payload_base64": message.base64EncodedString(),
-                     "signature_der_base64": try device.sign(message)]
+                     "signature_der_base64": signature]
         let finish = try await call("/refresh/finish", body: ["client_id": device.client_id, "device_key_proof": proof])
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

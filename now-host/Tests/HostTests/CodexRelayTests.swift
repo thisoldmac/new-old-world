@@ -12,7 +12,9 @@ final class CodexRelayTests: XCTestCase {
         defer { Task { await reader.stopServer() } }
         do {
             let connection = try await CodexRelayConnection.connect(reader: reader, expected: nil)
-            let client = CodexAppServerClient(transport: CodexRelayTransport(connection), projectsEnabled: true)
+            let session = CodexRelaySession(connection)
+            defer { session.close() }
+            let client = CodexAppServerClient(transport: session.transport(), projectsEnabled: true)
             defer { Task { await client.stopServer() } }
             let reply = try await client.request(method: "thread/loaded/list", params: ["limit": 1])
             XCTAssertNotNil(try CodexJSON.object(reply)["data"] as? [String])
@@ -31,7 +33,9 @@ extension CodexRelayTests {
         defer { Task { await reader.stopServer() } }
         let connection = try await CodexRelayConnection.connect(reader: reader, expected: nil)
         let review = CodexReview(request: 1, hasLibraryGrant: { true }) { _ in }
-        let client = CodexAppServerClient(transport: CodexRelayTransport(connection),
+        let session = CodexRelaySession(connection)
+        defer { session.close() }
+        let client = CodexAppServerClient(transport: session.transport(),
                                           projectsEnabled: true, review: review, desktop: true)
         defer { Task { await client.stopServer() } }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -127,5 +131,75 @@ extension CodexRelayTests {
         let methods = messages.compactMap { $0["method"] as? String }.filter { $0.hasPrefix("turn/") }
         XCTAssertEqual(methods, ["turn/start", "turn/steer", "turn/interrupt"])
         XCTAssertEqual((messages.last?["params"] as? [String: String])?["turnId"], "current")
+    }
+}
+
+private final class LocalRelay: CodexRelayChannel, @unchecked Sendable {
+    let client = "client"
+    let host = "host"
+    let name = "Fixture"
+    let inbound = AsyncStream<Data>.makeStream()
+    let outbound = AsyncStream<String>.makeStream()
+
+    func sendFrame(_ text: String) async throws { outbound.continuation.yield(text) }
+    func readFrame() async throws -> Data {
+        for await frame in inbound.stream { return frame }
+        throw CancellationError()
+    }
+    func ping() async throws {}
+    func close() {
+        inbound.continuation.finish()
+        outbound.continuation.finish()
+    }
+}
+
+extension CodexRelayTests {
+    func testProbeAndTwoTurnsReuseOneConnectionWithoutCrossTalk() async throws {
+        let channel = LocalRelay()
+        let session = CodexRelaySession(channel)
+        defer { session.close() }
+        var sent = channel.outbound.stream.makeAsyncIterator()
+        let probe = session.transport()
+        try probe.start(receive: { _ in }, terminated: {})
+        try probe.send(CodexJSON.data(["id": 1]))
+        probe.stop()
+        let first = session.transport()
+        let second = session.transport()
+        let received = AsyncStream<String>.makeStream()
+        let ended = AsyncStream<String>.makeStream()
+        try first.start(receive: { _ in received.continuation.yield("first") },
+                        terminated: { ended.continuation.yield("first") })
+        try second.start(receive: { _ in received.continuation.yield("second") },
+                         terminated: { ended.continuation.yield("second") })
+        try first.send(CodexJSON.data(["id": 1]))
+        try second.send(CodexJSON.data(["id": 1]))
+        var streams: [String] = []
+        for expected in ["client_message", "client_closed", "client_message", "client_message"] {
+            let frame = await sent.next()
+            let message = try CodexJSON.object(Data(try XCTUnwrap(frame).utf8))
+            XCTAssertEqual(message["type"] as? String, expected)
+            XCTAssertEqual(message["seq_id"] as? Int, expected == "client_closed" ? 2 : 1)
+            streams.append(try XCTUnwrap(message["stream_id"] as? String))
+        }
+        XCTAssertEqual(Set(streams).count, 3)
+        for id in [streams[0], streams[3], streams[2]] {
+            channel.inbound.continuation.yield(try CodexJSON.data([
+                "type": "server_message", "client_id": channel.client, "env_id": channel.host,
+                "stream_id": id, "seq_id": 1, "message": ["id": 1]]))
+        }
+        var messages = received.stream.makeAsyncIterator()
+        let one = await messages.next()
+        let two = await messages.next()
+        XCTAssertEqual([one, two], ["second", "first"])
+        first.stop()
+        XCTAssertTrue(session.connected)
+        session.close()
+        var terminations = ended.stream.makeAsyncIterator()
+        let a = await terminations.next()
+        let b = await terminations.next()
+        XCTAssertEqual([a, b], ["first", "second"])
+        XCTAssertFalse(session.connected)
+        XCTAssertThrowsError(try second.send(Data()))
+        XCTAssertThrowsError(try session.transport().start(receive: { _ in }, terminated: {}))
     }
 }

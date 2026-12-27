@@ -49,7 +49,7 @@ actor CodexAppServerClient {
     }
 
     private let desktop: Bool
-    private var interruption: Task<Void, Never>?
+    private var interruption: Task<Void, Error>?
     private let projectsEnabled: Bool
     let mode: CodexMode
     private let review: CodexReview?
@@ -464,10 +464,7 @@ actor CodexAppServerClient {
     }
 
     func stopServer() async {
-        if desktop {
-            if let token = turns.values.first?.token { cancelTurn(token: token) }
-            await interruption?.value
-        }
+        if desktop { try? await interruptDesktop() }
         transport.stop()
     }
 
@@ -481,15 +478,15 @@ actor CodexAppServerClient {
                           tools: ChatToolSession?) async throws -> AsyncThrowingStream<ChatStreamEvent, Error> {
         try Task.checkCancellation()
         var params: [String: Any] = [
-            "threadId": target.id, "cwd": target.cwd,
-            "input": [["type": "text", "text": prompt]],
-            "approvalPolicy": mode.policy, "approvalsReviewer": mode.reviewer,
-            "sandboxPolicy": mode.turnSandbox,
+            "threadId": target.id, "input": [["type": "text", "text": prompt]]
         ]
-        params["effort"] = effort
-        if desktop {
-            // Desktop owns model, approvals, sandbox and working directory.
-            params = ["threadId": target.id, "input": [["type": "text", "text": prompt]]]
+        // Desktop owns the settings of a live thread.
+        if !desktop {
+            params["cwd"] = target.cwd
+            params["approvalPolicy"] = mode.policy
+            params["approvalsReviewer"] = mode.reviewer
+            params["sandboxPolicy"] = mode.turnSandbox
+            params["effort"] = effort
         }
         startingThread = target.id
         defer {
@@ -615,7 +612,7 @@ actor CodexAppServerClient {
         active.continuation.finish(throwing: CancellationError())
         removeTurn(turnID)
         interruption = Task {
-            try? await interrupt(threadID: active.threadID, turnID: turnID)
+            try await interrupt(threadID: active.threadID, turnID: turnID)
         }
     }
 
@@ -632,10 +629,11 @@ actor CodexAppServerClient {
     }
 
     func interruptDesktop() async throws {
-        guard desktop, turns.count == 1, let (id, active) = turns.first else { throw CodexTarget.unavailable }
-        try await interrupt(threadID: active.threadID, turnID: id)
-        removeTurn(id)
-        active.continuation.finish(throwing: CancellationError())
+        guard desktop else { throw CodexTarget.unavailable }
+        if let token = turns.values.first?.token { cancelTurn(token: token) }
+        // Stream termination and host cleanup can arrive in either order.
+        // Both wait on the same interrupt before the socket is closed.
+        try await interruption?.value
     }
 
     private func interrupt(threadID: String, turnID: String) async throws {

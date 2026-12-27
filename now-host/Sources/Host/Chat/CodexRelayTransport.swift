@@ -1,80 +1,150 @@
 import Foundation
 
-/// One socket per guest-started turn. A failed write has an unknown
-/// disposition, so the writer never reconnects or retries a command.
-final class CodexRelayTransport: CodexAppServerTransport, @unchecked Sendable {
-    private let connection: CodexRelayConnection
+/// Only a host action opens a socket. The readiness probe and each turn
+/// use independent streams, so starting a turn never calls the Keychain.
+final class CodexRelaySession: @unchecked Sendable {
+    private let connection: any CodexRelayChannel
     private let lock = NSLock()
-    private var writer: Task<Void, Never>?
-    private var reader: Task<Void, Never>?
-    private var termination: (@Sendable () -> Void)?
+    private var routes: [String: CodexRelayTransport] = [:]
     private var closed = false
-    private let queue = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(32))
+    private var tasks: [Task<Void, Never>] = []
+    private let ended: @Sendable () -> Void
+    private let outgoing = AsyncStream<[String]>.makeStream(bufferingPolicy: .bufferingOldest(32))
 
-    init(_ connection: CodexRelayConnection) { self.connection = connection }
+    var host: String { connection.host }
+    var name: String { connection.name }
+    var connected: Bool { lock.withLock { !closed } }
 
-    func start(receive: @escaping @Sendable (String) -> Void,
-               terminated: @escaping @Sendable () -> Void) throws {
-        try lock.withLock {
-            guard !closed, writer == nil else { throw CodexController.Fault.relay }
-            termination = terminated
-            let frames = CodexRelayFrames(client: connection.client, host: connection.host)
-            let socket = connection.socket
-            writer = Task { [weak self, stream = queue.stream] in
-                var outbound = frames
-                do {
-                    for await message in stream {
-                        try Task.checkCancellation()
-                        for frame in try outbound.send(message) { try await socket.send(.string(frame)) }
-                    }
-                    try await socket.send(.string(outbound.close()))
-                } catch {}
-                self?.finish()
-            }
-            reader = Task { [weak self] in
-                var inbound = frames
-                do {
-                    while !Task.isCancelled {
-                        let data = try await socket.readFrame()
-                        if let line = try inbound.receive(data) { receive(line) }
-                    }
-                } catch {}
-                self?.finish()
-            }
+    init(_ connection: any CodexRelayChannel, ended: @escaping @Sendable () -> Void = {}) {
+        self.connection = connection
+        self.ended = ended
+        let stream = outgoing.stream
+        lock.withLock {
+            tasks = [
+                Task { [weak self] in
+                    do {
+                        for await batch in stream {
+                            for frame in batch {
+                                try Task.checkCancellation()
+                                try await connection.sendFrame(frame)
+                            }
+                        }
+                    } catch { self?.close() }
+                },
+                Task { [weak self] in
+                    do {
+                        while !Task.isCancelled {
+                            let data = try await connection.readFrame()
+                            try self?.dispatch(data)
+                        }
+                    } catch { self?.close() }
+                },
+                Task { [weak self] in
+                    do {
+                        while !Task.isCancelled {
+                            try await Task.sleep(for: .seconds(30))
+                            try await connection.ping()
+                        }
+                    } catch { self?.close() }
+                }
+            ]
         }
     }
 
-    func send(_ data: Data) throws {
-        guard data.count <= CodexRPC.maxRecordBytes,
-              case .enqueued = queue.continuation.yield(data) else {
-            finish()
+    deinit { close() }
+
+    func transport() -> CodexRelayTransport {
+        CodexRelayTransport(session: self, client: connection.client, host: host)
+    }
+
+    fileprivate func attach(_ transport: CodexRelayTransport) throws {
+        try lock.withLock {
+            guard !closed else { throw CodexController.Fault.relay }
+            routes[transport.stream] = transport
+        }
+    }
+
+    fileprivate func detach(_ stream: String) {
+        _ = lock.withLock { routes.removeValue(forKey: stream) }
+    }
+
+    fileprivate func submit(_ batch: [String]) throws {
+        guard case .enqueued = outgoing.continuation.yield(batch) else {
             throw CodexController.Fault.relay
         }
     }
 
-    func stop() {
-        queue.continuation.finish()
-        if lock.withLock({ writer == nil }) { finish() }
-        else {
-            Task { [self] in
-                try? await Task.sleep(for: .seconds(2))
-                finish()
-            }
+    func dispatch(_ data: Data) throws {
+        let frame = try CodexJSON.object(data)
+        guard let id = frame["stream_id"] as? String,
+              let route = lock.withLock({ routes[id] }) else { return }
+        try route.accept(data)
+    }
+
+    func close() {
+        lock.lock()
+        guard !closed else { lock.unlock(); return }
+        closed = true
+        let active = routes.values
+        routes.removeAll()
+        let pending = tasks
+        tasks.removeAll()
+        lock.unlock()
+        outgoing.continuation.finish()
+        pending.forEach { $0.cancel() }
+        connection.close()
+        active.forEach { $0.stop() }
+        ended()
+    }
+}
+
+final class CodexRelayTransport: CodexAppServerTransport, @unchecked Sendable {
+    fileprivate let stream = UUID().uuidString.lowercased()
+    private weak var session: CodexRelaySession?
+    private let lock = NSLock()
+    private var codec: CodexRelayFrames
+    private var receive: (@Sendable (String) -> Void)?
+    private var terminated: (@Sendable () -> Void)?
+    private var stopped = false
+
+    fileprivate init(session: CodexRelaySession, client: String, host: String) {
+        self.session = session
+        codec = CodexRelayFrames(client: client, host: host, stream: stream)
+    }
+
+    func start(receive: @escaping @Sendable (String) -> Void,
+               terminated: @escaping @Sendable () -> Void) throws {
+        try lock.withLock {
+            guard !stopped, self.receive == nil, let session else { throw CodexController.Fault.relay }
+            try session.attach(self)
+            self.receive = receive
+            self.terminated = terminated
         }
     }
 
-    private func finish() {
-        let callback = lock.withLock { () -> (@Sendable () -> Void)? in
-            guard !closed else { return nil }
-            closed = true
-            writer?.cancel()
-            reader?.cancel()
-            defer { termination = nil }
-            return termination
+    fileprivate func accept(_ data: Data) throws {
+        try lock.withLock {
+            if !stopped, let message = try codec.receive(data) { receive?(message) }
         }
-        queue.continuation.finish()
-        connection.socket.cancel(with: .normalClosure, reason: nil)
-        connection.session.invalidateAndCancel()
+    }
+
+    func send(_ data: Data) throws {
+        try lock.withLock {
+            guard !stopped, receive != nil, let session else { throw CodexController.Fault.relay }
+            try session.submit(codec.send(data))
+        }
+    }
+
+    func stop() {
+        let callback = lock.withLock { () -> (@Sendable () -> Void)? in
+            guard !stopped else { return nil }
+            stopped = true
+            session?.detach(stream)
+            if receive != nil { try? session?.submit([codec.close()]) }
+            receive = nil
+            defer { terminated = nil }
+            return terminated
+        }
         callback?()
     }
 }

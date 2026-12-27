@@ -122,7 +122,10 @@ The short table is navigation, not a claim of parity. The [module reference](doc
 - **Live Desktop control** requires an enrolled NOW controller paired
   with one online Desktop. In Connections, select the approved guest,
   choose Check Desktop, confirm the computer name and choose Enable Live
-  Control. This applies to new turns in idle Desktop threads. Desktop
+  Control. macOS may ask for the controller key twice while connecting.
+  The host reuses that connection. After a disconnect or host restart,
+  choose Reconnect Desktop in Connections. A guest cannot trigger a new
+  login. Live control applies to new turns in idle Desktop threads. Desktop
   keeps its model and permissions. The guest can steer, stop and answer
   requests for the turn it starts. If a connection fails, check Desktop
   before retrying. NOW never resends a live turn through the queue.
