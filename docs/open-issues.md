@@ -23,10 +23,15 @@ the same request on the next turn. Desktop recorded two declines without
 exit codes and one completed command with exit code zero. Normal NOW
 turns inherit the Desktop thread settings.
 
-**Still unverified live.** The question arrived as message text without
-a structured answer request. The numbered Answer control, file changes
-and permission grants still need live verification. Physical hardware
-remains open.
+**Plan mode questions.** A thread-only switch to Plan mode was confirmed
+by reading back the disposable thread settings. In this Desktop session
+the model reported only asynchronous question tools. The guest displayed
+both choices and the model echoed the reply sent through Steer. NOW saw
+an assistant message and no `item/tool/requestUserInput` request. Plan
+mode alone did not exercise the numbered Answer control.
+
+**Still unverified live.** Structured answers, file changes and permission
+grants still need live verification. Physical hardware remains open.
 Enrollment still needs the external probe, a single paired environment at
 setup and Keychain access. Existing grants default to queue mode.
 
