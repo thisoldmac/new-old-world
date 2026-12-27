@@ -452,7 +452,7 @@ final class ChatModuleModel: ObservableObject {
                2026-08-18, and the reason a roster row carries its origin. */
             store: chatStore,
             runtimeRegistry: chatSessionRegistry,
-            permissions: .standard,
+            permissions: ProductIdentity.defaults,
             reader: CodexAppServerClient(projectsEnabled: true),
             toolchainPin: toolchainPin, projectCatalog: projectCatalog, mintLinkedProject: mintLinkedProject)
         service.requestAccess = CodexHandoffView.request
