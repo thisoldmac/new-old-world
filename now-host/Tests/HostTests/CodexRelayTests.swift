@@ -167,6 +167,13 @@ extension CodexRelayTests {
         let second = session.transport()
         let received = AsyncStream<String>.makeStream()
         let ended = AsyncStream<String>.makeStream()
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(3))
+            channel.close()
+            received.continuation.finish()
+            ended.continuation.finish()
+        }
+        defer { timeout.cancel() }
         try first.start(receive: { _ in received.continuation.yield("first") },
                         terminated: { ended.continuation.yield("first") })
         try second.start(receive: { _ in received.continuation.yield("second") },
@@ -201,5 +208,22 @@ extension CodexRelayTests {
         XCTAssertFalse(session.connected)
         XCTAssertThrowsError(try second.send(Data()))
         XCTAssertThrowsError(try session.transport().start(receive: { _ in }, terminated: {}))
+    }
+}
+
+extension CodexRelayTests {
+    func testBusyDesktopKeepsItsTurn() async throws {
+        let thread: [String: Any] = ["id": "t", "cwd": "/fixture", "status": ["type": "active"]]
+        let wire = ScriptedCodexTransport(responses: [
+            "thread/read": [["thread": thread]], "thread/resume": [["thread": thread]]])
+        let review = CodexReview(request: 1, hasLibraryGrant: { true }) { _ in }
+        let client = CodexAppServerClient(transport: wire, projectsEnabled: true, review: review, desktop: true)
+        do {
+            _ = try await CodexWorkspace.openDesktop(client, target: .init(id: "t", cwd: "/fixture"),
+                                                       prompt: "unsent", review: review)
+            XCTFail("A busy thread accepted a second turn")
+        } catch is CodexNotSubmitted {}
+        XCTAssertFalse(wire.snapshot().contains { ($0["method"] as? String)?.hasPrefix("turn/") == true })
+        XCTAssertTrue(wire.stopped)
     }
 }
