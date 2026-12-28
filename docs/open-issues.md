@@ -55,6 +55,19 @@ by another executable. Initial connection requires one paired environment
 and Keychain access.
 Existing grants default to queue mode.
 
+**Startup reconnect.** NOW tries the remembered Desktop once on launch
+when live control, a guest grant and a controller record are present.
+Queue mode and revocation disable this attempt. A failed attempt leaves
+Reconnect Desktop available. The signed host connected to QEMU with the
+grant removed. The enabled launch path still needs a signed live check.
+
+**Switching and transcript refresh.** A Mac OS 9.1 QEMU guest against
+delayed test replies accepted a selection during open and kept the last
+selection during history loading. Three revisions each arrived in two
+pages. Thirteen samples during refresh showed only complete revisions.
+This checks the guest with controlled timing. Long-running Desktop turns
+and physical Mac scrolling still need observation.
+
 **Idle Desktop status verified in QEMU.** After the signed host restarted,
 the PowerPC guest restored the thread and showed the reconnect instruction.
 Reconnecting in Connections changed the footer to live control. Switching

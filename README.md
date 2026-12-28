@@ -128,12 +128,15 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   Connections header. Existing controllers skip sign-in.
   Choose Check Desktop, confirm the computer name and choose Enable Live
   Control. macOS may ask for the controller key while connecting.
-  The host reuses that connection. After a disconnect or host restart,
-  choose Reconnect Desktop in Connections. The PowerPC guest updates the
-  thread footer automatically. You can leave a draft open while reconnecting.
+  NOW remembers the selected Desktop. If live control is enabled and the
+  guest still has access, NOW tries to reconnect once at launch. macOS may
+  ask for the controller key then. If Desktop is unavailable or the link
+  drops later, choose Reconnect Desktop in Connections. To stop automatic
+  reconnects, choose Use Queue for New Turns. The PowerPC guest updates
+  the thread footer automatically and keeps your draft open.
   A guest cannot trigger a new login. Live control applies to new turns
-  in idle Desktop threads. Desktop
-  keeps its model and permissions. The guest can steer and stop the turn
+  in idle Desktop threads. Desktop keeps its model and permissions.
+  The guest can steer and stop the turn
   it starts. When a Question appears, choose an option, type its number or
   enter a custom answer, then choose Answer. Skip leaves that question
   unanswered. NOW sends the answers together after the last question in
