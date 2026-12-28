@@ -120,9 +120,12 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   default queue uses Desktop's settings. Detach stops monitoring. Answer
   requests and cancel accepted queued work in Desktop.
 - **Live Desktop control** requires an enrolled NOW controller paired
-  with one online Desktop. In Connections, select the approved guest,
-  choose Check Desktop, confirm the computer name and choose Enable Live
-  Control. macOS may ask for the controller key twice while connecting.
+  with one online Desktop. Select the approved guest in Connections.
+  On first use, choose Set Up Desktop, sign in with the same Codex account
+  in the browser and enter the pairing code from Desktop on the host.
+  This requires a Secure Enclave. Existing controllers skip setup.
+  Choose Check Desktop, confirm the computer name and choose Enable Live
+  Control. macOS may ask for the controller key while connecting.
   The host reuses that connection. After a disconnect or host restart,
   choose Reconnect Desktop in Connections. A guest cannot trigger a new
   login. Live control applies to new turns in idle Desktop threads. Desktop
@@ -136,7 +139,7 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   File and permission approvals still have scripted coverage only.
   If a connection fails, check Desktop
   before retrying. NOW never resends a live turn through the queue.
-  Enrollment still requires the separate local setup probe. The live
+  The live
   path is experimental. Use only on a trusted LAN.
   Revoke library access in Connections.
 - Chat's separate workspace lane is a coding agent on the MODERN Mac. With it on — the default, reversible in

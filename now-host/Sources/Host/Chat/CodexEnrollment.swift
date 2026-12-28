@@ -2,15 +2,56 @@ import CryptoKit
 import Foundation
 import Security
 
+private func decodeBase64URL(_ input: String) -> Data? {
+    var value = input.replacingOccurrences(of: "-", with: "+")
+        .replacingOccurrences(of: "_", with: "/")
+    value += String(repeating: "=", count: (4 - value.count % 4) % 4)
+    guard let bytes = Data(base64Encoded: value),
+          bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "") == input else { return nil }
+    return bytes
+}
+
+enum CodexEnrollmentChallenge {
+    static let origin = "https://chatgpt.com"
+    static let path = CodexController.path + "/enroll/"
+
+    static func validate(_ response: [String: Any], user: String, now: TimeInterval) throws {
+        guard let client = response["client_id"] as? String, !client.isEmpty,
+              response["account_user_id"] as? String == user, !user.isEmpty,
+              let fields = response["device_key_challenge"] as? [String: Any],
+              fields["client_id"] as? String == client,
+              fields["account_user_id"] as? String == user,
+              fields["purpose"] as? String == "remote_control_client_enrollment",
+              fields["audience"] as? String == "remote_control_client_enrollment",
+              fields["target_origin"] as? String == Self.origin,
+              fields["target_path"] as? String == Self.path + "finish",
+              let expiry = fields["challenge_expires_at"] as? Double, expiry > now,
+              let nonce = fields["nonce"] as? String,
+              let bytes = decodeBase64URL(nonce), bytes.count >= 32,
+              ["challenge_token", "challenge_id"].allSatisfy({
+                  (fields[$0] as? String)?.isEmpty == false
+              }) else { throw CodexController.Fault.challenge }
+    }
+}
+
 extension ControllerAPI {
+    func startEnrollment() async throws -> Object {
+        let start = try await call("/enroll/start", body: [:])
+        guard let user = start["account_user_id"] as? String, users.contains(user) else { throw Fault.account }
+        try CodexEnrollmentChallenge.validate(start, user: user, now: Date().timeIntervalSince1970)
+        return start
+    }
+
     static func pairingCode(_ input: String) throws -> String {
         let code = input.filter { !$0.isWhitespace && $0 != "-" }.uppercased()
         guard code.range(of: "^[A-Z0-9]{8}$", options: .regularExpression) != nil else { throw Fault.code }
         return String(code.prefix(4)) + "-" + code.suffix(4)
     }
 
-    func pair(_ code: String) async throws {
-        let device = try CodexController.load()
+    func pair(_ code: String, in folder: URL = CodexController.directory) async throws {
+        let device = try CodexController.load(in: folder)
         _ = try await call("/pair", body: ["client_id": device.client_id,
                                            "manual_pairing_code": try Self.pairingCode(code)])
         _ = try await destination(nil, device: device)
@@ -45,22 +86,26 @@ extension ControllerAPI {
               Set(scopes) == [CodexAuthorization.scope] else { throw Fault.account }
     }
 
-    func enroll() async throws {
-        guard CodexController.record() == nil else { throw Fault.record }
-        let start = try await call("/enroll/start", body: [:])
+    func enroll(in folder: URL = CodexController.directory,
+                authorize: @Sendable (CodexAuthorization, String) async throws -> String = {
+                    try await CodexBrowserSignIn().start($0, account: $1)
+                },
+                create: @Sendable (Data) throws -> SecKey = ControllerAPI.createKey) async throws {
+        guard CodexController.record(in: folder) == nil else { throw Fault.record }
+        let start = try await startEnrollment()
         guard let user = start["account_user_id"] as? String, !user.isEmpty, users.contains(user),
               let id = start["client_id"] as? String, !id.isEmpty, id.utf8.count <= 160,
               id.utf8.allSatisfy({ (33...126).contains($0) }),
               let challenge = start["device_key_challenge"] as? Object,
               let token = challenge["challenge_token"] as? String, !token.isEmpty else { throw Fault.challenge }
         let flow = CodexAuthorization()
-        let code = try await CodexBrowserSignIn().start(flow, account: account)
+        let code = try await authorize(flow, account)
         let authorization = try await exchange(code, flow: flow)
         try Task.checkCancellation()
-        guard CodexController.record() == nil else { throw Fault.record }
+        guard CodexController.record(in: folder) == nil else { throw Fault.record }
         let keyID = "now-" + UUID().uuidString.lowercased()
         let tag = Data(keyID.utf8)
-        let key = try Self.createKey(tag)
+        let key = try create(tag)
         var saved = false
         defer {
             if !saved {
@@ -82,7 +127,7 @@ extension ControllerAPI {
             "device_identity": try CodexJSON.object(JSONEncoder().encode(device.identity)), "device_key_proof": proof])
         guard result["client_id"] as? String == id, result["account_user_id"] as? String == user,
               result["scopes"] as? [String] == CodexController.scope else { throw Fault.challenge }
-        do { try device.save() } catch { throw Fault.record }
+        do { try device.save(in: folder) } catch { throw Fault.record }
         saved = true
     }
 

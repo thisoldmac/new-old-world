@@ -35,8 +35,10 @@ change the thread's mode.
 **Still unverified live.** The separate blocking question RPC, file changes
 and permission grants still need live verification. Physical hardware
 remains open.
-Enrollment still needs the external probe, a single paired environment at
-setup and Keychain access. Existing grants default to queue mode.
+Connections now includes browser sign-in and pairing. First-time enrollment
+has local test coverage only. Live checks use the existing controller.
+Initial connection requires one paired environment and Keychain access.
+Existing grants default to queue mode.
 
 **Queue-only limitation.** Queue submission preserves the thread
 but gives the reader no reply channel for approvals or model questions.

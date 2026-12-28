@@ -116,7 +116,7 @@ final class ChatWireService: ObservableObject {
                 desktopStatus = code == nil ? nil : "Paired. Check Desktop to connect."
             } catch {
                 if attempt == desktopAttempt {
-                    desktopStatus = ((error as? CodexController.Fault) ?? .relay).rawValue
+                    desktopStatus = Task.isCancelled ? "Setup canceled." : ((error as? CodexController.Fault) ?? .relay).rawValue
                 }
             }
         }

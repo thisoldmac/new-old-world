@@ -27,18 +27,18 @@ struct CodexAuthorization: Sendable {
         return url.url!
     }
 
-    func code(_ request: String) -> String? {
+    func callbackResult(_ request: String) -> Result<String, Error>? {
         let lines = request.components(separatedBy: "\r\n")
         let headers = lines.dropFirst().prefix { !$0.isEmpty }.filter { $0.lowercased().hasPrefix("host:") }
         let parts = lines[0].split(separator: " ")
         guard headers.map({ $0.lowercased() }) == ["host: localhost:1457"],
               parts.count == 3, parts[0] == "GET", parts[1].hasPrefix("/auth/callback?"),
               let items = URLComponents(string: String(parts[1]))?.queryItems,
-              items.filter({ $0.name == "state" }) == [URLQueryItem(name: "state", value: state)],
-              !items.contains(where: { $0.name == "error" }) else { return nil }
+              items.filter({ $0.name == "state" }) == [URLQueryItem(name: "state", value: state)] else { return nil }
+        if items.contains(where: { $0.name == "error" }) { return .failure(CodexController.Fault.browser) }
         let codes = items.filter { $0.name == "code" }
         guard codes.count == 1, let value = codes.first?.value, !value.isEmpty else { return nil }
-        return value
+        return .success(value)
     }
 }
 
@@ -50,7 +50,8 @@ final class CodexBrowserSignIn {
     func start(_ flow: CodexAuthorization, account: String) async throws -> String {
         let options = NWParameters.tcp
         options.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 1457)
-        let listener = try NWListener(using: options)
+        let listener: NWListener
+        do { listener = try NWListener(using: options) } catch { throw CodexController.Fault.callback }
         let timer = Task {
             try await Task.sleep(for: .seconds(300))
             finish(.failure(CodexController.Fault.browser))
@@ -112,11 +113,11 @@ final class CodexBrowserSignIn {
                     return
                 }
                 self.clients.removeAll { $0 === client }
-                guard bytes.count <= 8192, request.contains("\r\n\r\n"), let code = flow.code(request)
+                guard bytes.count <= 8192, request.contains("\r\n\r\n"), let result = flow.callbackResult(request)
                 else { client.cancel(); return }
                 let response = "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nReturn to New Old World to finish setup."
                 client.send(content: Data(response.utf8), completion: .contentProcessed { _ in client.cancel() })
-                self.finish(.success(code))
+                self.finish(result)
             }
         }
     }
