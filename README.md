@@ -129,8 +129,10 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   Choose Check Desktop, confirm the computer name and choose Enable Live
   Control. macOS may ask for the controller key while connecting.
   The host reuses that connection. After a disconnect or host restart,
-  choose Reconnect Desktop in Connections. A guest cannot trigger a new
-  login. Live control applies to new turns in idle Desktop threads. Desktop
+  choose Reconnect Desktop in Connections. The PowerPC guest updates the
+  thread footer automatically. You can leave a draft open while reconnecting.
+  A guest cannot trigger a new login. Live control applies to new turns
+  in idle Desktop threads. Desktop
   keeps its model and permissions. The guest can steer and stop the turn
   it starts. When a Question appears, choose an option, type its number or
   enter a custom answer, then choose Answer. Skip leaves that question

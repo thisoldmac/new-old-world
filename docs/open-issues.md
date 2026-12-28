@@ -55,9 +55,12 @@ by another executable. Initial connection requires one paired environment
 and Keychain access.
 Existing grants default to queue mode.
 
-**Stale Desktop status.** After a successful host reconnect, the idle
-PowerPC guest can still show the reconnect instruction until its next
-roster refresh. Sending a turn succeeded and refreshed the footer.
+**Idle Desktop status verified in QEMU.** After the signed host restarted,
+the PowerPC guest restored the thread and showed the reconnect instruction.
+Reconnecting in Connections changed the footer to live control. Switching
+to queue mode and revoking access also updated the footer. The draft
+remained unsent and the transcript stayed unchanged through all three
+updates. Older guests still need a roster refresh.
 
 **Queue-only limitation.** Queue submission preserves the thread
 but gives the reader no reply channel for approvals or model questions.
