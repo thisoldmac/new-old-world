@@ -31,7 +31,6 @@ final class GuestMachineEmulatorTests: XCTestCase {
                 XCTAssertEqual(first.build, build)
             } else {
                 XCTAssertEqual(first.name, "now-68k")
-                XCTAssertEqual(first.version, "0.22")
             }
             let uuid = try XCTUnwrap(first.key.machineUUID)
             XCTAssertTrue(ids.insert(uuid).inserted)

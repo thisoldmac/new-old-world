@@ -31,6 +31,8 @@ struct ConnectionsModuleView: View {
     @State private var adding = false
     @State private var connectedBeforeAdding: Set<String> = []
     @State private var pendingRemoval: ConnectionRow?
+    @State private var recovery: (key: GuestKey, saved: GuestRegistry.Record)?
+    @State private var recoveryFailed = false
     @State private var renamingRow: ConnectionRow?
     /// The machine whose settings download is open. Its port, not the
     /// host's default, is what the generated prefs and the page will say.
@@ -80,6 +82,19 @@ struct ConnectionsModuleView: View {
                     onboarding.start(
                         wirePort: row.listenPort ?? settings.listenPort)
                 }
+        }
+        .alert("Use saved profile?", isPresented: Binding(
+            get: { recovery != nil }, set: { if !$0 { recovery = nil } }
+        ), presenting: recovery) { choice in
+            Button("Use Profile") {
+                recoveryFailed = !listener.restoreProfile(choice.saved, onto: choice.key)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { choice in
+            Text("Replace the current profile for \(choice.key.machine.slug) with \(choice.saved.displayName ?? choice.saved.lastName) (\(choice.saved.id.slug)). This Mac keeps its new UUID and port. The old binding is removed. The guest will disconnect and need fresh Codex approval.")
+        }
+        .alert("The connection or profile changed. Choose the profile again.", isPresented: $recoveryFailed) {
+            Button("OK") {}
         }
         .alert(removalTitle, isPresented: removalIsPresented) {
             Button("Remove", role: .destructive, action: confirmRemoval)
@@ -331,6 +346,17 @@ struct ConnectionsModuleView: View {
     @ViewBuilder
     private func connectionMenu(for row: ConnectionRow) -> some View {
         Button("Rename…") { beginRenaming(row) }
+        if let key = row.key, key.machineUUID != nil, !model.snapshot.known.isEmpty {
+            Menu("Use Saved Profile") {
+                ForEach(model.snapshot.known) { candidate in
+                    if let saved = listener.registry.known.first(where: { $0.key == candidate.registryKey }) {
+                        Button("\(candidate.displayName) (\(candidate.machineID))…") {
+                            recovery = (key, saved)
+                        }
+                    }
+                }
+            }
+        }
         /* Settings for THIS machine, on the port THIS machine dials — the
            download is the only thing that can actually move a guest onto a
            new port, so it has to be reachable per machine rather than only
@@ -373,6 +399,9 @@ struct ConnectionsModuleView: View {
 
     private var removalMessage: String {
         guard let row = pendingRemoval else { return "" }
+        if row.machineUUID != nil {
+            return "Removes the profile for \(row.name) and its Codex access. The guest keeps its UUID and gets a new profile on reconnect."
+        }
         if row.isConnected {
             return "Disconnects \(row.name) and discards its machine ID. "
                 + "Reconnecting issues a new temporary ID. "
@@ -653,7 +682,10 @@ private struct ConnectionCard: View {
                           help: "Machine id assigned by the host. "
                               + "Independent of the display name.")
                 }
-                if !row.idIsAnchored {
+                if row.key?.temporary == true {
+                    Badge(text: "Temporary ID", tint: .orange,
+                          help: "Check NOW Machine ID in the guest’s Preferences folder.")
+                } else if !row.idIsAnchored {
                     Badge(text: "Id is a guess", tint: .orange,
                           help: "Connected from a shared address "
                               + "(loopback). Machine id is not reliable "
@@ -719,8 +751,14 @@ private struct ConnectionCard: View {
                    machines, that phrase means the Mac the app is running
                    on, which is the one machine this label cannot mean. */
                 FieldLabel("Machine id", help:
-                    "Persistent identifier. Stable across reconnections.")
+                    "Short address for this machine.")
                 Copyable(row.machineID)
+            }
+            if let uuid = row.machineUUID {
+                GridRow {
+                    FieldLabel("Machine UUID", help: "Saved in NOW Machine ID in the guest’s Preferences folder.")
+                    Copyable(uuid.uuidString.lowercased())
+                }
             }
             if let session = row.liveSessionID {
                 GridRow {

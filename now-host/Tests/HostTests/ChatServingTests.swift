@@ -1441,6 +1441,28 @@ final class ChatServingTests: XCTestCase {
         XCTAssertEqual(record.intendedHome, .guest)
     }
 
+    func testPersistentGuestGrantIsSeparateFromItsAliasAndProfileRecovery() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        installChat(script: [], permissions: defaults)
+        let machine = try XCTUnwrap(GuestID("mac"))
+        let fresh = GuestKey(machine: machine, session: UUID(), machineUUID: UUID())
+        let temporary = GuestKey(machine: machine, session: UUID(), temporary: true)
+        chatService.allowLibrary(temporary)
+        XCTAssertNil(chatService.approvedMachine)
+        chatService.allowLibrary(fresh)
+        XCTAssertEqual(chatService.approvedMachine, fresh.storageID)
+        XCTAssertNotEqual(chatService.approvedMachine, machine.slug)
+        defaults.set("codex", forKey: "Chat.navigator.mac")
+        let draft = ChatRecovery(defaults: defaults, machine: "mac").anchor("codex/example")
+        chatService.restoreProfile(from: "mac", to: fresh.storageID)
+        XCTAssertEqual(ChatRecovery(defaults: defaults, machine: fresh.storageID).anchor("codex/example"), draft)
+        XCTAssertNil(chatService.approvedMachine)
+        XCTAssertNil(defaults.string(forKey: "Chat.CodexApprovedMachine"))
+        XCTAssertEqual(defaults.string(forKey: "Chat.navigator." + fresh.storageID), "codex")
+    }
+
     func testIdleDesktopRouteChangesFollowOnlyTheOptedInGrant() async throws {
         try await checkDesktopChanges(watch: true)
     }

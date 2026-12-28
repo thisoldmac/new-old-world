@@ -294,8 +294,24 @@ final class ChatWireService: ObservableObject {
         ChatRecovery(defaults: permissions, machine: key.storageID)
     }
 
-    func revoke() {
-        if let approvedMachine { ChatRecovery(defaults: permissions, machine: approvedMachine).select(nil) }
+    func restoreProfile(from source: String, to destination: String) {
+        if approvedMachine == source || approvedMachine == destination { revoke(keepSelection: true) }
+        guard let permissions else { return }
+        ChatRecovery(defaults: permissions, machine: destination)
+            .inheritDraftAnchors(from: ChatRecovery(defaults: permissions, machine: source))
+        for (prefix, suffix) in [("Chat.navigator.", ""), ("Chat.navigator.", ".width"),
+                                 ("Chat.navigator.", ".hidden"), ("Chat.expanded.", ""),
+                                 ("Chat.resume.", ".now"), ("Chat.resume.", ".codex")] {
+            let old = prefix + source + suffix
+            if let value = permissions.object(forKey: old) {
+                permissions.set(value, forKey: prefix + destination + suffix)
+                permissions.removeObject(forKey: old)
+            }
+        }
+    }
+
+    func revoke(keepSelection: Bool = false) {
+        if !keepSelection, let approvedMachine { ChatRecovery(defaults: permissions, machine: approvedMachine).select(nil) }
         pendingAccess = nil
         cancelSetup()
         setupTask = nil

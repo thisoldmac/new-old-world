@@ -157,6 +157,10 @@ struct ConnectionRow: Identifiable, Equatable, Sendable {
     /// Exact durable registry record, only for remembered rows. A machine id
     /// is human-editable and therefore cannot safely identify a deletion.
     let registryKey: GuestRegistry.Record.Key?
+    var machineUUID: UUID? {
+        if case .persistent(let uuid) = registryKey { return uuid }
+        return key?.machineUUID
+    }
     /// What an agent naming this row's MACHINE id would be told.
     let byMachineID: ConnectionAddressing
     /// What an agent holding this row's SESSION id would be told — the live
@@ -312,8 +316,6 @@ struct ConnectionsSnapshot: Equatable, Sendable {
                 operatingSystem: nil,
                 agentAccess: nil,
                 idIsAutoAssigned: record.autoAssigned,
-                /* The registry anchors on the address; where the address
-                   cannot tell machines apart, neither can the record. */
                 idIsAnchored: record.machineUUID != nil || GuestAddress(text: record.address)
                     .distinguishesMachines,
                 key: nil,
@@ -448,7 +450,7 @@ final class ConnectionsModel: ObservableObject {
         self.disconnect = disconnect
             ?? { [listener] key in listener.removeGuest(key) }
         self.forget = forget
-            ?? { [listener] key in listener.registry.forget(key) }
+            ?? { [listener] key in listener.forgetProfile(key) }
         /* This used to sink `$guests` and `$state` and hop a turn through
            the main queue, because `@Published` fires in `willSet` and a sink
            reading the listener back synchronously saw the OUTGOING value.

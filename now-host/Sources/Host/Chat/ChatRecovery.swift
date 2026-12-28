@@ -28,8 +28,16 @@ struct ChatRecovery {
     func selectNow(_ id: ChatID) { defaults?.set(id.rawValue, forKey: key + ".now") }
     var savedNow: ChatID? { defaults?.string(forKey: key + ".now").flatMap(ChatID.init(rawValue:)) }
 
+    // Already-saved guest drafts carry the original profile's anchor.
+    private var anchorKey: String { defaults?.string(forKey: key + ".anchor") ?? key }
+
+    func inheritDraftAnchors(from source: ChatRecovery) {
+        defaults?.set(source.anchorKey, forKey: key + ".anchor")
+        source.defaults?.removeObject(forKey: source.key + ".anchor")
+    }
+
     func anchor(_ identity: String) -> String {
-        SHA256.hash(data: Data((key + "/" + identity).utf8)).prefix(16)
+        SHA256.hash(data: Data((anchorKey + "/" + identity).utf8)).prefix(16)
             .map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -49,6 +49,8 @@ final class GuestRegistry {
 
         var machineUUID: UUID? = nil
 
+        var storageID: String { machineUUID.map(GuestKey.identityString) ?? id.slug }
+
         var key: Key {
             if let machineUUID { return .persistent(machineUUID) }
             return .legacy(address: address, fingerprint: fingerprint,
@@ -176,7 +178,21 @@ final class GuestRegistry {
         return record
     }
 
-    /// Names a machine. The one operation that makes an id durable.
+    /// Only an explicit owner choice can replace a saved profile's binding.
+    /// Retain the new dial's endpoint and UUID, and the saved machine's names.
+    func restoreProfile(_ saved: Record, onto current: Record) -> Bool {
+        guard current.machineUUID != nil, current.key != saved.key,
+              let source = records.firstIndex(of: saved),
+              let destination = records.firstIndex(of: current) else { return false }
+        records[destination].id = saved.id
+        records[destination].displayName = saved.displayName
+        records[destination].autoAssigned = saved.autoAssigned
+        records.remove(at: source)
+        save()
+        return true
+    }
+
+    /// Change the public selector without changing a persistent UUID.
     @discardableResult
     func rename(_ current: GuestID, to proposed: String)
         -> Result<GuestID, RenameFailure> {

@@ -561,7 +561,7 @@ final class GuestListener: ObservableObject {
             let previous = registry.known.first { $0.machineUUID == uuid }
             if previous?.address != address.text || previous?.fingerprint != print
                 || (anchor != nil && previous?.listenPort != listenPort) {
-                chatService.revoke()
+                chatService.revoke(keepSelection: true)
                 note("Machine moved. Approve Codex access again in Connections.")
             }
         }
@@ -664,6 +664,24 @@ final class GuestListener: ObservableObject {
         return outcome
     }
 
+    /// Revalidate the session and saved profile after the confirmation sheet.
+    /// Disconnect so an in-flight command can never change its addressee.
+    func restoreProfile(_ saved: GuestRegistry.Record, onto key: GuestKey) -> Bool {
+        guard let live = sessions[key], let current = machineBySession[key],
+              !machineBySession.values.contains(where: { $0.key == saved.key }),
+              registry.restoreProfile(saved, onto: current) else { return false }
+        chatService?.restoreProfile(from: saved.storageID, to: current.storageID)
+        live.close(sending: Bye(code: .shuttingDown, reason: "Reconnect to use the restored profile"))
+        return true
+    }
+
+    func forgetProfile(_ key: GuestRegistry.Record.Key) -> Bool {
+        guard let record = registry.known.first(where: { $0.key == key }),
+              registry.forget(key) else { return false }
+        if chatService?.approvedMachine == record.storageID { chatService?.revoke() }
+        return true
+    }
+
     /// Closes one exact live session and removes its durable registry entry.
     /// A guest configured to reconnect may immediately return; this is a
     /// remove operation, not an implicit deny-list.
@@ -671,7 +689,7 @@ final class GuestListener: ObservableObject {
     func removeGuest(_ key: GuestKey) -> Bool {
         guard let live = sessions[key] else { return false }
         if let record = machineBySession[key] {
-            _ = registry.forget(record.key)
+            _ = forgetProfile(record.key)
         }
         note("Removed \(machineBySession[key]?.lastName ?? live.guestName)",
              session: key)

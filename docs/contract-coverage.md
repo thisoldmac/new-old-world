@@ -73,14 +73,10 @@ this file says what a **guest** serves, that one says what a **host
 face** can ask for, gap by gap. Neither restates the other's tables.
 
 
-> **Guest identity and addressing changed nothing here (2026-07-28).**
-> Guests are now addressed by a host-assigned machine id mapped to the
-> host-observed peer address, and the agent projections that carry a guest
-> name it. All of it is host-side: the address arrives on the
-> socket and the display name is already in `hello`. No message, no verb
-> and no probe moved. The row that WOULD move is a guest-minted stable id
-> in `hello`, which is deliberately not implemented — see
-> docs/open-issues.md.
+> **Persistent machine identity (2026-12-28).** Both guests advertise a
+> saved machineUUID or request one in hello. Only a host offer requires a
+> machine.saved receipt. The host records a new binding after disk readback.
+> The public machine selector and per-connection session ID remain distinct.
 >
 > That feature was also **unreachable over its own socket from 2026-07-28
 > until 2026-07-29**: the local protocol's strict allowlist decoder had
@@ -177,6 +173,7 @@ What each guest does when the host sends it. ✅ served · ❌ not served.
 
 | Message | PPC | 68K | Note |
 |---|:--:|:--:|---|
+| `machine.saved` | ✅ | ✅ | Both QEMU guests confirmed host-issued UUIDs and redialled with the saved values. A receipt without a UUID means persistence failed. Older hosts receive no receipt. |
 | `hello`, `bye`, `pong`, `refuse`, `error` | ✅ | ✅ | the handshake and keepalive floor. What each guest SENDS in `hello` now differs — see the notes above |
 | `command.request` | ✅ | ✅ | verb sets differ — see below |
 | `census.request` | ✅ | ✅ | both answer, probe by probe — the subsets differ, see below |
@@ -1389,7 +1386,7 @@ moved; the hash is the receipt, not the point.
 
 <!-- derived-doc v1
 sources: now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c contract/asyncapi.yaml now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c
-sources-sha1: add036a9bf809107e5612668d19f8a835933364d
+sources-sha1: e8f7f6e3669f941050ce00ec19b54fa6fdc414e0
 derive ppc-inbound-types sha256=2d58090bc32692c9250d1cbdeed39c3fb26cda8f4eea1b619d1b4f90338993ec lines=64 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
@@ -1721,4 +1718,5 @@ rederived: 2026-12-27T16:55:22-0500 ebf4562a sources
 rederived: 2026-12-27T20:40:39-0500 7aa3e148 sources
 rederived: 2026-12-27T23:36:25-0500 8c908407 sources, ppc-inbound-types 63->64
 rederived: 2026-12-27T23:40:42-0500 92ff529c sources
+rederived: 2026-12-28T00:33:37-0500 ac902b65 sources
 -->

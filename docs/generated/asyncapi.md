@@ -22,6 +22,7 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 
 | Operation | Direction | Channel | Messages |
 |---|---|---|---|
+| `guestConfirmsMachineIdentity` | `receive` | `control` | `machineSaved` |
 | `hostPublishesUpdates` | `send` | `control` | `updateOffer` |
 | `guestRequestsUpdate` | `send` | `control` | `updateRequest`, `updateResult` |
 | `hostExecutesLine` | `receive` | `control` | `execRequest`, `execCancel`, `execInput` |
@@ -62,6 +63,7 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 
 | Registry ID | Wire name | Payload schema |
 |---|---|---|
+| `machineSaved` | `machine.saved` | `MachineSaved` |
 | `hello` | `hello` | `Hello` |
 | `refuse` | `refuse` | `Refuse` |
 | `ping` | `ping` | `Ping` |

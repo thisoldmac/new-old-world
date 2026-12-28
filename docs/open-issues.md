@@ -7,6 +7,22 @@ search:
 
 # Open issues
 
+## Machine identity (2026-12-28)
+
+PowerPC and 68K guests in QEMU enrolled with distinct UUIDs and preserved
+them on reconnect. The signed host recognized both after relaunch. The
+68K guest kept its UUID and alias through app replacement, a listener
+port change and a cold boot. The host refused concurrent claims in a
+loopback test.
+Registry tests cover address changes, display names, application changes,
+profile reload and recovery. Legacy profiles require explicit selection.
+
+**Limitations.** The file is a public identifier. A copied disk used at a
+different time on an indistinguishable endpoint can look like the original.
+Remove the ID from clones before booting them on the same network. A disk
+wipe requires recovery. Hardware persistence, switching physical network
+adapters and the profile confirmation UI still need hands-on verification.
+
 ## Codex prompt ownership (2026-12-27)
 
 **Experimental live control.** A PowerPC Mac OS 9.1 guest in QEMU used
@@ -26243,17 +26259,9 @@ Open, from this slice:
   for the wrong machine — addressing is checked before any of them — but
   a caller reading one of those results alone still has to remember what
   it asked about.
-- **The real fix is still a guest-minted id in `hello`.** A stable id the
-  MACHINE knows would survive a DHCP change without a rename and would
-  tell two emulated guests apart. It is a contract change and both
-  guests, deliberately not half-implemented here. The candidates and
-  their failure modes — boot volume creation date (a cloned disk yields
-  two machines with one id), a self-assigned id in the guest's own
-  preferences (PPC preferences key off the BINARY'S name, so a side build
-  mints a new one), PRAM (wiped every power cycle on the 180c), the
-  Ethernet address (it belongs to a SCSI-Ethernet dongle that moves) —
-  are recorded in `GuestRegistry`'s header so the next attempt starts
-  where this one stopped.
+- **Persistent UUIDs supersede address matching on updated guests.** See
+  the machine identity check above for current limits. Legacy peers still
+  use address, fingerprint and loopback port.
 - **The address is not on the agent surface, on purpose.** The host
   observes it and uses it internally; the companion is told the id, the
   session id and the display name, and nothing about where anything is.

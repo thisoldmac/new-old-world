@@ -88,11 +88,12 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   bootstrap control. Its credential is distinct from the MCP bearer token; the
   bundled CLI can read the private API credential itself, while third-party
   clients currently need an explicitly supplied key.
-- Each remembered machine can be given its own listening port, which is how
-  the host tells two emulated Macs apart when they all reach it from the same
-  loopback address. Assigning one opens the socket but does not repoint a
-  running guest — download that machine's settings to move it. Tested; not yet
-  exercised with two emulated guests, and never on metal.
+- Updated PowerPC and 68K guests keep a UUID in **System Folder →
+  Preferences → NOW Machine ID** across app reinstalls and IP changes.
+  In Connections, use **Use Saved Profile** on a connected guest to restore
+  an older profile. A disk clone copies the UUID. Before connecting a clone,
+  remove that file from the clone with NOW closed. Legacy guests still use
+  address matching and may need separate ports. Tested in QEMU.
 - The macOS app can be signed as part of release assembly, but classic in-app
   updates are unsigned. They verify SHA-256 and require fork-preserving
   transfer. A Full Access agent can request application installation and
