@@ -47,8 +47,17 @@ remains open.
 authorization and created a new controller from Connections in an isolated
 profile. Initial enrollment accepts a missing or null identity hash before
 key creation. Refresh still requires the enrolled identity hash.
-Initial connection requires one paired environment and Keychain access.
+Pairing and a live QEMU turn succeeded. A rebuild with a different code
+hash and the same Apple Development identity reconnected with the same
+key and completed a second guest turn. Neither connection stalled for
+Keychain approval. This exercise did not test migration of a key created
+by another executable. Initial connection requires one paired environment
+and Keychain access.
 Existing grants default to queue mode.
+
+**Stale Desktop status.** After a successful host reconnect, the idle
+PowerPC guest can still show the reconnect instruction until its next
+roster refresh. Sending a turn succeeded and refreshed the footer.
 
 **Queue-only limitation.** Queue submission preserves the thread
 but gives the reader no reply channel for approvals or model questions.
