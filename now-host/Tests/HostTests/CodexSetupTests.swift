@@ -3,6 +3,17 @@ import XCTest
 @testable import Host
 
 final class CodexSetupTests: XCTestCase {
+    func testControllerRecordsFollowTheHostProfile() {
+        let base = ProductIdentity.basePreferencesSuite
+        let normal = CodexController.directory(for: base)
+        let isolated = CodexController.directory(for: base + ".qa")
+        XCTAssertEqual(normal.lastPathComponent, "New Old World")
+        XCTAssertNotEqual(normal, isolated)
+        XCTAssertNotEqual(isolated, CodexController.directory(for: base + ".other"))
+        XCTAssertEqual(isolated.deletingLastPathComponent().path, normal.path)
+        XCTAssertEqual(CodexController.directory(for: base + "./../test").deletingLastPathComponent().path, normal.path)
+    }
+
     func testLocalBrowserReturnBindsStateHostAndPath() throws {
         let flow = CodexAuthorization()
         let items = try XCTUnwrap(URLComponents(url: flow.url(account: "test"), resolvingAgainstBaseURL: false)?.queryItems)

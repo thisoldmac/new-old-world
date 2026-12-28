@@ -27,8 +27,17 @@ struct CodexController: Codable, Sendable {
     static let path = "/backend-api/codex/remote/control/client"
     static let scope = ["remote_control_controller_websocket"]
 
-    static let directory = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/New Old World")
+    static let directory = directory(for: ProductIdentity.preferencesSuite)
+
+    static func directory(for suite: String) -> URL {
+        let base = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/New Old World")
+        guard suite != ProductIdentity.basePreferencesSuite else { return base }
+        // A test host must never inherit the regular host's controller.
+        // Keep arbitrary suite suffixes out of filesystem paths.
+        return base.appendingPathComponent("Controllers-" + digest(Data(suite.utf8)), isDirectory: true)
+    }
+
     static func record(in folder: URL = directory) -> URL? {
         ["Remote Control.json", "Remote Control Probe.json"].map { folder.appendingPathComponent($0) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
