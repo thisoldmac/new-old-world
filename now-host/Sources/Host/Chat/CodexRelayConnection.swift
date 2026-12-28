@@ -126,10 +126,19 @@ struct ControllerAPI {
         return try CodexJSON.object(data)
     }
 
-    func destination(_ expected: String?, device: CodexController) async throws -> (id: String, name: String) {
+    func environments(_ device: CodexController) async throws -> [Object] {
         guard let client = device.client_id.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
               let items = try await call("s/" + client + "/environments?limit=100")["items"] as? [Object]
         else { throw Fault.pairing }
+        return items
+    }
+
+    func hasPairing() async throws -> Bool {
+        try await !environments(CodexController.load()).isEmpty
+    }
+
+    func destination(_ expected: String?, device: CodexController) async throws -> (id: String, name: String) {
+        let items = try await environments(device)
         let matches = items.filter { expected == nil || $0["env_id"] as? String == expected }
         guard matches.count == 1, let item = matches.first, let id = item["env_id"] as? String,
               !id.isEmpty else { throw Fault.pairing }

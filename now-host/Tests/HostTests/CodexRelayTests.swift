@@ -4,6 +4,18 @@ import XCTest
 
 @MainActor
 final class CodexRelayTests: XCTestCase {
+    func testPairedEnvironmentWithoutSigning() async throws {
+        guard ProcessInfo.processInfo.environment["NOW_TEST_PAIRING_STATUS"] == "1" else {
+            throw XCTSkip("Requires an enrolled controller")
+        }
+        let reader = CodexAppServerClient(projectsEnabled: true)
+        defer { Task { await reader.stopServer() } }
+        let api = try await ControllerAPI.authorized(reader)
+        defer { api.network.invalidateAndCancel() }
+        let paired = try await api.hasPairing()
+        XCTAssertTrue(paired, "No paired computers")
+    }
+
     func testPairedDesktopReadOnly() async throws {
         guard ProcessInfo.processInfo.environment["NOW_TEST_PAIRED_READ"] == "1" else {
             throw XCTSkip("Requires a paired Desktop")

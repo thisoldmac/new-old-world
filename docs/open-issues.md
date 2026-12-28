@@ -42,8 +42,11 @@ change the thread's mode.
 **Still unverified live.** The separate blocking question RPC, file changes
 and permission grants still need live verification. Physical hardware
 remains open.
-Connections now includes browser sign-in and pairing. First-time enrollment
-has local test coverage only. Live checks use the existing controller.
+
+**Signed onboarding.** An Apple Development build completed browser
+authorization and created a new controller from Connections in an isolated
+profile. Initial enrollment accepts a missing or null identity hash before
+key creation. Refresh still requires the enrolled identity hash.
 Initial connection requires one paired environment and Keychain access.
 Existing grants default to queue mode.
 

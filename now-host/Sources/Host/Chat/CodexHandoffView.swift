@@ -4,6 +4,8 @@ struct CodexHandoffView: View {
     @ObservedObject var service: ChatWireService
     let listener: GuestListener
     let key: GuestKey
+    let name: String
+    @State private var presented = false
     @State private var showCode = false
     @State private var code = ""
     @State private var settingUp = false
@@ -24,75 +26,126 @@ struct CodexHandoffView: View {
         alert.beginSheetModal(for: window) { complete($0 == .alertSecondButtonReturn) }
     }
 
+    private var approved: Bool { service.approvedMachine == key.machine.slug }
+    private var pairing: Bool { service.needsPairing || showCode }
+
+    private var action: String {
+        if !approved { return "Connect to Codex…" }
+        if service.desktopSession != nil { return "Codex Desktop…" }
+        if !service.enrolled { return "Set Up Desktop…" }
+        if service.needsPairing { return "Pair Desktop…" }
+        if service.liveDesktop != nil { return "Reconnect Desktop…" }
+        return "Codex Desktop…"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Codex library").font(.headline)
-            if service.approvedMachine == key.machine.slug {
-                Text("Remembered for \(key.machine.slug) · All projects and threads")
-                Text("Desktop keeps its model and permissions.")
-                if let session = service.desktopSession {
-                    Text("Connected to " + session.name)
-                    if service.liveDesktop == nil {
-                        Text("Let \(key.machine.slug) steer, stop and answer requests for turns it starts.")
-                        Button("Enable Live Control") { service.setLiveDesktop(true, for: key) }
-                    } else {
-                        Text("Live control is on for new Desktop turns.")
+        if approved {
+            Button(action) { presented = true }
+                .sheet(isPresented: $presented, onDismiss: {
+                    code = ""
+                    showCode = false
+                    settingUp = false
+                }) {
+                    desktopSheet.task { await service.inspectPairing(for: key) }
+                }
+        } else if service.handoff != nil {
+            Text("Codex in use on another Mac")
+        } else if service.pendingAccess != nil {
+            Text("Waiting for host approval")
+        } else {
+            Button(action) {
+                if listener.isConnected(key) { service.requestLibrary(key, name: name) }
+            }
+        }
+    }
+
+    private var desktopSheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Codex Desktop").font(.title2.bold())
+            Text("\(name) (\(key.machine.slug)) can access all Codex projects and threads.")
+                .foregroundStyle(.secondary)
+            Divider()
+            if service.checkingDesktop {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(service.desktopStatus ?? "Connecting to Desktop…")
+                    if settingUp {
+                        Button("Cancel Setup") { service.cancelSetup() }
+                    }
+                }
+            } else if let session = service.desktopSession {
+                Text("Connected to " + session.name).font(.headline)
+                if service.liveDesktop == nil {
+                    Text("Let \(name) steer, stop and answer requests for turns it starts. Desktop keeps its model and permissions.")
+                    Button("Enable Live Control") { service.setLiveDesktop(true, for: key) }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Text("Live control is on for new Desktop turns.")
+                }
+            } else {
+                if let status = service.desktopStatus { Text(status) }
+                if !service.enrolled {
+                    Text("Sign in to Codex").font(.headline)
+                    Text("Use your Codex account in the browser. NOW will create a controller key on this Mac. Then pair with Desktop.")
+                    Button("Sign In…") {
+                        settingUp = true
+                        service.setupDesktop(for: key)
+                    }.buttonStyle(.borderedProminent)
+                } else if pairing {
+                    Text("Pair with Desktop").font(.headline)
+                    Text("Get an eight-character pairing code from Codex Desktop on the computer you want to control.")
+                    HStack {
+                        SecureField("Pairing code", text: $code)
+                            .onSubmit { pair() }
+                        Button("Pair") { pair() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled((try? ControllerAPI.pairingCode(code)) == nil)
+                        if !service.needsPairing {
+                            Button("Back") { showCode = false; code = "" }
+                        }
                     }
                 } else {
-                    if let status = service.desktopStatus { Text(status) }
                     Text(service.liveDesktop == nil
-                         ? "Desktop messages will queue until you enable live control."
-                         : "Reconnect on the host before starting a Desktop turn.")
-                    if settingUp && service.checkingDesktop {
-                        Button("Cancel Setup") { service.cancelSetup() }
-                    } else if !service.enrolled {
-                        Text("Sign in with your Codex account in the browser. NOW will create a controller key on this Mac.")
-                        Button("Set Up Desktop…") {
-                            settingUp = true
-                            service.setupDesktop(for: key)
+                         ? "Messages will queue until you enable live control."
+                         : "Reconnect before starting a Desktop turn.")
+                    Text("macOS may ask to use the NOW controller key.").foregroundStyle(.secondary)
+                    HStack {
+                        Button(service.liveDesktop == nil ? "Check Desktop" : "Reconnect Desktop") {
+                            settingUp = false
+                            Task { await service.checkDesktop(for: key) }
+                        }.buttonStyle(.borderedProminent)
+                        if service.liveDesktop == nil {
+                            Button("Enter Pairing Code…") { showCode = true }
                         }
-                    } else if showCode || service.needsPairing {
-                        Text("Enter the pairing code from Codex Desktop.")
-                        HStack {
-                            SecureField("Pairing code", text: $code).frame(maxWidth: 150)
-                            Button("Pair") {
-                                settingUp = true
-                                service.setupDesktop(for: key, code: code)
-                                code = ""
-                                showCode = false
-                            }.disabled((try? ControllerAPI.pairingCode(code)) == nil)
-                            if !service.needsPairing {
-                                Button("Cancel") { showCode = false; code = "" }
-                            }
-                        }
-                    } else {
-                        Text("macOS may ask to use the NOW controller key while connecting.").foregroundStyle(.secondary)
-                        HStack {
-                            Button(service.checkingDesktop ? "Connecting…" :
-                                   service.liveDesktop == nil ? "Check Desktop" : "Reconnect Desktop") {
-                                settingUp = false
-                                Task { await service.checkDesktop(for: key) }
-                            }
-                            if service.liveDesktop == nil {
-                                Button("Enter Pairing Code…") { showCode = true }
-                            }
-                        }.disabled(service.checkingDesktop)
                     }
                 }
-                if service.liveDesktop != nil {
-                    Button("Use Queue for New Turns") { service.setLiveDesktop(false, for: key) }
-                        .disabled(service.checkingDesktop)
-                }
-                Button("Revoke Codex Access") { code = ""; showCode = false; service.revoke() }
-            } else if service.handoff != nil {
-                Text("Another Mac has access to Codex.")
-            } else if service.pendingAccess != nil {
-                Text("Waiting for host approval")
-            } else {
-                Button("Connect to Codex…") {
-                    if listener.isConnected(key) { service.requestLibrary(key, name: "this Mac") }
-                }
             }
-        }.onChange(of: key) { _ in code = ""; showCode = false }
+            if service.liveDesktop != nil {
+                Button("Use Queue for New Turns") { service.setLiveDesktop(false, for: key) }
+                    .disabled(service.checkingDesktop)
+            }
+            Divider()
+            HStack {
+                Button("Revoke Codex Access", role: .destructive) {
+                    service.revoke()
+                    presented = false
+                }
+                Spacer()
+                Button("Done") { presented = false }.keyboardShortcut(.cancelAction)
+                    .disabled(service.checkingDesktop)
+            }
+        }
+        .padding(24)
+        .frame(width: 460, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .interactiveDismissDisabled(service.checkingDesktop)
+    }
+
+    private func pair() {
+        guard (try? ControllerAPI.pairingCode(code)) != nil, !service.checkingDesktop else { return }
+        settingUp = true
+        service.setupDesktop(for: key, code: code)
+        code = ""
+        showCode = false
     }
 }

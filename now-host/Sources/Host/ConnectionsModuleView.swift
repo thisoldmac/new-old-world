@@ -184,12 +184,6 @@ struct ConnectionsModuleView: View {
                         }
                         .contextMenu { connectionMenu(for: row) }
                         GuestUpdateSection(row: row, model: model)
-                        if let session = row.liveSessionID,
-                           let guest = listener.guest(session: session),
-                           let service = listener.chatService {
-                            CodexHandoffView(service: service, listener: listener, key: guest.key)
-                                .id(session)
-                        }
                     } else {
                         addInstructions
                     }
@@ -234,6 +228,11 @@ struct ConnectionsModuleView: View {
                 }
             }
             Spacer(minLength: 8)
+            if let row = selectedRow, let session = row.liveSessionID,
+               let guest = listener.guest(session: session), let service = listener.chatService {
+                CodexHandoffView(service: service, listener: listener, key: guest.key, name: row.displayName)
+                    .id(session)
+            }
         }
         .padding(.horizontal, 28)
         .padding(.top, 24)

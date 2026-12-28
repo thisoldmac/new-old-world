@@ -90,6 +90,30 @@ final class ChatWireService: ObservableObject {
     @Published private(set) var needsPairing = false
     private var setupTask: Task<Void, Never>?
 
+    // Opening the host sheet may check the pairing list, never sign a
+    // controller challenge. A user can quit between enrollment and pairing.
+    func inspectPairing(for key: GuestKey) async {
+        guard approvedMachine == key.machine.slug, enrolled, !needsPairing,
+              desktopSession == nil, liveDesktop == nil, !checkingDesktop else { return }
+        let attempt = UUID()
+        desktopAttempt = attempt
+        checkingDesktop = true
+        desktopStatus = "Checking paired computers…"
+        defer { if desktopAttempt == attempt { checkingDesktop = false } }
+        do {
+            let api = try await ControllerAPI.authorized(reader)
+            defer { api.network.invalidateAndCancel() }
+            let paired = try await api.hasPairing()
+            guard desktopAttempt == attempt else { return }
+            needsPairing = !paired
+            desktopStatus = nil
+        } catch {
+            if desktopAttempt == attempt {
+                desktopStatus = Task.isCancelled ? nil : ((error as? CodexController.Fault) ?? .relay).rawValue
+            }
+        }
+    }
+
     func setupDesktop(for key: GuestKey, code: String? = nil) {
         guard approvedMachine == key.machine.slug, !checkingDesktop, desktopSession == nil,
               enrolled == (code != nil) else { return }

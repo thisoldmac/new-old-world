@@ -121,9 +121,11 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   requests and cancel accepted queued work in Desktop.
 - **Live Desktop control** requires an enrolled NOW controller paired
   with one online Desktop. Select the approved guest in Connections.
-  On first use, choose Set Up Desktop, sign in with the same Codex account
-  in the browser and enter the pairing code from Desktop on the host.
-  This requires a Secure Enclave. Existing controllers skip setup.
+  In the header, choose Set Up Desktop and then Sign In. Use the same
+  Codex account in the browser. Enter the eight-character code from
+  Codex Desktop in NOW and choose Pair. This requires a Secure Enclave.
+  To continue after a break, open Codex Desktop or Pair Desktop in the
+  Connections header. Existing controllers skip sign-in.
   Choose Check Desktop, confirm the computer name and choose Enable Live
   Control. macOS may ask for the controller key while connecting.
   The host reuses that connection. After a disconnect or host restart,
@@ -139,9 +141,9 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   File and permission approvals still have scripted coverage only.
   If a connection fails, check Desktop
   before retrying. NOW never resends a live turn through the queue.
-  The live
-  path is experimental. Use only on a trusted LAN.
-  Revoke library access in Connections.
+  The live path is experimental. Use only on a trusted LAN.
+  To revoke access, open the Desktop sheet in Connections and choose
+  Revoke Codex Access.
 - Chat's separate workspace lane is a coding agent on the MODERN Mac. With it on — the default, reversible in
   Settings > Chat — a turn typed at the classic machine's Chat page runs a
   Claude runtime with its own file and command tools inside New Old World's own
