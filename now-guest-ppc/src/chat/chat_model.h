@@ -233,6 +233,7 @@ int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n);
 int chat_paragraph_start(const ChatTranscript *t, int row);
 int chat_paragraph_end(const ChatTranscript *t, int row);
 void chat_transcript_reset(ChatTranscript *t);
+void chat_transcript_copy(ChatTranscript *to, const ChatTranscript *from);
 /* Lines visible now, the open tail included while answering. */
 int chat_transcript_count(const ChatTranscript *t);
 const char *chat_transcript_line(const ChatTranscript *t, int index);

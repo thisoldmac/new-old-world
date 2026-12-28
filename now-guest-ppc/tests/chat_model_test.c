@@ -953,8 +953,22 @@ static void desktop_mode(void)
     assert(!chat_parse_desktop_mode("{\"desktopMode\":true}"));
 }
 
+static void stream_after_refresh(void)
+{
+    static ChatTranscript displayed, replacement;
+    chat_transcript_reset(&replacement);
+    chat_transcript_add(&replacement, kChatLineModel, "", "History");
+    chat_transcript_copy(&displayed, &replacement);
+    chat_transcript_begin_answer(&displayed);
+    chat_transcript_feed(&displayed, "Live");
+    chat_transcript_end_answer(&displayed);
+    assert(displayed.count == 2 && !strcmp(displayed.lines[1], "Live"));
+    assert(replacement.count == 1);
+}
+
 int main(void)
 {
+    stream_after_refresh();
     desktop_mode();
     test_provider_error();
     test_timeline();

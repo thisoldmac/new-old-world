@@ -181,8 +181,7 @@ static int g_mode_sel;                /* index into kChatModes */
 /* History paging: how many rows of the open chat have been taken from
    its newest end, and whether older ones remain. */
 static ChatHistoryWindow g_history;
-/* One saved viewport, independent of the number of reviewed commands.
-   The transcript feed's context still points to the same g_transcript. */
+/* One saved viewport, shared by detail views and background refresh. */
 static const char *g_view;
 static char g_view_query[81];
 static ChatTranscript g_back_transcript;
@@ -199,6 +198,7 @@ static char g_revision[37], g_anchor[37], g_turn_state[16];
 static ChatDrafts g_drafts;
 static Boolean g_drafts_loaded, g_dirty;
 static int g_opening = -1;
+static char g_next_chat[kChatRefMax + 1];
 static char g_search;
 /* Only text survives a disconnect. Recovery is explicit so no stale
    thread, destination or authority can follow the draft to a new host. */
@@ -1133,6 +1133,16 @@ static void ask_models(void);
 static void run_queue(void);
 static void open_chat(int row);
 static void opened_chat(int row);
+static void open_visible_chat(int row);
+
+/* A paged roster can reorder between a click and the next free ask. */
+static int pending_chat_row(void)
+{
+    int i;
+    for (i = 0; i < g_chat_count; ++i)
+        if (!strcmp(g_chats[i].ref, g_next_chat)) return i;
+    return -1;
+}
 static void choose_project(void);
 static void begin_now_chat(void);
 static Boolean g_resetting;
@@ -1206,6 +1216,18 @@ static void ask_when_free(void)
         submit_reply();
         return;
     }
+    if (*g_next_chat && g_chats_state != kChatListLoading && g_opening < 0
+        && !g_submitting && !g_history_loading) {
+        int row = pending_chat_row();
+        g_next_chat[0] = 0;
+        if (row >= 0) open_chat(row);
+        else {
+            chat_sessions_view_select(g_chat_sel);
+            strcpy(g_status, "Thread no longer listed.");
+            inval_status();
+        }
+        return;
+    }
     if (now_wire_chat_turn_active()) {
         /* Rejoining clears the previous thread's settings. The model
            catalog uses the ask slot, independent of the live stream. */
@@ -1273,8 +1295,10 @@ static void ask_when_free(void)
         (long)(TickCount() - g_refresh_at) >= 0) {
         char err[96];
         g_refresh_at = TickCount() + 300;
-        if (!now_wire_chat_snapshot(0, g_revision, err, sizeof err))
+        if (!now_wire_chat_snapshot(0, g_revision, err, sizeof err)) {
+            memset(&g_back_history, 0, sizeof g_back_history);
             g_probe = g_history_loading = true;
+        }
     }
 }
 
@@ -1323,6 +1347,47 @@ static void ask_history(void)
     }
 }
 
+/* Probes run only in the conversation, so the detail view's back buffer
+   is free. Keep the displayed revision usable until every page is ready. */
+static void receive_refresh(const char *reply, int n, Boolean more)
+{
+    char err[96], revision[37];
+    int room = kChatMaxLines - g_back_history.taken;
+    g_probe = false;
+    if (!g_follow.following || g_view || g_search || g_streaming || g_history.newer
+        || *g_next_chat || has_selection()) return;
+    if (g_refresh_failed || n < 0) inval_status();
+    g_refresh_failed = n < 0;
+    if (!g_back_history.taken && now_json_find_bool(reply, "unchanged", 0)) {
+        bind_snapshot(reply);
+        return;
+    }
+    if (n <= 0) return;
+    if (!g_back_history.taken) chat_transcript_reset(&g_back_transcript);
+    if (room > n) room = n;
+    chat_history_merge(&g_back_history, &g_back_transcript, g_history_rows + n - room,
+                       room, more || room < n);
+    if (more && chat_history_prefetch(&g_back_transcript)) {
+        if (!now_json_find_string(reply, "revision", revision, sizeof revision)
+            || !*revision || strspn(revision, "0123456789abcdefABCDEF-") != strlen(revision)
+            || now_wire_chat_snapshot(g_back_history.taken, revision, err, sizeof err)) {
+            g_refresh_failed = true;
+            inval_status();
+        } else g_probe = g_history_loading = true;
+        return;
+    }
+    bind_snapshot(reply);
+    reset_page();
+    chat_transcript_copy(&g_transcript, &g_back_transcript);
+    g_history = g_back_history;
+    g_refresh_at = TickCount() + 300;
+    g_top = max_top();
+    g_shown_lines = chat_transcript_count(&g_transcript);
+    sync_scrollbar();
+    sync_workbench_controls();
+    inval(&g_r.transcript);
+}
+
 /* Anchor the actual wrapped line, not just its source paragraph. When
    the page starts in a continued paragraph, measure from its end. */
 static void receive_history(const char *reply)
@@ -1337,18 +1402,8 @@ static void receive_history(const char *reply)
 
     g_history_loading = false;
     if (g_probe) {
-        g_probe = false;
-        if (!g_follow.following || g_view || g_search || g_streaming || g_history.newer) return;
-        if (g_refresh_failed) inval_status();
-        g_refresh_failed = n < 0;
-        if (now_json_find_bool(reply, "unchanged", 0)) {
-            bind_snapshot(reply);
-            return;
-        }
-        if (n <= 0) return;
-        reset_history();
-        first = g_prefetch = true;
-        joined = forward = false;
+        receive_refresh(reply, n, more);
+        return;
     }
     if (first && !g_view && n >= 0) {
         bind_snapshot(reply);
@@ -1888,6 +1943,11 @@ static void chat_note(int kind, const char *reply)
             }
             if (g_chat_sel >= 0 && !in_codex())
                 chat_editor_bind(g_chats[g_chat_sel].ref);
+            if (*g_next_chat) {
+                g_resume = false;
+                chat_sessions_view_select(pending_chat_row());
+                break;
+            }
             if (g_resume) {
                 g_resume = false;
                 for (i = 0; i < g_chat_count; ++i)
@@ -1931,7 +1991,7 @@ static void chat_note(int kind, const char *reply)
         /* The host mints a cheap projectless destination. Opening it
            selects a workspace only. thread/start waits for the first send. */
         if (codex_sidebar() && !in_codex() && g_project_count && g_projects[0].draft[0]
-            && !g_search && !*g_query && !*g_folder_ref && g_opening < 0
+            && !g_search && !*g_query && !*g_folder_ref && !*g_next_chat && g_opening < 0
             && !now_wire_chat_ask_pending()) choose_project();
         sync_workbench_controls();
         break;
@@ -2420,7 +2480,7 @@ static void send_or_queue(void)
         composer_controls();
         invalidate_conversation();
     }
-    if (g_opening >= 0 || g_history_loading || g_want_history || g_submitting
+    if (*g_next_chat || g_opening >= 0 || g_history_loading || g_want_history || g_submitting
         || reading_only() || g_history.newer) {
         SysBeep(1);
         return;
@@ -2662,7 +2722,7 @@ static OSErr chat_create(WindowRef owner, const Rect *body)
     g_scroll_action_upp = NewControlActionUPP(scroll_action);
     g_scroll = now_control_new(owner, &g_r.scrollbar, text, false, 0, 0, 0,
                           scrollBarProc, 0);
-    (void)chat_sessions_view_create(owner, &g_r.sidebar, open_chat);
+    (void)chat_sessions_view_create(owner, &g_r.sidebar, open_visible_chat);
     {
         Rect view;
         Rect dest;
@@ -3555,6 +3615,19 @@ static long chat_copy_text(char *out, long cap)
    refilled from the host a page at a time: what was on screen belonged
    to the chat being left, and leaving it there would read as one
    conversation with a seam in it. */
+static void open_visible_chat(int row)
+{
+    const ChatRosterRow *shown = chat_sessions_view_row(row);
+    if (!shown) return;
+    if (g_chats_state == kChatListLoading || row >= g_chat_count
+        || strcmp(shown->ref, g_chats[row].ref)) {
+        if (!strcmp(shown->role, "thread") || !*shown->role)
+            strcpy(g_next_chat, shown->ref);
+        return;
+    }
+    open_chat(row);
+}
+
 static void open_chat(int row)
 {
     char err[96];
@@ -3562,6 +3635,15 @@ static void open_chat(int row)
     g_focus_ref[0] = 0;
     g_focus_row = -1;
     TEActivate(g_te);
+    if (row >= 0 && row < g_chat_count &&
+        (!*g_chats[row].role || !strcmp(g_chats[row].role, "thread"))) {
+        g_next_chat[0] = 0;
+        if (g_chats_state == kChatListLoading || g_opening >= 0 || g_submitting
+            || g_history_loading || now_wire_chat_ask_pending()) {
+            if (row != g_opening || g_managing) strcpy(g_next_chat, g_chats[row].ref);
+            return;
+        }
+    }
     if (g_chats_state == kChatListLoading || g_opening >= 0 || g_submitting) return;
     if (row >= 0 && row < g_chat_count && *g_chats[row].role
         && strcmp(g_chats[row].role, "thread")) {
@@ -3625,7 +3707,7 @@ static void opened_chat(int row)
     prompt_grew_or_shrank();
     reset_page();
     reset_history();
-    chat_sessions_view_select(row);
+    chat_sessions_view_select(*g_next_chat ? pending_chat_row() : row);
     g_top = 0;
     chat_follow_latest(&g_follow);
     inval(&g_r.transcript);
@@ -4220,7 +4302,7 @@ static void leave_view(void)
     if (!g_view || g_history_loading) return;
     g_view = NULL;
     reset_page();
-    g_transcript = g_back_transcript;
+    chat_transcript_copy(&g_transcript, &g_back_transcript);
     g_history = g_back_history;
     g_follow = g_back_follow;
     g_top = g_back_top;
@@ -4235,7 +4317,7 @@ static void inspect_history(const char *view, const char *query)
 {
     if (g_view) leave_view();
     if (g_streaming || g_history_loading || g_opening >= 0 || g_offline) return;
-    g_back_transcript = g_transcript;
+    chat_transcript_copy(&g_back_transcript, &g_transcript);
     g_back_history = g_history;
     g_back_follow = g_follow;
     g_back_top = g_top;
@@ -4764,6 +4846,7 @@ static void chat_idle(void)
             g_deciding = false;
             g_managing = false;
             g_resetting = g_filing_project = false;
+            g_next_chat[0] = 0;
             g_chat_sel = g_opening = -1;
             finish_search();
             dismiss_request(NULL);

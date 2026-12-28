@@ -380,6 +380,11 @@ int chat_sessions_hit(Point local, const Rect *bounds)
     return (int)item - 1;
 }
 
+const ChatRosterRow *chat_sessions_view_row(int row)
+{
+    return row >= 0 && row < g_count ? &g_rows[row] : NULL;
+}
+
 void chat_sessions_view_track(Point local)
 {
     if (g_browser != NULL) {

@@ -561,6 +561,12 @@ static void transcript_take_line(void *ctx, const char *line)
     ++t->count;
 }
 
+void chat_transcript_copy(ChatTranscript *to, const ChatTranscript *from)
+{
+    *to = *from;
+    to->feed.ctx = to; /* The next streamed line belongs to the displayed copy. */
+}
+
 void chat_transcript_reset(ChatTranscript *t)
 {
     t->count = 0;
