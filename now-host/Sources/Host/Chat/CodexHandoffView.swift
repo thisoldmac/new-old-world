@@ -9,6 +9,7 @@ struct CodexHandoffView: View {
     @State private var showCode = false
     @State private var code = ""
     @State private var settingUp = false
+    @FocusState private var codeFocused: Bool
     @MainActor
     static func request(_ key: GuestKey, name: String, replacing previous: String?, complete: @escaping (Bool) -> Void) {
         let alert = NSAlert()
@@ -96,6 +97,8 @@ struct CodexHandoffView: View {
                     Text("Get an eight-character pairing code from Codex Desktop on the computer you want to control.")
                     HStack {
                         SecureField("Pairing code", text: $code)
+                            .focused($codeFocused)
+                            .onAppear { codeFocused = true }
                             .onSubmit { pair() }
                         Button("Pair") { pair() }
                             .buttonStyle(.borderedProminent)
