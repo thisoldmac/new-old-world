@@ -44,6 +44,13 @@ final class CodexSetupTests: XCTestCase {
         ]
         XCTAssertThrowsError(try device.payload(challenge, user: "user"))
         XCTAssertNoThrow(try device.payload(challenge, user: "user", enrolling: true))
+        challenge["device_identity_hash"] = NSNull()
+        XCTAssertNoThrow(try device.payload(challenge, user: "user", enrolling: true))
+        challenge["target_path"] = CodexController.path + "/refresh/finish"
+        XCTAssertThrowsError(try device.payload(challenge, user: "user"))
+        challenge["target_path"] = CodexController.path + "/enroll/finish"
+        challenge["device_identity_hash"] = 123
+        XCTAssertThrowsError(try device.payload(challenge, user: "user", enrolling: true))
         challenge["device_identity_hash"] = "other"
         XCTAssertThrowsError(try device.payload(challenge, user: "user", enrolling: true))
         try device.save(in: folder)
@@ -96,7 +103,7 @@ private final class LocalEnrollment: URLProtocol, @unchecked Sendable {
                 result = ["client_id": "local", "account_user_id": "local", "device_key_challenge": [
                     "purpose": "remote_control_client_enrollment", "audience": "remote_control_client_enrollment",
                     "target_origin": "https://chatgpt.com", "target_path": CodexController.path + "/enroll/finish",
-                    "nonce": String(repeating: "A", count: 43), "challenge_id": "id", "challenge_token": "test",
+                    "nonce": String(repeating: "A", count: 43), "challenge_id": "id", "challenge_token": "test", "device_identity_hash": NSNull(),
                     "client_id": "local", "account_user_id": "local", "challenge_expires_at": Int(Date().timeIntervalSince1970) + 60]]
             case "https://auth.openai.com/oauth/token":
                 XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))

@@ -50,6 +50,13 @@ final class CodexRemoteControlTests: XCTestCase {
         guard try await reader.account()?.isChatGPT == true else { throw ProbeError.noSession }
         let api = try await ControllerAPI.authorized(reader)
         defer { api.network.invalidateAndCancel() }
-        _ = try await api.startEnrollment()
+        let start = try await api.startEnrollment()
+        let challenge = try XCTUnwrap(start["device_key_challenge"] as? ControllerAPI.Object)
+        let user = try XCTUnwrap(start["account_user_id"] as? String)
+        let client = try XCTUnwrap(start["client_id"] as? String)
+        let device = CodexController(client_id: client, identity: .init(key_id: "now-" + UUID().uuidString,
+            algorithm: "ecdsa_p256_sha256", protection_class: "os_protected_nonextractable",
+            public_key_spki_der_base64: "fixture"))
+        _ = try device.payload(challenge, user: user, enrolling: true)
     }
 }

@@ -99,7 +99,11 @@ struct CodexController: Codable, Sendable {
         } else {
             let hash = Self.digest(try canonical(["algorithm": identity.algorithm, "keyId": identity.key_id,
                 "protectionClass": identity.protection_class, "publicKeySpkiDerBase64": identity.public_key_spki_der_base64]))
-            guard (enrolling && c["device_identity_hash"] == nil) || c["device_identity_hash"] as? String == hash,
+            // A first enrollment challenge precedes key creation. The relay
+            // may omit the binding or send JSON null. Refresh requires it.
+            let binding = c["device_identity_hash"]
+            let unbound = binding == nil || binding is NSNull
+            guard (enrolling && unbound) || binding as? String == hash,
                   let expiry = c["challenge_expires_at"] as? Int, Double(expiry) > Date().timeIntervalSince1970,
                   let id = c["challenge_id"] as? String, !id.isEmpty else { throw Fault.challenge }
             fields["type"] = "remoteControlClientEnrollment"
