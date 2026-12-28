@@ -16,6 +16,13 @@ the interruption. After a host restart and manual reconnect, an asynchronous
 question appeared as a complete message during the turn. The guest replied
 through Steer and Desktop returned the answer.
 
+**Connections and guest Chat.** In QEMU, the project list replaced the
+waiting row after host approval without another guest action. The guest
+showed one numbered question at a time and Desktop received the selected
+label and typed answer together. Restarting NOW restored the thread and
+asked for a host reconnect. A send before reconnect preserved the draft
+and left the Desktop thread unchanged.
+
 **Live command approvals.** A test-only setup step set a disposable
 Desktop thread to on-request approval, user review and a read-only
 sandbox. The QEMU guest denied a command, allowed it once and denied
