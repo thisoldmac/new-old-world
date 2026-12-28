@@ -154,8 +154,21 @@ final class ChatWireService: ObservableObject {
         setupTask?.cancel()
     }
 
+    // Only application launch may initiate this without a host button press.
+    // A failed attempt leaves the remembered destination for manual retry.
+    func reconnectDesktopAtLaunch() async {
+        guard enrolled, let machine = approvedMachine, GuestID(machine) != nil,
+              let liveDesktop, !liveDesktop.isEmpty else { return }
+        await connectDesktop()
+    }
+
     func checkDesktop(for key: GuestKey) async {
-        guard approvedMachine == key.machine.slug, !checkingDesktop, desktopSession == nil else { return }
+        guard approvedMachine == key.machine.slug else { return }
+        await connectDesktop()
+    }
+
+    private func connectDesktop() async {
+        guard !checkingDesktop, desktopSession == nil else { return }
         let attempt = UUID()
         desktopAttempt = attempt
         checkingDesktop = true
