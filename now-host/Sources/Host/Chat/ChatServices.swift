@@ -33,7 +33,8 @@ extension GuestListener {
     /// turns into "that Mac offers no chat".
     func serveChat(_ ask: ChatAsk, on asker: Session) {
         guard let service = chatService else { return }
-        service.serve(ask, on: asker)
+        let guest = guests.first { $0.key == asker.guestKey }
+        service.serve(ask, on: asker, guestLabel: guest?.label ?? asker.guestName)
     }
 }
 
@@ -690,7 +691,7 @@ final class ChatWireService: ObservableObject {
         self.mintLinkedProject = mintLinkedProject
     }
 
-    func serve(_ ask: GuestListener.ChatAsk, on asker: Session) {
+    func serve(_ ask: GuestListener.ChatAsk, on asker: Session, guestLabel: String) {
         if let key = asker.guestKey, localRuns[key] == nil,
            let old = localRuns.first(where: {
                $0.key.storageID == key.storageID && $0.value.route.session == nil
@@ -711,7 +712,7 @@ final class ChatWireService: ObservableObject {
         case .chats(let request):
             serveChats(request, on: asker)
         case .open(let request):
-            serveOpen(request, on: asker)
+            serveOpen(request, on: asker, guestLabel: guestLabel)
         case .history(let request):
             serveHistory(request, on: asker)
         case .projects(let request):
@@ -1470,7 +1471,7 @@ final class ChatWireService: ObservableObject {
             width: width, collapsed: collapsed)))
     }
 
-    private func serveOpen(_ request: ChatOpen, on asker: Session) {
+    private func serveOpen(_ request: ChatOpen, on asker: Session, guestLabel: String) {
         guard let key = asker.guestKey,
               let store = requireStore(id: request.id, on: asker) else { return }
         if request.action == nil, let run = localRuns[key], run.parked == nil,
@@ -1503,7 +1504,7 @@ final class ChatWireService: ObservableObject {
             return
         }
         if requestAccess != nil, ["access", "check"].contains(request.ref) {
-            if request.ref == "access" { requestLibrary(key, name: asker.guestName) }
+            if request.ref == "access" { requestLibrary(key, name: guestLabel) }
             asker.send(.chatResult(ChatResult(id: request.id, ok: true)))
             return
         }

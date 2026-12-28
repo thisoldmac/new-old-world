@@ -6,6 +6,17 @@
 #include "../core/contract.h"
 #include "../core/json.h"
 
+Boolean chat_restore_sidebar(const char *scope, long cursor, const char *query,
+                             const ChatRosterRow *rows, int count)
+{
+    if (cursor) return 0;
+    if (!strcmp(scope, "restore")) return 1;
+    /* Approval may finish before the first poll or after several checks.
+       Only the access screen should resume a thread on refresh. */
+    return !strcmp(scope, "codex") && !*query && count == 1
+        && (!strcmp(rows[0].ref, "access") || !strcmp(rows[0].ref, "check"));
+}
+
 Boolean chat_repeatable(unsigned char key, Boolean has_text)
 {
     return key >= 32 || key == 8 || key == 28 || key == 29

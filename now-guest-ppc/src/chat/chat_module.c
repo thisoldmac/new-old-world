@@ -192,7 +192,7 @@ static void leave_view(void);
 static Boolean g_prefetch;
 static Boolean g_jump_earlier;
 static Boolean g_history_loading;
-static Boolean g_probe, g_refresh_failed, g_resume;
+static Boolean g_probe, g_refresh_failed, g_resume, g_restore_page;
 static unsigned long g_refresh_at, g_save_at, g_chat_epoch;
 static char g_revision[37], g_anchor[37], g_turn_state[16];
 static ChatDrafts g_drafts;
@@ -1106,9 +1106,13 @@ static void rebuild_project_popup(void)
    after a send, a new chat, or a filing. */
 static int sidebar_page(long cursor, char *err, long cap)
 {
-    int rc = now_wire_chat_sidebar(cursor, g_scope, g_query, cursor ? "" : g_toggle,
+    Boolean restore = chat_restore_sidebar(g_scope, cursor, g_query, g_chats, g_chat_count);
+    int rc = now_wire_chat_sidebar(cursor, restore ? "restore" : g_scope, g_query, cursor ? "" : g_toggle,
                                    g_width, !g_sidebar_shown, err, cap);
-    if (!rc) g_toggle[0] = 0;
+    if (!rc) {
+        g_toggle[0] = 0;
+        g_restore_page = restore;
+    }
     return rc;
 }
 
@@ -1870,7 +1874,7 @@ static void chat_note(int kind, const char *reply)
             char scope[9];
             if (now_json_find_string(reply, "navigator", scope, sizeof scope)
                 && (!strcmp(scope, "codex") || !strcmp(scope, "now"))) {
-                if (!strcmp(g_scope, "restore")) {
+                if (g_restore_page) {
                     ChatRosterRow *row = &g_chats[kChatMaxChats];
                     memset(row, 0, sizeof *row);
                     g_resume = now_json_find_string(reply, "resumeRef", row->ref, sizeof row->ref)

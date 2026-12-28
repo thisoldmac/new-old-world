@@ -918,7 +918,9 @@ final class ChatServingTests: XCTestCase {
         let prior = GuestKey(machine: try XCTUnwrap(GuestID("previous-mac")), session: UUID())
         chatService.allowLibrary(prior)
         var decisions: [(Bool) -> Void] = []
-        chatService.requestAccess = { _, _, previous, callback in
+        _ = try listener.renameGuestDisplayName(key, to: "Studio G4").get()
+        chatService.requestAccess = { _, name, previous, callback in
+            XCTAssertEqual(name, "Studio G4")
             XCTAssertEqual(previous, prior.machine.slug)
             decisions.append(callback)
         }

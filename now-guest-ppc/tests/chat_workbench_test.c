@@ -15,6 +15,18 @@ int main(void)
     char queued[4097];
     int i;
 
+    ChatRosterRow row = {0};
+    assert(chat_restore_sidebar("restore", 0, "", &row, 0));
+    strcpy(row.ref, "access");
+    assert(chat_restore_sidebar("codex", 0, "", &row, 1));
+    strcpy(row.ref, "check");
+    assert(chat_restore_sidebar("codex", 0, "", &row, 1));
+    assert(!chat_restore_sidebar("codex", 1, "", &row, 1));
+    assert(!chat_restore_sidebar("codex", 0, "find", &row, 1));
+    assert(!chat_restore_sidebar("now", 0, "", &row, 1));
+    strcpy(row.ref, "thread");
+    assert(!chat_restore_sidebar("codex", 0, "", &row, 1));
+
     ChatDrafts drafts = {0};
     assert(!chat_draft_update(&drafts, "", "unbound"));
     assert(chat_draft_update(&drafts, "a", "one"));
