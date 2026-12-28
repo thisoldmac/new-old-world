@@ -282,7 +282,7 @@ static void check_request(void)
     unsigned char widths[256];
     const char *permission = "{\"approval\":\"Run command {\\\"command\\\":\\\"make app\\\"}\","
                              "\"allowRef\":\"a1\",\"denyRef\":\"d1\"}";
-    const char *question = "{\"question\":\"Build?\",\"freeText\":false,"
+    const char *question = "{\"questionIndex\":2,\"questionCount\":3,\"question\":\"Build?\",\"freeText\":false,"
                            "\"allowRef\":\"q1\",\"denyRef\":\"d2\"}";
     assert(!chat_review_read(&r, permission, 0));
     assert(chat_review_read(&r, permission, 1));
@@ -294,6 +294,7 @@ static void check_request(void)
         "\"allowRef\":\"a2\",\"denyRef\":\"d2\"}", 1));
     assert(!strcmp(r.summary, "pwd\rIn  /work"));
     assert(chat_review_read(&r, question, 0));
+    assert(!strcmp(r.title, "Question 2 of 3"));
     assert(r.question && !r.free_text && !strcmp(r.text, "Build?"));
     assert(!chat_review_read(&r, question, 1));
     assert(!chat_review_read(&r, "{\"question\":\"Other\",\"allowRef\":\"q2\"}", 1));

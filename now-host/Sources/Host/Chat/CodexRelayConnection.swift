@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 private final class RelayOrigin: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -45,19 +46,12 @@ struct CodexRelayConnection: CodexRelayChannel {
 
     static func connect(reader: CodexAppServerClient, expected: String?) async throws -> Self {
         let device = try CodexController.load()
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 15
-        let network = URLSession(configuration: config, delegate: RelayOrigin(), delegateQueue: nil)
+        let api = try await ControllerAPI.authorized(reader)
+        let network = api.network
         do {
-            let auth = try await reader.request(method: "getAuthStatus", params: [
-                "includeToken": true, "refreshToken": false])
-            let api = try ControllerAPI(auth: auth, device: device, network: network)
-            let host = try await api.destination(expected)
-            let (user, ticket) = try await api.refresh()
-            let socket = try await api.open(user: user, ticket: ticket)
+            let host = try await api.destination(expected, device: device)
+            let (user, ticket, key) = try await api.refresh(device)
+            let socket = try await api.open(device, key: key, user: user, ticket: ticket)
             return Self(session: network, socket: socket, client: device.client_id, host: host.id, name: host.name)
         } catch {
             network.invalidateAndCancel()
@@ -66,30 +60,44 @@ struct CodexRelayConnection: CodexRelayChannel {
     }
 }
 
-private struct ControllerAPI {
+struct ControllerAPI {
     typealias Fault = CodexController.Fault
     typealias Object = [String: Any]
-    let device: CodexController
     let network: URLSession
     let account: String
     let users: [String]
     private let authorization: String
 
-    init(auth: Data, device: CodexController, network: URLSession) throws {
+    static func authorized(_ reader: CodexAppServerClient) async throws -> Self {
+        let auth = try await reader.request(method: "getAuthStatus", params: [
+            "includeToken": true, "refreshToken": false])
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 15
+        return try Self(auth: auth, network: URLSession(configuration: config, delegate: RelayOrigin(), delegateQueue: nil))
+    }
+
+    init(auth: Data, network: URLSession) throws {
         let status = try CodexJSON.object(auth)
         guard status["authMethod"] as? String == "chatgpt", let token = status["authToken"] as? String,
               token.split(separator: ".").count == 3 else { throw Fault.account }
-        var part = String(token.split(separator: ".")[1]).replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        part += String(repeating: "=", count: (4 - part.count % 4) % 4)
-        guard let bytes = Data(base64Encoded: part),
-              let claims = try CodexJSON.object(bytes)["https://api.openai.com/auth"] as? Object,
+        guard let claims = try Self.claims(token)["https://api.openai.com/auth"] as? Object,
               let account = claims["chatgpt_account_id"] as? String, !account.isEmpty else { throw Fault.account }
         self.account = account
         users = ["chatgpt_account_user_id", "account_user_id", "user_id"].compactMap { claims[$0] as? String }
         authorization = "Bearer " + token
-        self.device = device
         self.network = network
+    }
+
+    static func claims(_ token: String) throws -> Object {
+        guard token.split(separator: ".").count == 3 else { throw Fault.account }
+        var part = String(token.split(separator: ".")[1]).replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        part += String(repeating: "=", count: (4 - part.count % 4) % 4)
+        guard let bytes = Data(base64Encoded: part) else { throw Fault.account }
+        return try CodexJSON.object(bytes)
     }
 
     private func request(_ endpoint: String) throws -> URLRequest {
@@ -101,8 +109,10 @@ private struct ControllerAPI {
         return request
     }
 
-    private func call(_ suffix: String, body: Object? = nil) async throws -> Object {
-        var req = try request("https://chatgpt.com" + CodexController.path + suffix)
+    func call(_ suffix: String, body: Object? = nil) async throws -> Object {
+        let pair = suffix == "/pair"
+        let path = pair ? "/backend-api/wham/remote/control/client/pair" : CodexController.path + suffix
+        var req = try request("https://chatgpt.com" + path)
         if let body {
             req.httpMethod = "POST"
             req.httpBody = try CodexJSON.data(body)
@@ -111,11 +121,12 @@ private struct ControllerAPI {
         let (data, response) = try await network.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 || code == 403 { throw Fault.account }
+        if pair { guard (200..<300).contains(code) else { throw Fault.code }; return [:] }
         guard (200..<300).contains(code) else { throw Fault.relay }
         return try CodexJSON.object(data)
     }
 
-    func destination(_ expected: String?) async throws -> (id: String, name: String) {
+    func destination(_ expected: String?, device: CodexController) async throws -> (id: String, name: String) {
         guard let client = device.client_id.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
               let items = try await call("s/" + client + "/environments?limit=100")["items"] as? [Object]
         else { throw Fault.pairing }
@@ -126,14 +137,16 @@ private struct ControllerAPI {
         return (id, item["display_name"] as? String ?? item["name"] as? String ?? "Desktop")
     }
 
-    func refresh() async throws -> (String, CodexController.Session) {
+    func refresh(_ device: CodexController) async throws -> (String, CodexController.Session, SecKey) {
         let start = try await call("/refresh/start", body: ["client_id": device.client_id])
         guard start["client_id"] as? String == device.client_id,
               let user = start["account_user_id"] as? String, !user.isEmpty, users.contains(user),
               let c = start["device_key_challenge"] as? Object,
               let challenge = c["challenge_token"] as? String, !challenge.isEmpty else { throw Fault.challenge }
         let message = try device.payload(c, user: user)
-        let signature = try device.sign(message)
+        try Task.checkCancellation()
+        let key = try device.signingKey()
+        let signature = try CodexController.sign(message, with: key)
         // Keychain approval can outlast the challenge. Never send a stale proof.
         guard let expiry = c["challenge_expires_at"] as? Int,
               Double(expiry) > Date().timeIntervalSince1970 else { throw Fault.challenge }
@@ -150,10 +163,10 @@ private struct ControllerAPI {
               let timestamp = finish["expires_at"] as? String,
               let date = fractional.date(from: timestamp) ?? ISO8601DateFormatter().date(from: timestamp),
               date > Date() else { throw Fault.challenge }
-        return (user, .init(token: token, expiry: Int(date.timeIntervalSince1970)))
+        return (user, .init(token: token, expiry: Int(date.timeIntervalSince1970)), key)
     }
 
-    func open(user: String, ticket: CodexController.Session) async throws -> URLSessionWebSocketTask {
+    func open(_ device: CodexController, key: SecKey, user: String, ticket: CodexController.Session) async throws -> URLSessionWebSocketTask {
         var req = try request("wss://chatgpt.com" + CodexController.path)
         req.setValue(device.client_id, forHTTPHeaderField: "x-codex-client-id")
         req.setValue("3", forHTTPHeaderField: "x-codex-protocol-version")
@@ -170,7 +183,7 @@ private struct ControllerAPI {
         let payload = try device.payload(CodexJSON.object(frame), user: user, session: ticket)
         let proof = try CodexJSON.data(["type": "device_key_proof", "keyId": device.identity.key_id,
             "algorithm": device.identity.algorithm, "signedPayloadBase64": payload.base64EncodedString(),
-            "signatureDerBase64": try device.sign(payload)])
+            "signatureDerBase64": try CodexController.sign(payload, with: key)])
         try await socket.send(.string(String(decoding: proof, as: UTF8.self)))
         return socket
     }

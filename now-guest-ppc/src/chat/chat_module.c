@@ -116,6 +116,7 @@ static char g_query[81], g_toggle[9], g_folder_ref[9];
 static short g_width = 220;
 static Boolean g_managing;
 static unsigned long g_activity_check;
+static char g_desktop_mode[12];
 static int g_focus_row = -1;
 static char g_focus_ref[9];
 
@@ -1649,7 +1650,7 @@ static void receive_request(const char *reply)
         if (menu) {
             char label[220], option[256];
             while (CountMenuItems(menu)) DeleteMenuItem(menu, 1);
-            fill_menu_item(menu, 1, next.free_text ? "Other..." : "Choose...", true);
+            fill_menu_item(menu, 1, "Choose...", true);
             while (now_json_array_string(choices, g_choices, label, sizeof label)) {
                 ++g_choices;
                 snprintf(option, sizeof option, "%d. %s", g_choices, label);
@@ -1813,6 +1814,8 @@ static void chat_note(int kind, const char *reply)
             /* The first page of a fresh roster replaces what was
                drawn; later pages of the same listing append. */
             char scope[9];
+            g_desktop_mode[0] = 0;
+            now_json_find_string(reply, "desktopMode", g_desktop_mode, sizeof g_desktop_mode);
             if (now_json_find_string(reply, "navigator", scope, sizeof scope)
                 && (!strcmp(scope, "codex") || !strcmp(scope, "now"))) {
                 if (!strcmp(g_scope, "restore")) {
@@ -3325,6 +3328,8 @@ static void draw_status_line(void)
             && !strcmp(g_desktop_wait, "approval") ? "Waiting for Desktop approval"
         : g_streaming && !*g_request.text && !strcmp(g_follow_up, "queue")
             && !strcmp(g_desktop_wait, "question") ? "Waiting for a Desktop answer"
+        : *g_request.text ? (g_deciding || g_reply_waiting ? "Sending..."
+            : g_request.question ? "Your answer needed" : "Approval needed")
         : g_streaming ? (*g_status ? g_status : NULL)
         : g_status[0] ? g_status
         : g_history.newer ? "Choose Latest to reply"
@@ -4731,7 +4736,10 @@ static void chat_idle(void)
     }
     if ((long)(TickCount() - g_activity_check) >= 0) {
         int i;
-        g_activity_check = TickCount() + 300;
+        if (g_chat_count == 1 && !strcmp(g_chats[0].ref, "check")) {
+            g_want_lists = true;
+            g_activity_check = TickCount() + 60;
+        } else g_activity_check = TickCount() + 300;
         for (i = 0; i < g_chat_count; ++i)
             if (!strcmp(g_chats[i].activity, "running") || !strcmp(g_chats[i].activity, "approval"))
                 g_want_lists = true;
@@ -4851,7 +4859,8 @@ static void chat_status_text(char *out, long cap)
     if (*g_request.text) {
         snprintf(out, (size_t)cap, "%s", g_deciding || g_reply_waiting ? "Sending decision..."
             : g_reply_hint ? g_reply_hint
-            : g_request.question ? (g_choices && !g_request.free_text ? "Choose an answer or type its number."
+            : g_request.question ? (!g_choices && g_request.free_text ? "Type your answer below. Control-N skips."
+                          : g_choices && !g_request.free_text ? "Choose an answer or type its number."
                           : "Type an answer or choose an option. Control-N skips.")
                          : "Control-Y allows once. Control-N denies.");
         return;
@@ -4889,6 +4898,9 @@ static void chat_status_text(char *out, long cap)
     }
     if (in_codex()) {
         snprintf(out, (size_t)cap, "%s", reading_only() ? "Read only"
+                 : desktop_owned() && !strcmp(g_desktop_mode, "reconnect") ? "Reconnect Desktop in Connections on the host."
+                 : desktop_owned() && !strcmp(g_desktop_mode, "live") ? "Desktop - Live control"
+                 : desktop_owned() && !strcmp(g_desktop_mode, "queue") ? "Desktop - Messages will queue"
                  : desktop_owned() ? "Desktop sets the model and permissions."
                  : g_codex_mode == 2 ? "Bypass: full host and network access"
                  : g_codex_mode == 1 ? "Codex reviews requests" : "Ask before escalation");

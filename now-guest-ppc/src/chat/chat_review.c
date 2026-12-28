@@ -1,6 +1,7 @@
 #include "chat_review.h"
 #include "../core/json.h"
 #include <string.h>
+#include <stdio.h>
 
 /* One ordered wire stream. A missing part or changed decision identity
    discards the assembly. No fragment alone can create an Allow control. */
@@ -60,6 +61,12 @@ Boolean chat_review_read(ChatReview *out, const char *reply, Boolean codex)
     if (!*next.text) return 0;
     next.free_text = now_json_find_bool(reply, "freeText", 1);
     strcpy(next.title, next.question ? "Question" : "Permission requested");
+    if (next.question) {
+        int index = now_json_find_int(reply, "questionIndex", 0);
+        int count = now_json_find_int(reply, "questionCount", 0);
+        if (count > 1 && index > 0 && index <= count)
+            snprintf(next.title, sizeof next.title, "Question %d of %d", index, count);
+    }
     json = strchr(next.text, '{');
     if (!next.question && json && json > next.text + 1 && json[-1] == ' '
         && json - next.text < (int)sizeof next.title) {

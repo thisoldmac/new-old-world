@@ -3926,6 +3926,8 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        questionIndex: { type: integer, minimum: 1, description: One-based position in the current question batch. }
+        questionCount: { type: integer, minimum: 1, description: Number of prompts in that batch. }
         action: { $ref: '#/components/schemas/ChatStepAction' }
         expiredRef:
           type: string
@@ -4186,6 +4188,7 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.roster }
+        desktopMode: { enum: [queue, live, reconnect], description: Current route for new Desktop turns in this Codex roster. }
         resumeRef: { type: string, description: Fresh connection ref for the last saved conversation on restore only. }
         resumeLabel: { type: string, description: Display label for a resumed conversation outside the visible roster. }
         navigator: { enum: [now, codex] }

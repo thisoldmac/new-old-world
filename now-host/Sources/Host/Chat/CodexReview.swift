@@ -62,7 +62,7 @@ final class CodexReview {
     private var question: CodexQuestion?
     private var response: CheckedContinuation<String?, Never>?
 
-    func ask(_ item: CodexQuestion, source: CodexRequestID? = nil) async -> String? {
+    func ask(_ item: CodexQuestion, source: CodexRequestID? = nil, index: Int = 1, count: Int = 1) async -> String? {
         guard fits(item.prompt), await available() else { return nil }
         guard !stopped, !Task.isCancelled else { advance(); return nil }
         return await withCheckedContinuation { continuation in
@@ -74,6 +74,7 @@ final class CodexReview {
             let labels = item.choices.map { CloudText.displayable($0) }
             let fits = !labels.isEmpty && ((try? JSONEncoder().encode(labels).count) ?? Int.max) <= 1024
             pending = ChatStatus(id: request, text: "Waiting for your answer", question: item.prompt,
+                questionIndex: count > 1 ? index : nil, questionCount: count > 1 ? count : nil,
                 choiceLabels: fits ? labels : nil, freeText: item.freeText,
                 allowRef: "q" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
             scheduleExpiry()

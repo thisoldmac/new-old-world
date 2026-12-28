@@ -857,6 +857,8 @@ struct ChatRosterRow: Codable, Equatable, Sendable, Identifiable {
 }
 
 struct ChatRoster: Codable, Equatable, Sendable {
+    enum DesktopMode: String, Codable { case live, queue, reconnect }
+    var desktopMode: DesktopMode?
     var resumeRef: String?
     var resumeLabel: String?
     var id: Int
@@ -982,6 +984,8 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// family's keep-alive. Empty clears.
     var text: String
     var question: String?
+    var questionIndex: Int?
+    var questionCount: Int?
     var desktopWait: String?
     var reviewPart: String?
     var reviewKind: String?

@@ -305,10 +305,13 @@ extension CodexRelayTests {
         for _ in 0..<100 where prompts.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         let first = try XCTUnwrap(prompts.first)
         XCTAssertEqual(first.question, "Notes?")
+        XCTAssertEqual(first.questionIndex, 1)
+        XCTAssertEqual(first.questionCount, 2)
         XCTAssertTrue(review.answer(try XCTUnwrap(first.denyRef)))
         for _ in 0..<100 where prompts.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         let second = try XCTUnwrap(prompts.last)
         XCTAssertEqual(second.choiceLabels, ["A", "B"])
+        XCTAssertEqual(second.questionIndex, 2)
         let ref = try XCTUnwrap(second.allowRef)
         XCTAssertTrue(review.answer(ref, text: "2"))
         XCTAssertFalse(review.answer(ref, text: "1"))

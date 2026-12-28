@@ -86,6 +86,46 @@ final class ChatWireService: ObservableObject {
     @Published private(set) var checkingDesktop = false
     private var desktopAttempt = UUID()
 
+    @Published private(set) var enrolled = CodexController.record() != nil
+    @Published private(set) var needsPairing = false
+    private var setupTask: Task<Void, Never>?
+
+    func setupDesktop(for key: GuestKey, code: String? = nil) {
+        guard approvedMachine == key.machine.slug, !checkingDesktop, desktopSession == nil,
+              enrolled == (code != nil) else { return }
+        checkingDesktop = true
+        desktopStatus = code == nil ? "Finish signing in with your browser." : "Checking pairing code…"
+        let attempt = UUID()
+        desktopAttempt = attempt
+        setupTask = Task {
+            defer {
+                if attempt == desktopAttempt {
+                    checkingDesktop = false
+                    enrolled = CodexController.record() != nil
+                    setupTask = nil
+                }
+            }
+            do {
+                let api = try await ControllerAPI.authorized(reader)
+                defer { api.network.invalidateAndCancel() }
+                try Task.checkCancellation()
+                if let code { try await api.pair(code) }
+                else { try await api.enroll() }
+                guard attempt == desktopAttempt else { return }
+                needsPairing = code == nil
+                desktopStatus = code == nil ? nil : "Paired. Check Desktop to connect."
+            } catch {
+                if attempt == desktopAttempt {
+                    desktopStatus = ((error as? CodexController.Fault) ?? .relay).rawValue
+                }
+            }
+        }
+    }
+
+    func cancelSetup() {
+        setupTask?.cancel()
+    }
+
     func checkDesktop(for key: GuestKey) async {
         guard approvedMachine == key.machine.slug, !checkingDesktop, desktopSession == nil else { return }
         let attempt = UUID()
@@ -106,6 +146,7 @@ final class ChatWireService: ObservableObject {
             defer { Task { await client.stopServer() } }
             try await client.checkDesktop()
             guard desktopAttempt == attempt, session.connected else { session.close(); return }
+            needsPairing = false
             desktopSession = session
         } catch {
             if desktopAttempt == attempt {
@@ -212,6 +253,9 @@ final class ChatWireService: ObservableObject {
     func revoke() {
         if let approvedMachine { ChatRecovery(defaults: permissions, machine: approvedMachine).select(nil) }
         pendingAccess = nil
+        cancelSetup()
+        setupTask = nil
+        needsPairing = false
         desktopAttempt = UUID()
         checkingDesktop = false
         desktopStatus = nil
@@ -1289,6 +1333,7 @@ final class ChatWireService: ObservableObject {
                         page.resumeRef = grant.register(target)
                         page.resumeLabel = ChatWireText.label(target.title ?? "Codex thread")
                     }
+                    page.desktopMode = liveDesktop == nil ? .queue : desktopSession?.connected == true ? .live : .reconnect
                     page.width = width
                     page.collapsed = collapsed
                     asker.send(.chatRoster(page))
@@ -1311,7 +1356,7 @@ final class ChatWireService: ObservableObject {
             let waiting = pendingAccess == key
             let label = deniedAccess.contains(key) ? "Retry Codex access" : "Connect to Codex"
             pinned = [ChatRosterRow(ref: waiting ? "check" : "access",
-                label: waiting ? "Check host approval..." : label, origin: "browse")]
+                label: waiting ? "Waiting for approval..." : label, origin: "browse")]
         }
         if scope == "codex" {
             if pinned.isEmpty {
