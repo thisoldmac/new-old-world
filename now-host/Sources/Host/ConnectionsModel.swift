@@ -314,7 +314,7 @@ struct ConnectionsSnapshot: Equatable, Sendable {
                 idIsAutoAssigned: record.autoAssigned,
                 /* The registry anchors on the address; where the address
                    cannot tell machines apart, neither can the record. */
-                idIsAnchored: GuestAddress(text: record.address)
+                idIsAnchored: record.machineUUID != nil || GuestAddress(text: record.address)
                     .distinguishesMachines,
                 key: nil,
                 registryKey: record.key,

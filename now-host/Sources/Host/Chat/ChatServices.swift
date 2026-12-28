@@ -97,7 +97,7 @@ final class ChatWireService: ObservableObject {
     // Opening the host sheet may check the pairing list, never sign a
     // controller challenge. A user can quit between enrollment and pairing.
     func inspectPairing(for key: GuestKey) async {
-        guard approvedMachine == key.machine.slug, enrolled, !needsPairing,
+        guard approvedMachine == key.storageID, enrolled, !needsPairing,
               desktopSession == nil, liveDesktop == nil, !checkingDesktop else { return }
         let attempt = UUID()
         desktopAttempt = attempt
@@ -119,7 +119,7 @@ final class ChatWireService: ObservableObject {
     }
 
     func setupDesktop(for key: GuestKey, code: String? = nil) {
-        guard approvedMachine == key.machine.slug, !checkingDesktop, desktopSession == nil,
+        guard approvedMachine == key.storageID, !checkingDesktop, desktopSession == nil,
               enrolled == (code != nil) else { return }
         checkingDesktop = true
         desktopStatus = code == nil ? "Finish signing in with your browser." : "Checking pairing code…"
@@ -157,13 +157,13 @@ final class ChatWireService: ObservableObject {
     // Only application launch may initiate this without a host button press.
     // A failed attempt leaves the remembered destination for manual retry.
     func reconnectDesktopAtLaunch() async {
-        guard enrolled, let machine = approvedMachine, GuestID(machine) != nil,
+        guard enrolled, let machine = approvedMachine, GuestID(machine) != nil || (machine.hasPrefix("uuid:") && UUID(uuidString: String(machine.dropFirst(5))) != nil),
               let liveDesktop, !liveDesktop.isEmpty else { return }
         await connectDesktop()
     }
 
     func checkDesktop(for key: GuestKey) async {
-        guard approvedMachine == key.machine.slug else { return }
+        guard approvedMachine == key.storageID else { return }
         await connectDesktop()
     }
 
@@ -199,7 +199,7 @@ final class ChatWireService: ObservableObject {
     }
 
     func setLiveDesktop(_ enabled: Bool, for key: GuestKey) {
-        guard approvedMachine == key.machine.slug, !checkingDesktop else { return }
+        guard approvedMachine == key.storageID, !checkingDesktop else { return }
         if enabled {
             guard let session = desktopSession, session.connected else { return }
             liveDesktop = session.host
@@ -226,20 +226,20 @@ final class ChatWireService: ObservableObject {
     /// the current wire connection, and only after an explicit reopen.
     @MainActor private final class WorkspaceRoute {
         var target: CodexTarget
-        let owner: GuestID
+        let owner: String
         weak var session: Session?
         var restoreWhenCreated = false
 
         init(_ target: CodexTarget, key: GuestKey, session: Session) {
             self.target = target
-            owner = key.machine
+            owner = key.storageID
             self.session = session
         }
     }
 
     private func subscriber(_ route: WorkspaceRoute) -> (GuestKey, Session)? {
         guard let session = route.session, let key = session.guestKey,
-              handoff?.key == key, key.machine == route.owner,
+              handoff?.key == key, key.storageID == route.owner,
               handoff?.selection?.id == route.target.id,
               let job = jobs[route.target.id], job.route === route,
               active[key]?.requestID == job.request else { return nil }
@@ -259,22 +259,22 @@ final class ChatWireService: ObservableObject {
     private var parked: [String: ActiveTurn] = [:]
 
     func allowLibrary(_ key: GuestKey) {
-        guard approvedMachine == nil || approvedMachine == key.machine.slug,
+        guard !key.temporary, approvedMachine == nil || approvedMachine == key.storageID,
               handoff == nil || handoff?.key == key else { return }
         pendingAccess = nil
-        approvedMachine = key.machine.slug
-        permissions?.set(key.machine.slug, forKey: Self.permissionKey)
+        approvedMachine = key.storageID
+        permissions?.set(key.storageID, forKey: Self.permissionKey)
         attachLibrary(key)
     }
 
     private func attachLibrary(_ key: GuestKey) {
-        if handoff == nil, approvedMachine == key.machine.slug {
+        if handoff == nil, approvedMachine == key.storageID {
             handoff = CodexLibrary(key: key)
         }
     }
 
     func requestLibrary(_ key: GuestKey, name: String) {
-        guard pendingAccess == nil, handoff == nil, approvedMachine != key.machine.slug,
+        guard !key.temporary, pendingAccess == nil, handoff == nil, approvedMachine != key.storageID,
               let requestAccess else { return }
         let previous = approvedMachine
         pendingAccess = key
@@ -291,7 +291,7 @@ final class ChatWireService: ObservableObject {
     }
 
     private func recovery(_ key: GuestKey) -> ChatRecovery {
-        ChatRecovery(defaults: permissions, machine: key.machine.slug)
+        ChatRecovery(defaults: permissions, machine: key.storageID)
     }
 
     func revoke() {
@@ -339,7 +339,7 @@ final class ChatWireService: ObservableObject {
             parked[target.id] = turn
             job.route.restoreWhenCreated = target.isDraft
         }
-        for job in jobs.values where job.route.owner == key.machine {
+        for job in jobs.values where job.route.owner == key.storageID {
             job.route.session = nil
             job.review.renewReferences()
         }
@@ -367,7 +367,7 @@ final class ChatWireService: ObservableObject {
             return
         }
         guard reserve(request, key: key, on: asker) else { return }
-        receipts.mark(request.submission, on: key.machine.slug,
+        receipts.mark(request.submission, on: key.storageID,
                       conversation: "codex/" + target.id, outcome: .unknown)
         let model = wireModel.map { String($0.dropFirst("codex/".count)) }
         active[key] = ActiveTurn(requestID: request.id)
@@ -376,7 +376,7 @@ final class ChatWireService: ObservableObject {
         let replay = ChatTurnReplay(history: grant.recentRows, prompt: request.prompt)
         let route = WorkspaceRoute(target, key: key, session: asker)
         let review = CodexReview(request: request.id, parts: request.reviewParts == true, hasLibraryGrant: { [weak self] in
-            self?.approvedMachine == route.owner.slug && self?.jobs[route.target.id]?.route === route
+            self?.approvedMachine == route.owner && self?.jobs[route.target.id]?.route === route
         }) { [weak self] status in
             self?.subscriber(route)?.1.send(.chatStatus(status))
         }
@@ -387,7 +387,7 @@ final class ChatWireService: ObservableObject {
             var notSubmitted = false
             defer {
                 let id = route.target.id
-                receipts.mark(request.submission, on: key.machine.slug,
+                receipts.mark(request.submission, on: key.storageID,
                     conversation: "codex/" + id,
                     outcome: notSubmitted ? .refused : (ok && !Task.isCancelled ? .completed : .unknown))
                 review.stop()
@@ -483,7 +483,7 @@ final class ChatWireService: ObservableObject {
             parked[old.id] = active.removeValue(forKey: key)
         }
         var answer = ChatResult(id: request.id, ok: true)
-        if let target, let job = jobs[target.id], job.route.owner == key.machine,
+        if let target, let job = jobs[target.id], job.route.owner == key.storageID,
            let resumed = parked.removeValue(forKey: target.id) {
             job.route.session = asker
             active[key] = resumed
@@ -586,7 +586,7 @@ final class ChatWireService: ObservableObject {
 
     private func reserve(_ request: ChatSend, key: GuestKey, on asker: Session) -> Bool {
         guard let token = request.submission else { return true }
-        guard receipts.reserve(token, machine: key.machine.slug) else {
+        guard receipts.reserve(token, machine: key.storageID) else {
             asker.send(.chatResult(ChatResult(id: request.id, ok: false, code: "busy",
                 message: "Already received or invalid submission. Check history before retrying.")))
             return false
@@ -677,7 +677,7 @@ final class ChatWireService: ObservableObject {
     func serve(_ ask: GuestListener.ChatAsk, on asker: Session) {
         if let key = asker.guestKey, localRuns[key] == nil,
            let old = localRuns.first(where: {
-               $0.key.machine == key.machine && $0.value.route.session == nil
+               $0.key.storageID == key.storageID && $0.value.route.session == nil
            })?.key, let run = localRuns.removeValue(forKey: old) {
             run.route.key = key
             run.route.session = asker
@@ -924,7 +924,7 @@ final class ChatWireService: ObservableObject {
                 home: record.intendedHome?.rawValue,
                 toolchainPin: record.linkedProjectID.flatMap(toolchainPin))
         }
-        receipts.mark(request.submission, on: key.machine.slug,
+        receipts.mark(request.submission, on: key.storageID,
                       conversation: chatID.map { "now/" + $0.rawValue }, outcome: .unknown)
         startTurn(
             id: request.id, wireModelID: wireModelID, mode: mode,
@@ -1354,7 +1354,7 @@ final class ChatWireService: ObservableObject {
         attachLibrary(key)
         let grant = handoff.flatMap { $0.key == key ? $0 : nil }
         let offset = max(0, request.cursor ?? 0)
-        let setting = "Chat.navigator." + key.machine.slug
+        let setting = "Chat.navigator." + key.storageID
         if let mode = request.navigator, offset == 0 {
             if mode == "codex" || mode == "now" { permissions?.set(mode, forKey: setting) }
             if let width = request.width { permissions?.set(min(320, max(150, width)), forKey: setting + ".width") }
@@ -1399,7 +1399,7 @@ final class ChatWireService: ObservableObject {
             return
         }
         var pinned = grant?.home ?? []
-        if handoff == nil, approvedMachine != key.machine.slug, requestAccess != nil {
+        if !key.temporary, handoff == nil, approvedMachine != key.storageID, requestAccess != nil {
             let waiting = pendingAccess == key
             let label = deniedAccess.contains(key) ? "Retry Codex access" : "Connect to Codex"
             pinned = [ChatRosterRow(ref: waiting ? "check" : "access",
@@ -1407,7 +1407,7 @@ final class ChatWireService: ObservableObject {
         }
         if scope == "codex" {
             if pinned.isEmpty {
-                let label = handoff == nil ? "Codex unavailable" : "Codex in use on another Mac"
+                let label = key.temporary ? "Check NOW Machine ID" : handoff == nil ? "Codex unavailable" : "Codex in use on another Mac"
                 pinned = [ChatRosterRow(ref: "empty", label: label, origin: "browse", role: "empty")]
             }
             asker.send(.chatRoster(ChatRoster(id: request.id, chats: pinned, more: false, navigator: "codex")))
@@ -1600,7 +1600,7 @@ final class ChatWireService: ObservableObject {
                     project: project, status: status, pin: project?.linkedProjectID.flatMap(toolchainPin),
                     tools: catalog.descriptors.map(\.name))
                 let identity = target.map { "codex/" + $0.id } ?? chat.map { "now/" + $0.rawValue }
-                if let identity, let latest = receipts.latest(on: key.machine.slug, conversation: identity) {
+                if let identity, let latest = receipts.latest(on: key.storageID, conversation: identity) {
                     let running = target.map { jobs[$0.id] != nil } ?? (localRuns[key]?.chat == chat && chat != nil)
                     rows += CodexTarget.lines("Last submission: " + (running ? "Running" : latest.rawValue), kind: "model")
                 }
@@ -1916,7 +1916,7 @@ final class ChatWireService: ObservableObject {
             status("Loaded skill \(name)", key: key, on: asker)
         case .finished(let outcome):
             if let run {
-                receipts.mark(run.submission, on: key.machine.slug, conversation: "now/" + run.chat.rawValue,
+                receipts.mark(run.submission, on: key.storageID, conversation: "now/" + run.chat.rawValue,
                               outcome: outcome.ok ? .completed : .stopped)
                 run.review?.stop()
             }

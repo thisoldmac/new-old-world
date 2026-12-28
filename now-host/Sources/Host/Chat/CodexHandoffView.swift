@@ -27,7 +27,7 @@ struct CodexHandoffView: View {
         alert.beginSheetModal(for: window) { complete($0 == .alertSecondButtonReturn) }
     }
 
-    private var approved: Bool { service.approvedMachine == key.machine.slug }
+    private var approved: Bool { service.approvedMachine == key.storageID }
     private var pairing: Bool { service.needsPairing || showCode }
 
     private var action: String {
@@ -40,7 +40,9 @@ struct CodexHandoffView: View {
     }
 
     var body: some View {
-        if approved {
+        if key.temporary {
+            Text("Check NOW Machine ID in the guest’s Preferences folder.")
+        } else if approved {
             Button(action) { presented = true }
                 .sheet(isPresented: $presented, onDismiss: {
                     code = ""

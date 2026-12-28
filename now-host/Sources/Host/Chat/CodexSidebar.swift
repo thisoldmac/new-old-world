@@ -41,7 +41,7 @@ final class CodexSidebar {
         defer { loading = false }
         let start = max(0, ask.cursor ?? 0)
         if start == 0 {
-            let key = "Chat.expanded." + library.key.machine.slug
+            let key = "Chat.expanded." + library.key.storageID
             if let saved = defaults?.stringArray(forKey: key) { expanded = Set(saved) }
             if let token = ask.toggle, let group = groups[token] {
                 if token.hasPrefix("m") {

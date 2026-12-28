@@ -15,6 +15,7 @@ enum Contract {
 
 enum ControlMessage: Equatable, Sendable {
     case hello(Hello)
+    case machineSaved(MachineSaved)
     case refuse(Refuse)
     case ping(id: Int)
     case pong(id: Int)
@@ -1124,6 +1125,10 @@ enum ConnectionRole: String {
     case resident
 }
 
+struct MachineSaved: Codable, Equatable, Sendable {
+    var machineUUID: UUID?
+}
+
 struct Hello: Codable, Equatable, Sendable {
     var contract: Int
     var side: String
@@ -1131,6 +1136,9 @@ struct Hello: Codable, Equatable, Sendable {
     /// `resident` by any path: a connection gets the liveness exemptions
     /// only by asking for them out loud.
     var role: String? = nil
+    var machineUUID: UUID? = nil
+    enum IdentityState: String, Codable, Sendable { case request, unavailable }
+    var machineIdentity: IdentityState? = nil
     var version: String
     /// Opaque build identity — a string that differs between two builds of
     /// the same `version`. Nil means the sender does not report one, which
@@ -2202,6 +2210,8 @@ enum ControlMessageCodec {
             throw ControlMessageError.missingType
         }
         switch probe.type {
+        case "machine.saved":
+            return .machineSaved(try decoder.decode(MachineSaved.self, from: data))
         case "hello":
             return .hello(try decoder.decode(Hello.self, from: data))
         case "refuse":
@@ -2523,6 +2533,7 @@ enum ControlMessageCodec {
                 options: [.sortedKeys, .withoutEscapingSlashes])
         }
         switch message {
+        case .machineSaved(let receipt): return try tagged("machine.saved", receipt)
         case .hello(let hello): return try tagged("hello", hello)
         case .refuse(let refuse): return try tagged("refuse", refuse)
         case .ping(let id): return try tagged("ping", ["id": id])

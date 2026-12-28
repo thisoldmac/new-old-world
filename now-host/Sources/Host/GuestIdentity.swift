@@ -154,6 +154,12 @@ struct GuestKey: Hashable, Sendable, CustomStringConvertible {
     /// The machine id at the moment this session opened.
     let machine: GuestID
     let session: UUID
+    var machineUUID: UUID? = nil
+    var temporary = false
+
+    // The public selector stays short. Durable state must survive renaming it.
+    static func identityString(_ uuid: UUID) -> String { "uuid:" + uuid.uuidString.lowercased() }
+    var storageID: String { machineUUID.map(Self.identityString) ?? machine.slug }
 
     var text: String { "\(machine.slug)-\(session.uuidString.lowercased())" }
     var description: String { text }

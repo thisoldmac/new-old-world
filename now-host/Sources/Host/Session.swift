@@ -179,6 +179,7 @@ final class Session {
 
     private let decoder = FrameDecoder()
     private var helloed = false
+    private var enrollment: (hello: Hello, offer: UUID)?
     /// What this connection is for, settled at the gate. `.session` until
     /// a hello says otherwise, so nothing can acquire the resident
     /// exemptions by arriving before its own handshake.
@@ -501,6 +502,21 @@ final class Session {
                   "wire", .warn)
             return
         }
+        if let pending = enrollment {
+            guard case .machineSaved(let receipt) = message,
+                  receipt.machineUUID == nil || receipt.machineUUID == pending.offer else {
+                protocolError("expected matching machine identity receipt")
+                return
+            }
+            enrollment = nil
+            var hello = pending.hello
+            hello.machineIdentity = receipt.machineUUID == nil ? .unavailable : nil
+            hello.machineUUID = receipt.machineUUID
+            // Another session could have arrived while the disk was writing.
+            if let reason = admit(hello) { refuse(reason); return }
+            activate(hello)
+            return
+        }
         guard helloed else {
             guard case .hello(let hello) = message else {
                 protocolError("expected hello first")
@@ -774,8 +790,8 @@ final class Session {
         case .bye(let bye):
             let name = guestName
             finish(reason: byeDescription(bye, guest: name))
-        case .hello:
-            protocolError("duplicate hello")
+        case .hello, .machineSaved:
+            protocolError("duplicate hello or machine receipt")
         case .refuse(let refusal):
             /* The other half of the revision gate. A guest refuses the
                hello it was just answered when it cannot speak this
@@ -1959,11 +1975,31 @@ final class Session {
             refuse("unknown connection role \"\(hello.role ?? "")\"")
             return
         }
+        guard (hello.machineUUID == nil || hello.machineIdentity == nil),
+              role == .session || (hello.machineIdentity == nil && hello.machineUUID == nil),
+              hello.machineUUID.map({ $0.uuid.6 >> 4 == 4 && $0.uuid.8 >> 6 == 2 }) ?? true else {
+            refuse("invalid machine identity")
+            return
+        }
         self.role = role
         if let reason = admit(hello) {
             refuse(reason)
             return
         }
+        let offer = hello.machineIdentity == .request ? UUID() : nil
+        let chunk = min(hello.chunk ?? Contract.defaultChunk,
+                        Contract.defaultChunk)
+        send(.hello(Hello(contract: Contract.revision, side: "host", machineUUID: offer,
+                          version: identity.version, name: identity.name,
+                          os: nil, chunk: chunk)))
+        if let offer {
+            enrollment = (hello, offer)
+            return
+        }
+        activate(hello)
+    }
+
+    private func activate(_ hello: Hello) {
         helloed = true
         mirrorTransfer = hello.mirrorTransfer
         updateRelaunch = hello.updateRelaunch == true
@@ -1986,11 +2022,6 @@ final class Session {
            real one running the extension. */
         let key = role == .resident ? nil : identify(hello, address)
         guestKey = key
-        let chunk = min(hello.chunk ?? Contract.defaultChunk,
-                        Contract.defaultChunk)
-        send(.hello(Hello(contract: Contract.revision, side: "host",
-                          version: identity.version, name: identity.name,
-                          os: nil, chunk: chunk)))
         let now = Date()
         health = GuestListener.SessionHealth(
             guestName: guestName, guestVersion: hello.version,

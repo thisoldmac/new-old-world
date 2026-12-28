@@ -1,3 +1,4 @@
+#include "machine_identity.h"
 #include "wire.h"
 
 #include <stdio.h>
@@ -832,7 +833,7 @@ static void send_hello(void)
              kNowContractRevision, PRODUCT_VERSION, now_build_stamp(),
              now_agent_access(), esc, sysver, extension_fields,
              now_machine_type(), model_esc, kNowDefaultChunk);
-    if (!send_control(json)) {
+    if (!now_machine_hello(json, sizeof json) || !send_control(json)) {
         fail("Sending hello failed");
         return;
     }
@@ -1030,6 +1031,13 @@ static int on_hello(const char *reply)
     if (!now_json_find_string(reply, "version", g.peer_version,
                           sizeof g.peer_version)) {
         strcpy(g.peer_version, "?");
+    }
+    {
+        char offer[64], receipt[kMachineReceiptCap];
+        if (now_json_find_string(reply, "machineUUID", offer, sizeof offer)) {
+            now_machine_receipt(offer, receipt);
+            if (!send_control(receipt)) return 0;
+        }
     }
     g.phase = kConnConnected;
     now_update_model_reset();

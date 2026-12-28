@@ -79,16 +79,15 @@
 #   Macs sharing a name were one guest and the second was refused busy,
 #   while every redeploy minted a phantom machine. It is a label now, shown
 #   to people, never compared.
-#   HOW A HOST TELLS TWO MACHINES APART IS ITS OWN BUSINESS and is not on
-#   the wire. This one anchors on the address it observed, which a guest
-#   cannot misreport — and where that address cannot distinguish (loopback,
-#   and therefore every emulated guest), on WHICH PORT the machine dialled.
-#   That is why a host may listen on several ports at once: a port is a
-#   distinction a person can configure when the network offers none. It
-#   needs no agreement from the guest, because a guest already chooses the
-#   port it dials and has never been told the number by this protocol.
-#   A stable per-machine id, if that ever bites, is still a new optional
-#   `hello` field and a change to both halves.
+#   A session guest can supply a persistent machineUUID. It names a profile,
+#   never a permission. Older peers fall back to address, model and port.
+#   With no identity file, a guest sends machineIdentity: request. A host
+#   can offer a fresh machineUUID in its hello. Only then must the first
+#   guest control be machine.saved, echoing the UUID after exclusive creation
+#   and readback, or omitting it on failure. The host waits for this receipt
+#   before admitting the session. If the receipt is lost, the next hello
+#   carries the saved UUID. A damaged or inaccessible file uses unavailable
+#   and is never overwritten. Residents do not participate.
 # - A connection may declare a ROLE in its hello. Absent or `session` is a
 #   normal guest session and is everything above. `resident` is a LIVENESS
 #   CHANNEL opened by an optional resident component on the same machine,
@@ -287,6 +286,7 @@ channels:
     address: "0"
     description: JSON control messages, framed on channel 0.
     messages:
+      machineSaved: { $ref: "#/components/messages/machineSaved" }
       hello: { $ref: "#/components/messages/hello" }
       refuse: { $ref: "#/components/messages/refuse" }
       ping: { $ref: "#/components/messages/ping" }
@@ -420,6 +420,11 @@ channels:
       message that began the transfer says which.
 
 operations:
+  guestConfirmsMachineIdentity:
+    action: receive
+    channel: { $ref: "#/channels/control" }
+    messages:
+      - $ref: "#/channels/control/messages/machineSaved"
   hostPublishesUpdates:
     action: send
     channel: { $ref: "#/channels/control" }
@@ -1627,6 +1632,9 @@ operations:
 
 components:
   messages:
+    machineSaved:
+      name: machine.saved
+      payload: { $ref: "#/components/schemas/MachineSaved" }
     hello:
       name: hello
       payload: { $ref: "#/components/schemas/Hello" }
@@ -1948,12 +1956,27 @@ components:
       payload: { $ref: "#/components/schemas/MirrorInvalidate" }
 
   schemas:
+    MachineUUID:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+    MachineSaved:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: { const: machine.saved }
+        machineUUID: { $ref: "#/components/schemas/MachineUUID" }
     Hello:
       type: object
       required: [type, contract, side, version]
       additionalProperties: false
       properties:
         type: { const: hello }
+        machineUUID: { $ref: "#/components/schemas/MachineUUID" }
+        machineIdentity:
+          enum: [request, unavailable]
+          description: Guest session only, mutually exclusive with machineUUID.
         contract:
           type: integer
           description: Contract revision; unequal revisions are refused.

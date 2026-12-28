@@ -273,6 +273,46 @@ final class GuestIdentityTests: XCTestCase {
 
     // MARK: - The wire, over loopback
 
+    func testMachineEnrollmentWaitsForReadbackAndRejectsConcurrentClone() async throws {
+        let listener = try await startedListener()
+        defer { listener.stop() }
+        let port = try XCTUnwrap(listener.boundPort)
+        let guest = FakeGuest(port: port)
+        guest.start()
+        defer { guest.connection.cancel() }
+        var hello = Hello(contract: Contract.revision, side: "guest", machineIdentity: .request,
+                          version: "test", name: "Classic", os: "9.1")
+        try guest.send(.hello(hello))
+        try await waitUntil("offer") { !guest.received.isEmpty }
+        guard case .hello(let reply) = guest.received.first else { return XCTFail("No offer") }
+        let uuid = try XCTUnwrap(reply.machineUUID)
+        XCTAssertTrue(listener.guests.isEmpty)
+        XCTAssertTrue(listener.registry.known.isEmpty)
+        try guest.send(.machineSaved(MachineSaved(machineUUID: uuid)))
+        try await waitUntil("saved") { listener.guests.first?.key.machineUUID == uuid }
+        let original = try XCTUnwrap(listener.guests.first)
+        XCTAssertTrue(original.idIsAnchored)
+        hello.machineIdentity = nil
+        hello.machineUUID = uuid
+        let clone = FakeGuest(port: port)
+        clone.start()
+        defer { clone.connection.cancel() }
+        try clone.send(.hello(hello))
+        try await waitUntil("clone refusal") { !clone.received.isEmpty }
+        guard case .refuse = clone.received.first else { return XCTFail("Clone admitted") }
+        XCTAssertEqual(listener.guests.map(\.key), [original.key])
+        guest.connection.cancel()
+        try await waitUntil("release") { listener.guests.isEmpty }
+        let redial = FakeGuest(port: port)
+        redial.start()
+        defer { redial.connection.cancel() }
+        hello.name = "Reinstalled"
+        try redial.send(.hello(hello))
+        try await waitUntil("redial") { !listener.guests.isEmpty }
+        XCTAssertEqual(listener.guests.first?.id, original.id)
+        XCTAssertNotEqual(listener.guests.first?.key, original.key)
+    }
+
     private func startedListener() async throws -> GuestListener {
         let listener = GuestListener(
             identity: .init(version: "0.1-test", name: "Test Host"),

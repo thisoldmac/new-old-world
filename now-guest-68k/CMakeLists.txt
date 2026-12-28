@@ -29,6 +29,8 @@ add_application(now-guest-68k
     # contract/ carries the headers both guests include. See its own
     # header for why the console history in particular is out here.
     ../now-guest-shared/src/console_history.c
+    ../now-guest-shared/src/machine_identity.c
+    ../now-guest-shared/src/machine_identity_classic.c
     ../now-guest-shared/src/macbinary_lengths.c
     ../now-guest-shared/src/log_retention.c
     ../now-guest-shared/src/log_retention_classic.c

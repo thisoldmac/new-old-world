@@ -148,6 +148,7 @@ run_py_path() {
 echo "== now-guest-shared (both guests compile these) =="
 run_c now-guest-shared console_history_test.c \
       "-I $repo_root/now-guest-ppc/src/console"  src/console_history.c
+run_c now-guest-shared machine_identity_test.c "" src/machine_identity.c
 run_c now-guest-shared macbinary_lengths_test.c "" src/macbinary_lengths.c
 run_py now-guest-shared macbinary_receive_bounds_source_test.py
 # The act plane's guard (P4), compiled by the 68K extension AND the
