@@ -17,11 +17,18 @@ loopback test.
 Registry tests cover address changes, display names, application changes,
 profile reload and recovery. Legacy profiles require explicit selection.
 
+In PowerPC QEMU, **Use Saved Profile** restored the alias and display name
+while keeping the replacement UUID. The signed host requested Codex access
+under the restored name. Denial kept the library hidden. Approval on retry
+reopened the saved thread and its unsent draft without another selection.
+The guest reopened both again after relaunch. This assumes the guest's
+draft file survived and the thread is still available.
+
 **Limitations.** The file is a public identifier. A copied disk used at a
 different time on an indistinguishable endpoint can look like the original.
 Remove the ID from clones before booting them on the same network. A disk
-wipe requires recovery. Hardware persistence, switching physical network
-adapters and the profile confirmation UI still need hands-on verification.
+wipe requires recovery. Hardware persistence and switching physical network
+adapters still need hands-on verification.
 
 ## Codex prompt ownership (2026-12-27)
 

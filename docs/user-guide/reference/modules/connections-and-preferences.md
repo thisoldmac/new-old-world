@@ -138,8 +138,12 @@ To recover an older profile after upgrading or wiping a disk, disconnect
 the original guest. Control-click the newly connected guest in Connections,
 choose **Use Saved Profile**, select the old profile and confirm. NOW keeps
 the new UUID and port, restores the old names and disconnects the guest.
-Approve Codex again after reconnecting. A move to a new network address
-also requires fresh Codex approval.
+After reconnecting, choose **Connect to Codex** on the PowerPC guest.
+Check the saved name and short ID on the modern Mac before approving.
+If the previous thread is still available, NOW reopens it. Unsent text
+comes from **System Folder → Preferences → New Old World Drafts v1** on
+the guest. Keep a backup of this file if you plan to wipe the disk.
+A move to a new network address also requires fresh Codex approval.
 
 ## Current limitations
 
