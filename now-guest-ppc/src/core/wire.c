@@ -3345,6 +3345,9 @@ static struct {
 
 static ConnChatNote g_chat_hook;
 static unsigned long g_chat_epoch;
+/* Connection state survives the console borrowing the chat reply hook. */
+static const char *g_chat_desktop_mode = "";
+const char *now_wire_chat_desktop_mode(void) { return g_chat_desktop_mode; }
 
 unsigned long now_wire_chat_epoch(void) { return g_chat_epoch; }
 
@@ -3578,7 +3581,7 @@ int now_wire_chat_sidebar(long cursor, const char *scope, const char *query,
     ++g.offer_seq;
     snprintf(g_chat_frame, sizeof g_chat_frame,
              "{\"type\":\"chat.chats\",\"id\":%ld,\"cursor\":%ld,\"navigator\":\"%s\","
-             "\"query\":\"%s\",\"toggle\":\"%s\"%s}",
+             "\"watchDesktop\":true,\"query\":\"%s\",\"toggle\":\"%s\"%s}",
              g.offer_seq, cursor, scope, g_chat_escaped_prompt, escaped, extra);
     return chat_ask_begin(g_chat_frame, kChatAnswerRoster, err, cap);
 }
@@ -3903,6 +3906,10 @@ static void chat_catalog_answer(const char *reply)
         return;
     }
     kind = g_chatask.kind;
+    if (kind == kChatAnswerRoster) {
+        const char *mode = chat_parse_desktop_mode(reply);
+        if (mode) g_chat_desktop_mode = mode;
+    }
     g_chatask.pending = false;
     chat_note(kind, reply);
 }
@@ -4044,6 +4051,7 @@ static void service_chat(void)
    host is thinking. Idle-safe, touches no wire. */
 static void chat_drop(void)
 {
+    g_chat_desktop_mode = "";
     ++g_chat_epoch;
     if (g_chat.pending) {
         g_chat.pending = false;
@@ -8482,6 +8490,11 @@ static int handle_frame(const char *reply)
     }
     if (now_json_type_is(reply, "chat.catalog")) {
         chat_catalog_answer(reply);
+        return 1;
+    }
+    if (now_json_type_is(reply, "chat.desktop")) {
+        const char *mode = chat_parse_desktop_mode(reply);
+        if (mode) g_chat_desktop_mode = mode;
         return 1;
     }
     if (now_json_type_is(reply, "chat.roster")) {

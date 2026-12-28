@@ -1441,6 +1441,52 @@ final class ChatServingTests: XCTestCase {
         XCTAssertEqual(record.intendedHome, .guest)
     }
 
+    func testIdleDesktopRouteChangesFollowOnlyTheOptedInGrant() async throws {
+        try await checkDesktopChanges(watch: true)
+    }
+
+    func testLegacySidebarGetsNoDesktopEvents() async throws {
+        try await checkDesktopChanges(watch: nil)
+    }
+
+    private func checkDesktopChanges(watch: Bool?) async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("paired", forKey: "Chat.CodexLiveDesktop")
+        let transport = ScriptedCodexTransport(responses: [
+            "project/list": [["data": []]], "threadSection/list": [["data": []]],
+            "thread/list": [["data": []]]
+        ])
+        installChat(script: [], permissions: defaults,
+                    reader: CodexAppServerClient(transport: transport, projectsEnabled: true))
+        let guest = try await connectedGuest()
+        let key = try XCTUnwrap(listener.guests.first?.key)
+        chatService.allowLibrary(key)
+        try guest.send(.chatChats(ChatChats(id: 1, navigator: "codex", watchDesktop: watch)))
+        let initial = try await roster(on: guest, id: 1)
+        XCTAssertEqual(initial.desktopMode, .reconnect)
+        func updates() -> [ChatDesktopMode] {
+            guest.received.compactMap {
+                if case .chatDesktop(let change) = $0 { return change.desktopMode }
+                return nil
+            }
+        }
+        XCTAssertEqual(updates(), [])
+        chatService.setLiveDesktop(false, for: key)
+        chatService.setLiveDesktop(false, for: key)
+        chatService.revoke()
+        chatService.allowLibrary(key)
+        chatService.revoke()
+        if watch == true {
+            try await waitUntil("idle Desktop updates") { updates().count >= 2 }
+        }
+        // Drain preceding events before checking for unwanted notifications.
+        try guest.send(.chatChats(ChatChats(id: 2, navigator: "now")))
+        _ = try await roster(on: guest, id: 2)
+        XCTAssertEqual(updates(), watch == true ? [.queue, .revoked] : [])
+    }
+
     func testHarnessProjectDestinationsAreIndependentOfVisibleFolders() async throws {
         let projects = (0..<25).map { i in
             ["id": "folder-\(i)", "name": "Folder \(i)", "roots": [["path": "/fixture"]]] as [String: Any]

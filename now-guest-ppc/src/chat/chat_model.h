@@ -131,6 +131,7 @@ typedef struct {
 
 /* Parsers. A malformed frame reads as failure (-1 / 0), never a crash;
    the wire has already matched type, id and which shape was asked. */
+const char *chat_parse_desktop_mode(const char *reply);
 int chat_parse_providers(const char *reply, ChatProviderRow *rows,
                          int max);
 /* One models page: returns the row count, sets *more when another page

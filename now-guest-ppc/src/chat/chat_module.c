@@ -116,7 +116,6 @@ static char g_query[81], g_toggle[9], g_folder_ref[9];
 static short g_width = 220;
 static Boolean g_managing;
 static unsigned long g_activity_check;
-static char g_desktop_mode[12];
 static int g_focus_row = -1;
 static char g_focus_ref[9];
 
@@ -1814,8 +1813,6 @@ static void chat_note(int kind, const char *reply)
             /* The first page of a fresh roster replaces what was
                drawn; later pages of the same listing append. */
             char scope[9];
-            g_desktop_mode[0] = 0;
-            now_json_find_string(reply, "desktopMode", g_desktop_mode, sizeof g_desktop_mode);
             if (now_json_find_string(reply, "navigator", scope, sizeof scope)
                 && (!strcmp(scope, "codex") || !strcmp(scope, "now"))) {
                 if (!strcmp(g_scope, "restore")) {
@@ -4897,10 +4894,12 @@ static void chat_status_text(char *out, long cap)
         return;
     }
     if (in_codex()) {
-        snprintf(out, (size_t)cap, "%s", reading_only() ? "Read only"
-                 : desktop_owned() && !strcmp(g_desktop_mode, "reconnect") ? "Reconnect Desktop in Connections on the host."
-                 : desktop_owned() && !strcmp(g_desktop_mode, "live") ? "Desktop - Live control"
-                 : desktop_owned() && !strcmp(g_desktop_mode, "queue") ? "Desktop - Messages will queue"
+        const char *mode = now_wire_chat_desktop_mode();
+        snprintf(out, (size_t)cap, "%s", !strcmp(mode, "revoked") ? "Codex access revoked on the host."
+                 : reading_only() ? "Read only"
+                 : desktop_owned() && !strcmp(mode, "reconnect") ? "Reconnect Desktop in Connections on the host."
+                 : desktop_owned() && !strcmp(mode, "live") ? "Desktop - Live control"
+                 : desktop_owned() && !strcmp(mode, "queue") ? "Desktop - Messages will queue"
                  : desktop_owned() ? "Desktop sets the model and permissions."
                  : g_codex_mode == 2 ? "Bypass: full host and network access"
                  : g_codex_mode == 1 ? "Codex reviews requests" : "Ask before escalation");

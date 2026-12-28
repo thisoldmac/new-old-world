@@ -944,8 +944,18 @@ static void test_timeline(void)
     assert(chat_page_text(&p, &t, &w, p.start[5]+2, text) == kChatOutputNav);
 }
 
+static void desktop_mode(void)
+{
+    const char *mode = chat_parse_desktop_mode("{\"desktopMode\":\"live\"}");
+    assert(mode && !strcmp(mode, "live"));
+    assert(!chat_parse_desktop_mode("{}"));
+    assert(!chat_parse_desktop_mode("{\"desktopMode\":\"unknown\"}"));
+    assert(!chat_parse_desktop_mode("{\"desktopMode\":true}"));
+}
+
 int main(void)
 {
+    desktop_mode();
     test_provider_error();
     test_timeline();
     test_sidebar_damage();

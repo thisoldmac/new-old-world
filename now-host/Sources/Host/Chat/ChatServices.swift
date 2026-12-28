@@ -80,6 +80,10 @@ final class ChatWireService: ObservableObject {
     private let permissions: UserDefaults?
     private static let desktopKey = "Chat.CodexLiveDesktop"
     @Published private(set) var liveDesktop: String?
+    private var desktopMode: ChatDesktopMode {
+        guard liveDesktop != nil else { return .queue }
+        return desktopSession?.connected == true ? .live : .reconnect
+    }
 
     @Published private(set) var desktopSession: CodexRelaySession?
     @Published private(set) var desktopStatus: String?
@@ -163,6 +167,7 @@ final class ChatWireService: ObservableObject {
                 Task { @MainActor in
                     guard let self, self.desktopAttempt == attempt, self.desktopSession != nil else { return }
                     self.desktopSession = nil
+                    self.handoff?.desktopChanged(self.desktopMode)
                     self.desktopStatus = "Connection closed. Reconnect to Desktop."
                 }
             }
@@ -172,6 +177,7 @@ final class ChatWireService: ObservableObject {
             guard desktopAttempt == attempt, session.connected else { session.close(); return }
             needsPairing = false
             desktopSession = session
+            handoff?.desktopChanged(desktopMode)
         } catch {
             if desktopAttempt == attempt {
                 desktopStatus = ((error as? CodexController.Fault) ?? .relay).rawValue
@@ -191,6 +197,7 @@ final class ChatWireService: ObservableObject {
             liveDesktop = nil
         }
         permissions?.set(liveDesktop, forKey: Self.desktopKey)
+        handoff?.desktopChanged(desktopMode)
     }
 
     private static let permissionKey = "Chat.CodexApprovedMachine"
@@ -288,6 +295,7 @@ final class ChatWireService: ObservableObject {
         permissions?.removeObject(forKey: Self.desktopKey)
         approvedMachine = nil
         permissions?.removeObject(forKey: Self.permissionKey)
+        handoff?.desktopChanged(.revoked)
         detachLibrary()
     }
 
@@ -1357,7 +1365,9 @@ final class ChatWireService: ObservableObject {
                         page.resumeRef = grant.register(target)
                         page.resumeLabel = ChatWireText.label(target.title ?? "Codex thread")
                     }
-                    page.desktopMode = liveDesktop == nil ? .queue : desktopSession?.connected == true ? .live : .reconnect
+                    let mode = desktopMode
+                    page.desktopMode = mode
+                    if request.watchDesktop == true { grant.observeDesktop(on: asker, current: mode) }
                     page.width = width
                     page.collapsed = collapsed
                     asker.send(.chatRoster(page))

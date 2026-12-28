@@ -6,6 +6,20 @@ import Foundation
 final class CodexLibrary {
     let key: GuestKey
     let sidebar = CodexSidebar()
+    private weak var desktopObserver: Session?
+    private var lastMode: ChatDesktopMode?
+
+    func observeDesktop(on session: Session, current: ChatDesktopMode) {
+        guard session.guestKey == key else { return }
+        desktopObserver = session
+        lastMode = current
+    }
+
+    func desktopChanged(_ mode: ChatDesktopMode) {
+        guard let observer = desktopObserver, observer.guestKey == key, lastMode != mode else { return }
+        lastMode = mode
+        observer.send(.chatDesktop(ChatDesktop(desktopMode: mode)))
+    }
 
     func sidebarToken(_ identity: String) -> String {
         if let token = tokens[identity] { return token }

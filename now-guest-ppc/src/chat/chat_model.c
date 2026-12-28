@@ -8,6 +8,17 @@
    writes into caller storage; a malformed frame reads as failure and
    leaves the outputs unclaimed. */
 
+const char *chat_parse_desktop_mode(const char *reply)
+{
+    char mode[16];
+    if (!reply || !now_json_find_string(reply, "desktopMode", mode, sizeof mode)) return NULL;
+    if (!strcmp(mode, "live")) return "live";
+    if (!strcmp(mode, "queue")) return "queue";
+    if (!strcmp(mode, "reconnect")) return "reconnect";
+    if (!strcmp(mode, "revoked")) return "revoked";
+    return NULL;
+}
+
 int chat_parse_providers(const char *reply, ChatProviderRow *rows,
                          int max)
 {

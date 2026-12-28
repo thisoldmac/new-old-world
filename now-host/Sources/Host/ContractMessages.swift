@@ -83,6 +83,7 @@ enum ControlMessage: Equatable, Sendable {
     case chatCatalog(ChatCatalog)
     case chatChats(ChatChats)
     case chatRoster(ChatRoster)
+    case chatDesktop(ChatDesktop)
     case chatOpen(ChatOpen)
     case chatHistory(ChatHistory)
     case chatTranscript(ChatTranscript)
@@ -825,6 +826,7 @@ enum ChatMode: String, Codable, Equatable, Sendable, CaseIterable {
 struct ChatChats: Codable, Equatable, Sendable {
     var id: Int
     var navigator: String?
+    var watchDesktop: Bool?
     var query: String?
     var toggle: String?
     var width: Int?
@@ -856,9 +858,14 @@ struct ChatRosterRow: Codable, Equatable, Sendable, Identifiable {
     var id: String { ref }
 }
 
+enum ChatDesktopMode: String, Codable, Sendable { case live, queue, reconnect, revoked }
+
+struct ChatDesktop: Codable, Equatable, Sendable {
+    let desktopMode: ChatDesktopMode
+}
+
 struct ChatRoster: Codable, Equatable, Sendable {
-    enum DesktopMode: String, Codable { case live, queue, reconnect }
-    var desktopMode: DesktopMode?
+    var desktopMode: ChatDesktopMode?
     var resumeRef: String?
     var resumeLabel: String?
     var id: Int
@@ -2336,6 +2343,8 @@ enum ControlMessageCodec {
             return .chatReset(try decoder.decode(ChatReset.self, from: data))
         case "chat.chats":
             return .chatChats(try decoder.decode(ChatChats.self, from: data))
+        case "chat.desktop":
+            return .chatDesktop(try decoder.decode(ChatDesktop.self, from: data))
         case "chat.roster":
             return .chatRoster(try decoder.decode(ChatRoster.self, from: data))
         case "chat.open":
@@ -2569,6 +2578,7 @@ enum ControlMessageCodec {
         case .chatCancel(let m): return try tagged("chat.cancel", m)
         case .chatReset(let m): return try tagged("chat.reset", m)
         case .chatChats(let m): return try tagged("chat.chats", m)
+        case .chatDesktop(let m): return try tagged("chat.desktop", m)
         case .chatRoster(let m): return try tagged("chat.roster", m)
         case .chatOpen(let m): return try tagged("chat.open", m)
         case .chatHistory(let m): return try tagged("chat.history", m)

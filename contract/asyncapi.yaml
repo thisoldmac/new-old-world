@@ -377,6 +377,7 @@ channels:
       chatCancel: { $ref: "#/components/messages/chatCancel" }
       chatReset: { $ref: "#/components/messages/chatReset" }
       chatChats: { $ref: "#/components/messages/chatChats" }
+      chatDesktop: { $ref: "#/components/messages/chatDesktop" }
       chatRoster: { $ref: "#/components/messages/chatRoster" }
       chatOpen: { $ref: "#/components/messages/chatOpen" }
       chatHistory: { $ref: "#/components/messages/chatHistory" }
@@ -1345,6 +1346,7 @@ operations:
     messages:
       - $ref: "#/channels/control/messages/chatCatalog"
       - $ref: "#/channels/control/messages/chatRoster"
+      - $ref: "#/channels/control/messages/chatDesktop"
       - $ref: "#/channels/control/messages/chatTranscript"
       - $ref: "#/channels/control/messages/chatProjectRoster"
       - $ref: "#/channels/control/messages/chatSkillRoster"
@@ -1890,6 +1892,9 @@ components:
       name: chat.reset
     chatChats:
       name: chat.chats
+    chatDesktop:
+      name: chat.desktop
+      payload: { $ref: "#/components/schemas/ChatDesktop" }
     chatRoster:
       name: chat.roster
     chatOpen:
@@ -4163,6 +4168,9 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.chats }
+        watchDesktop:
+          type: boolean
+          description: With a Codex sidebar request, opt into chat.desktop changes for this connection and library grant only.
         navigator:
           enum: [restore, now, codex]
           description: Request a structured sidebar. Absence preserves the console directory.
@@ -4182,13 +4190,26 @@ components:
         roster never carries transcript text, which is what makes it
         affordable to draw a sidebar on a machine that cannot hold the
         chats it is listing.
+    ChatDesktopMode:
+      enum: [queue, live, reconnect, revoked]
+      description: Route for new Desktop turns, or revoked when this guest loses access.
+    ChatDesktop:
+      type: object
+      required: [type, desktopMode]
+      additionalProperties: false
+      description: >
+        Unsolicited update after an opted-in Codex roster. Does not answer
+        an outstanding request, change an active turn or replace sidebar rows.
+      properties:
+        type: { const: chat.desktop }
+        desktopMode: { $ref: '#/components/schemas/ChatDesktopMode' }
     ChatRoster:
       type: object
       required: [type, id, chats, more]
       additionalProperties: false
       properties:
         type: { const: chat.roster }
-        desktopMode: { enum: [queue, live, reconnect], description: Current route for new Desktop turns in this Codex roster. }
+        desktopMode: { $ref: '#/components/schemas/ChatDesktopMode' }
         resumeRef: { type: string, description: Fresh connection ref for the last saved conversation on restore only. }
         resumeLabel: { type: string, description: Display label for a resumed conversation outside the visible roster. }
         navigator: { enum: [now, codex] }
