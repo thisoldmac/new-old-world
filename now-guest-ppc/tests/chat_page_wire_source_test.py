@@ -267,4 +267,12 @@ if "SetPort(saved_port);" not in dialog_body[dispose_at:]:
         "draw without setting one of its own draws through it."
     )
 
+# A fresh connection needs its initial mode before any change is pushed.
+WIRE = uncommented((SRC / "core" / "wire.c").read_text())
+PAGED = function_body(WIRE, "static void chat_paged_answer(", "wire.c")
+if not re.search(r"g_chatask\.id.*?kind == kChatAnswerRoster.*?"
+                 r"chat_parse_desktop_mode\(reply\).*?chat_note\(", PAGED, re.S):
+    raise SystemExit("chat_paged_answer: capture Desktop mode from the matched "
+                     "roster before notifying Chat or the initial footer is stale.")
+
 print("chat_page_wire_source_test: all passed")

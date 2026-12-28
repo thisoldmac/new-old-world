@@ -3906,10 +3906,6 @@ static void chat_catalog_answer(const char *reply)
         return;
     }
     kind = g_chatask.kind;
-    if (kind == kChatAnswerRoster) {
-        const char *mode = chat_parse_desktop_mode(reply);
-        if (mode) g_chat_desktop_mode = mode;
-    }
     g_chatask.pending = false;
     chat_note(kind, reply);
 }
@@ -3924,6 +3920,10 @@ static void chat_paged_answer(const char *reply, int kind)
     if (!g_chatask.pending || g_chatask.kind != kind
         || now_json_find_int(reply, "id", -1) != g_chatask.id) {
         return;
+    }
+    if (kind == kChatAnswerRoster) {
+        const char *mode = chat_parse_desktop_mode(reply);
+        if (mode) g_chat_desktop_mode = mode;
     }
     g_chatask.pending = false;
     chat_note(kind, reply);
