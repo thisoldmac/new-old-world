@@ -9643,12 +9643,13 @@ components:
       pccard:
         columns: [Field, Raw, Meaning]
         description: >
-          Card Services' own view via CSGetCardServicesInfo ($AAF0,
-          selector 7) over the same Mixed Mode dispatch: CS version and
-          socket count, plus the CS vendor string. Touches no socket and
+          Read the compliance level and socket count with PCCardGetCardServicesInfo
+          when exported by PCCard. Older systems use CSGetCardServicesInfo
+          ($AAF0, selector 7) via Mixed Mode, including the vendor string
+          when available. Touches no socket and
           no card - a card's own identity lives in its CIS, which stays out
           of the census (the 1400c's CIS-freeze history) until a gated
-          design exists. Metal-proven: CS 2.01, 4 sockets.
+          design exists. Legacy path metal-proven on the 1400c with CS 2.01 and 4 sockets.
       power:
         columns: [Battery, Raw, Meaning]
         description: >
@@ -9662,7 +9663,9 @@ components:
           The Name Registry (Open Firmware device tree). Resolved from
           NameRegistryLib and gated on gestaltNameRegistryVersion, so a
           pre-PCI Mac (the 1400c) answers `absent` without touching the
-          library; a PCI Mac enumerates its device-tree nodes. Read-only.
+          library; a PCI Mac enumerates its device-tree nodes in traversal
+          order with a zero-based cursor. Only a clean empty walk means
+          absent. A read error yields failed or partial. Read-only.
       pram:
         columns: [Offset, Raw, Meaning]
         description: >

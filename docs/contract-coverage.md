@@ -707,7 +707,7 @@ the contract or from the other's order.
 | `pccard` | ✅ | 🚫 | **absent**, gated on Gestalt: PCMCIA arrived after this Mac |
 | `pram` | partial | ✅ | **partial** — 20 of 256 bytes, and the one that matters most here |
 | `power` | ✅ | ✅ | the Power Manager; `absent` on a desktop |
-| `pci` | 🚫 | 🚫 | **absent** on both: no 68K Mac has a Name Registry |
+| `pci` | ✅ | 🚫 | **absent** on 68K. PowerPC walks the Name Registry where available. |
 | `scsi` | ✅ | ⛔ | **refused**: an INQUIRY scan is active bus I/O, never attended here |
 
 ✅ answers with rows · 🚫 the MACHINE said no (`absent`) · ⛔ THIS BUILD
