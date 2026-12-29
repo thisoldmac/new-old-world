@@ -36,6 +36,25 @@ enum WorkbenchHistory {
             .filter { $0.localizedCaseInsensitiveContains(query) }.joined(separator: "\n")
     }
 
+    // Only human-facing events belong in scrollback. Tool arguments,
+    // raw results and hidden reasoning never enter this projection.
+    static func activity(_ item: [String: Any]) -> String? {
+        if let summary = CodexAppServerClient.workSummary(item) {
+            return (summary.failed ? "Failed · " : "") + summary.text
+        }
+        switch item["type"] as? String {
+        case "agentMessage" where item["phase"] as? String == "commentary":
+            return item["text"] as? String
+        case "dynamicToolCall", "mcpToolCall":
+            return ChatToolSession.toolLabel(item["tool"] as? String ?? "Tool")
+                + " · " + (item["status"] as? String ?? "unknown")
+        case "webSearch": return "Web search"
+        case "enteredReviewMode": return "Review started"
+        case "exitedReviewMode": return "Review finished"
+        default: return nil
+        }
+    }
+
     static func codex(_ data: Data, view: ChatHistory.View, query: String?) throws -> [ChatTranscriptRow] {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]] else {
             throw CodexTarget.unavailable
@@ -64,11 +83,7 @@ enum WorkbenchHistory {
                 }
                 let summary = CodexAppServerClient.workSummary(item)
                 if view == .work {
-                    if let summary { add((summary.failed ? "Failed · " : "") + summary.text) }
-                    if type == "dynamicToolCall" || type == "mcpToolCall" {
-                        add(ChatToolSession.toolLabel(item["tool"] as? String ?? "Tool")
-                            + " · " + (item["status"] as? String ?? "unknown"))
-                    }
+                    if let event = activity(item) { add(event) }
                     if type == "plan" { add(item["text"] as? String ?? "") }
                 } else if view == .changes, type == "fileChange" {
                     for change in item["changes"] as? [[String: Any]] ?? [] {
@@ -76,6 +91,13 @@ enum WorkbenchHistory {
                         add(change["diff"] as? String ?? "No patch recorded", kind: "model")
                     }
                 } else if view == .output, type == "commandExecution" {
+                    if let query, !query.isEmpty {
+                        guard summary?.call == query else { continue }
+                        add("$ " + (item["command"] as? String ?? "Command unavailable"), kind: "model")
+                        add(item["aggregatedOutput"] as? String ?? "No output recorded", kind: "model")
+                        if let ms = item["durationMs"] as? Int { add("Duration: \(ms) ms") }
+                        return rows
+                    }
                     add(item["cwd"] as? String ?? "")
                     if let ms = item["durationMs"] as? Int { add("Duration: \(ms) ms") }
                     add(item["command"] as? String ?? "Command unavailable")
@@ -83,6 +105,7 @@ enum WorkbenchHistory {
                     if let summary { add(summary.text) }
                 }
             }
+            if view == .work { rows += CodexTurnFailure.rows(turn) }
         }
         return rows
     }
@@ -93,6 +116,7 @@ enum WorkbenchHistory {
             if view == .search, let query, row.text.localizedCaseInsensitiveContains(query) {
                 return CodexTarget.lines(matches(row.text, query: query), kind: row.kind.rawValue)
             }
+            if view == .output && query?.isEmpty == false { return [] }
             guard row.kind == .tool, view == .work || view == .output else { return [] }
             let label = row.toolName ?? "Tool"
             let title = row.toolOK == false ? "Failed · " + label : label

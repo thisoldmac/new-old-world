@@ -273,6 +273,123 @@ final class GuestIdentityTests: XCTestCase {
 
     // MARK: - The wire, over loopback
 
+    func testUUIDSurvivesRenameReinstallAddressAndProfileReload() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let uuid = UUID()
+        let book = GuestRegistry(defaults: defaults)
+        let old = GuestAddress(text: "192.0.2.1")
+        let first = book.identify(address: old, name: "Mac", operatingSystem: "9.1",
+                                  occupiedSlots: [], listenPort: 5250, machineUUID: uuid)
+        let alias = try book.rename(first.id, to: "Power Mac").get()
+        let reopened = GuestRegistry(defaults: defaults)
+        let other = reopened.identify(address: old, name: "Mac", operatingSystem: "9.1",
+                                      occupiedSlots: [], listenPort: 5250, machineUUID: UUID())
+        let legacy = reopened.identify(address: old, name: "Mac", operatingSystem: "9.1",
+                                       occupiedSlots: [], listenPort: 5250)
+        XCTAssertNotEqual(legacy.id, alias)
+        XCTAssertNotEqual(other.id, alias)
+        let moved = reopened.identify(address: GuestAddress(text: "192.0.2.7"), name: "Side build",
+                                      operatingSystem: "9.2.2", occupiedSlots: [0],
+                                      listenPort: 5251, machineUUID: uuid)
+        XCTAssertEqual(moved.id, alias)
+        XCTAssertEqual(moved.key, first.key)
+        XCTAssertEqual(moved.storageID, first.storageID)
+        XCTAssertEqual(moved.address, "192.0.2.7")
+        XCTAssertEqual(moved.listenPort, 5251)
+        XCTAssertEqual(reopened.known.count, 3)
+        XCTAssertEqual(GuestRegistry(defaults: defaults).record(for: alias), moved)
+    }
+
+    func testProfileRecoveryRequiresCurrentRecordsAndRetainsNewUUID() throws {
+        let book = registry()
+        let address = GuestAddress(text: "127.0.0.1")
+        let old = book.identify(address: address, name: "Mac", operatingSystem: "9", occupiedSlots: [])
+        let fresh = book.identify(address: address, name: "Mac", operatingSystem: "9",
+                                  occupiedSlots: [], machineUUID: UUID())
+        XCTAssertNotEqual(old.id, fresh.id)
+        _ = try book.renameDisplayName(old.key, to: "Original").get()
+        XCTAssertFalse(book.restoreProfile(old, onto: fresh))
+        let saved = try XCTUnwrap(book.record(for: old.id))
+        XCTAssertTrue(book.restoreProfile(saved, onto: fresh))
+        XCTAssertEqual(book.known.count, 1)
+        XCTAssertEqual(book.known.first?.key, fresh.key)
+        XCTAssertEqual(book.known.first?.id, old.id)
+        XCTAssertEqual(book.known.first?.displayName, "Original")
+        XCTAssertFalse(book.forget(old.key))
+    }
+
+    func testUnavailableIdentityCannotTakeOverLegacyProfile() async throws {
+        let listener = try await startedListener()
+        defer { listener.stop() }
+        let guest = FakeGuest(port: try XCTUnwrap(listener.boundPort))
+        guest.start()
+        defer { guest.connection.cancel() }
+        try guest.send(.hello(Hello(contract: Contract.revision, side: "guest", machineIdentity: .request,
+                                    version: "test", name: "Mac")))
+        try await waitUntil("offer") { !guest.received.isEmpty }
+        try guest.send(.machineSaved(MachineSaved(machineUUID: nil)))
+        try await waitUntil("temporary dial") { !listener.guests.isEmpty }
+        XCTAssertTrue(try XCTUnwrap(listener.guests.first).key.temporary)
+        XCTAssertTrue(listener.registry.known.isEmpty)
+    }
+
+    func testDifferentReadbackCannotClaimAProfile() async throws {
+        let listener = try await startedListener()
+        defer { listener.stop() }
+        let guest = FakeGuest(port: try XCTUnwrap(listener.boundPort))
+        guest.start()
+        defer { guest.connection.cancel() }
+        try guest.send(.hello(Hello(contract: Contract.revision, side: "guest", machineIdentity: .request,
+                                    version: "test", name: "Mac")))
+        try await waitUntil("offer") { !guest.received.isEmpty }
+        try guest.send(.machineSaved(MachineSaved(machineUUID: UUID())))
+        try await waitUntil("rejected offer") { guest.received.count > 1 }
+        XCTAssertTrue(listener.guests.isEmpty)
+        XCTAssertTrue(listener.registry.known.isEmpty)
+    }
+
+    func testMachineEnrollmentWaitsForReadbackAndRejectsConcurrentClone() async throws {
+        let listener = try await startedListener()
+        defer { listener.stop() }
+        let port = try XCTUnwrap(listener.boundPort)
+        let guest = FakeGuest(port: port)
+        guest.start()
+        defer { guest.connection.cancel() }
+        var hello = Hello(contract: Contract.revision, side: "guest", machineIdentity: .request,
+                          version: "test", name: "Classic", os: "9.1")
+        try guest.send(.hello(hello))
+        try await waitUntil("offer") { !guest.received.isEmpty }
+        guard case .hello(let reply) = guest.received.first else { return XCTFail("No offer") }
+        let uuid = try XCTUnwrap(reply.machineUUID)
+        XCTAssertTrue(listener.guests.isEmpty)
+        XCTAssertTrue(listener.registry.known.isEmpty)
+        try guest.send(.machineSaved(MachineSaved(machineUUID: uuid)))
+        try await waitUntil("saved") { listener.guests.first?.key.machineUUID == uuid }
+        let original = try XCTUnwrap(listener.guests.first)
+        XCTAssertTrue(original.idIsAnchored)
+        hello.machineIdentity = nil
+        hello.machineUUID = uuid
+        let clone = FakeGuest(port: port)
+        clone.start()
+        defer { clone.connection.cancel() }
+        try clone.send(.hello(hello))
+        try await waitUntil("clone refusal") { !clone.received.isEmpty }
+        guard case .refuse = clone.received.first else { return XCTFail("Clone admitted") }
+        XCTAssertEqual(listener.guests.map(\.key), [original.key])
+        guest.connection.cancel()
+        try await waitUntil("release") { listener.guests.isEmpty }
+        let redial = FakeGuest(port: port)
+        redial.start()
+        defer { redial.connection.cancel() }
+        hello.name = "Reinstalled"
+        try redial.send(.hello(hello))
+        try await waitUntil("redial") { !listener.guests.isEmpty }
+        XCTAssertEqual(listener.guests.first?.id, original.id)
+        XCTAssertNotEqual(listener.guests.first?.key, original.key)
+    }
+
     private func startedListener() async throws -> GuestListener {
         let listener = GuestListener(
             identity: .init(version: "0.1-test", name: "Test Host"),

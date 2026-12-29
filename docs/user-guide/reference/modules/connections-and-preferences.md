@@ -9,7 +9,7 @@ authority: [docs/architecture.md, docs/naming.md, docs/onboarding.md, contract/a
 module_ids: [settings]
 source_dependencies: [now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/NavigationLayout.swift, now-host/Sources/Host/GuestListener.swift, now-host/Sources/Host/ConnectionsModel.swift, now-host/Sources/Host/ConnectionsModuleView.swift, now-host/Sources/Host/UpdateProvider.swift, now-host/Sources/Host/OnboardingPortal.swift, now-host/Sources/Host/OnboardingView.swift, now-host/Sources/Host/ClassicSetupImageBuilder.swift, now-host/Sources/Host/AppearancePreferences.swift, now-host/Sources/Host/SettingsWindowController.swift, now-host/Sources/Host/HostSettingsView.swift, now-host/Sources/Host/HostSettingsNavigation.swift, now-host/Sources/Host/ContinuityConnectionDefaults.swift, now-guest-ppc/src/connection, now-guest-ppc/src/update, now-guest-ppc/src/core/prefs.c, now-guest-68k/src/ui/window.c]
 media_ids: [settings-host, settings-ppc]
-last_verified: 2026-12-24
+last_verified: 2026-12-28
 ---
 
 <!-- now-doc-provenance: generated reviewed=false -->
@@ -126,10 +126,37 @@ machine reconnects under a new session before being relaunched. The
 notice underneath names the build waiting to be picked up and updates
 itself the moment this Mac can confirm it.
 
+## Machine identity
+
+On first connection, the host offers a UUID. The guest writes it to
+**System Folder → Preferences → NOW Machine ID** and reads it back.
+Keep this file when replacing NOW. The UUID survives a change of address,
+port or application name. The short machine ID is the address you can type.
+The session ID expires when the connection ends.
+
+To recover an older profile after upgrading or wiping a disk, disconnect
+the original guest. Control-click the newly connected guest in Connections,
+choose **Use Saved Profile**, select the old profile and confirm. NOW keeps
+the new UUID and port, restores the old names and disconnects the guest.
+After reconnecting, choose **Connect to Codex** on the PowerPC guest.
+Check the saved name and short ID on the modern Mac before approving.
+If the previous thread is still available, NOW reopens it. Unsent text
+comes from **System Folder → Preferences → New Old World Drafts v1** on
+the guest. Keep a backup of this file if you plan to wipe the disk.
+A move to a new network address also requires fresh Codex approval.
+
 ## Current limitations
 
-Guest display name is the current connection identity. Two live machines with
-the same name collide intentionally rather than being guessed apart.
+Two machines may have the same display label. Two simultaneous connections
+cannot use the same UUID. Before using a cloned disk, quit NOW on the clone
+and move **NOW Machine ID** out of its Preferences folder. Relaunch NOW
+to get a new UUID. Keep the original disk unchanged.
+
+An unreadable or damaged identity file produces a temporary session.
+Check disk space and permissions. Back up the file before replacing it.
+Older guests still rely on network details and can need separate ports.
+The UUID identifies a profile on a trusted network. It cannot authenticate
+a machine or distinguish copies of a disk used at different times.
 
 Classic update signing, internet discovery, and host self-update are not
 implemented. The connected host is the only provider, and the flow is not yet

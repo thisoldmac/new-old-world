@@ -18,6 +18,10 @@ for constructor in (
 if "now_control_adopt(owner, g_browser, kNowControlProcDataBrowser)" not in sessions:
     raise SystemExit("Chat sessions Data Browser is absent from the control registry")
 
+show = module.split("static void chat_show(Boolean visible)\n{", 1)[1].split("HideControl(g_more_btn)", 1)[0]
+if "set_visible(g_harness, g_r.sidebar_visible > 0, true)" not in show:
+    raise SystemExit("Returning to Chat must restore the harness picker even without a new roster")
+
 roster = module.split("case kChatAnswerRoster:", 1)[1].split(
     "case kChatAnswerProjects:", 1
 )[0]
@@ -78,6 +82,9 @@ if "chat_turn_begin();" not in queue_fn:
 result_answer = wire.split("static void chat_result_answer(", 1)[1].split(
     "static void service_chat", 1
 )[0]
+if "if (running > g.offer_seq) g.offer_seq = running;" not in result_answer:
+    raise SystemExit("Rejoining a previous session can reuse the running id for a new ask")
+
 for required in ("g_chatask.kind == kChatAnswerQueued",
                  "!now_json_find_bool(reply, \"ok\", 1)",
                  "id == g_chatask.id",

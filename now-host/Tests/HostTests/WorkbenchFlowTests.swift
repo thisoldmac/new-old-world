@@ -11,6 +11,8 @@ final class WorkbenchFlowTests: XCTestCase {
         let pending = Task { await review.ask(question) }
         for _ in 0..<100 where event == nil { await Task.yield() }
         let ref = try XCTUnwrap(event?.allowRef)
+        XCTAssertEqual(event?.choiceLabels, ["Debug", "Release"])
+        XCTAssertEqual(event?.freeText, false)
         XCTAssertFalse(review.answer(ref))
         XCTAssertFalse(review.answer(ref, text: "3"))
         XCTAssertTrue(review.answer(ref, text: "2"))

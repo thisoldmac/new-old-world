@@ -14,6 +14,261 @@ search:
 walk and the native Card Services query on the same boot. Also recheck the
 1400c legacy trap fallback. Host fixtures exercise both paths without a card.
 
+## Machine identity (2026-12-28)
+
+PowerPC and 68K guests in QEMU enrolled with distinct UUIDs and preserved
+them on reconnect. The signed host recognized both after relaunch. The
+68K guest kept its UUID and alias through app replacement, a listener
+port change and a cold boot. The host refused concurrent claims in a
+loopback test.
+Registry tests cover address changes, display names, application changes,
+profile reload and recovery. Legacy profiles require explicit selection.
+
+In PowerPC QEMU, **Use Saved Profile** restored the alias and display name
+while keeping the replacement UUID. The signed host requested Codex access
+under the restored name. Denial kept the library hidden. Approval on retry
+reopened the saved thread and its unsent draft without another selection.
+The guest reopened both again after relaunch. This assumes the guest's
+draft file survived and the thread is still available.
+
+**Limitations.** The file is a public identifier. A copied disk used at a
+different time on an indistinguishable endpoint can look like the original.
+Remove the ID from clones before booting them on the same network. A disk
+wipe requires recovery. Hardware persistence and switching physical network
+adapters still need hands-on verification.
+
+## Codex prompt ownership (2026-12-27)
+
+**Experimental live control.** A PowerPC Mac OS 9.1 guest in QEMU used
+the native NOW app and a paired Desktop in a disposable thread. The guest
+streamed text, steered the same turn and stopped it. Desktop confirmed
+the interruption. After a host restart and manual reconnect, an asynchronous
+question appeared as a complete message during the turn. The guest replied
+through Steer and Desktop returned the answer.
+
+**Connections and guest Chat.** In QEMU, the project list replaced the
+waiting row after host approval without another guest action. The guest
+showed one numbered question at a time and Desktop received the selected
+label and typed answer together. Restarting NOW restored the thread and
+asked for a host reconnect. A send before reconnect preserved the draft
+and left the Desktop thread unchanged.
+
+**Live command approvals.** A test-only setup step set a disposable
+Desktop thread to on-request approval, user review and a read-only
+sandbox. The QEMU guest denied a command, allowed it once and denied
+the same request on the next turn. Desktop recorded two declines without
+exit codes and one completed command with exit code zero. Normal NOW
+turns inherit the Desktop thread settings.
+
+**Live asynchronous questions.** Desktop sent questions on completed
+assistant messages rather than issuing a blocking RPC. The PowerPC guest
+in QEMU used Answer for a numbered choice and a two-question batch with
+free text. Desktop recorded the selected labels and text against the
+original message and zero-based question indexes. Skipping the first
+question sent only the second answer at its original index. These checks
+used a disposable thread previously switched to Plan mode. NOW does not
+change the thread's mode.
+
+**Still unverified live.** The separate blocking question RPC, file changes
+and permission grants still need live verification. Physical hardware
+remains open.
+
+**Signed onboarding.** An Apple Development build completed browser
+authorization and created a new controller from Connections in an isolated
+profile. Initial enrollment accepts a missing or null identity hash before
+key creation. Refresh still requires the enrolled identity hash.
+Pairing and a live QEMU turn succeeded. A rebuild with a different code
+hash and the same Apple Development identity reconnected with the same
+key and completed a second guest turn. Neither connection stalled for
+Keychain approval. This exercise did not test migration of a key created
+by another executable. Initial connection requires one paired environment
+and Keychain access.
+Existing grants default to queue mode.
+
+**Startup reconnect.** NOW tries the remembered Desktop once on launch
+when live control, a guest grant and a controller record are present.
+Queue mode and revocation disable this attempt. A failed attempt leaves
+Reconnect Desktop available. The signed host connected to QEMU with the
+grant removed. The enabled launch path still needs a signed live check.
+
+**Switching and transcript refresh.** A Mac OS 9.1 QEMU guest against
+delayed test replies accepted a selection during open and kept the last
+selection during history loading. Three revisions each arrived in two
+pages. Thirteen samples during refresh showed only complete revisions.
+This checks the guest with controlled timing. Long-running Desktop turns
+and physical Mac scrolling still need observation.
+
+**Idle Desktop status verified in QEMU.** After the signed host restarted,
+the PowerPC guest restored the thread and showed the reconnect instruction.
+Reconnecting in Connections changed the footer to live control. Switching
+to queue mode and revoking access also updated the footer. The draft
+remained unsent and the transcript stayed unchanged through all three
+updates. Older guests still need a roster refresh.
+
+**Queue-only limitation.** Queue submission preserves the thread
+but gives the reader no reply channel for approvals or model questions.
+The live waiting flags can also be absent on a separate reader. The
+thread creator does not determine who currently owns its turns.
+
+**Unverified on hardware.** Exercise a network escalation followed by
+a question on a NOW-owned turn, disconnect while the question is open
+and verify one answer reaches the original request. Long details need
+a guest advertising reviewParts. Secret questions remain unsupported.
+
+## Guest exit during Chat turns (2026-12-26)
+
+Loopback tests cover offline Codex completion, rejoining the first turn
+of a new thread, replacing pending approval references and stopping
+a rejoined NOW Chat provider. In-flight execution requires a running
+host. A guest-only tool may fail while disconnected. Verification on
+a physical PowerBook remains open.
+
+## PowerPC Chat inline requests (2026-12-26)
+
+**Tested in Mac OS 9.1 QEMU with a scripted provider.** The guest
+kept the request above the prompt during scrollback and showed it
+again after switching threads. The test host received the one-click
+approval, both keyboard decisions and the selected answer. Separate
+checks covered free text and draft restoration after accelerated expiry.
+
+Decision markers
+belong to the live transcript and can disappear when the host replaces
+history. Physical PowerBook verification is outstanding.
+
+## Codex provider errors in PowerPC Chat (2026-12-26)
+
+**Tested in Mac OS 9.1 QEMU with scripted provider data.** The guest
+displayed a long failure message live, after a changed snapshot and
+after reconnecting to a new host session. A failed turn contributes
+its public error message to conversation and work history. The host
+excludes diagnostic fields from these rows. A single live receipt
+can abbreviate an oversized message. Reloaded history pages the text.
+
+**Pending hardware confirmation.** Check the failed turn on the
+PowerBook. An error discarded by the provider before a turn was
+recorded cannot be reconstructed from Codex history.
+
+## Codex workspace submission diagnostics (2026-12-26)
+
+**Tested with scripted app-server replies.** NOW names failed model,
+configuration and workspace checks. A confirmed preflight refusal lets
+the guest restore its draft. A missing turn or queue receipt leaves the
+outcome uncertain. Check Desktop before resubmitting. The host records
+the stage and failed check in the Codex log category without recording
+the prompt, workspace path or provider response.
+
+**Observed on hardware.** The host refused a resume with one additional
+writable root before sending the prompt. A preflight failure also appeared
+as busy. Resumed threads now accept a list of absolute paths. NOW supplies
+an explicit policy for each new turn and does not copy those paths into
+the turn's write permissions. New threads still require an empty list
+in Ask and Auto. A preflight refusal returns its reason and the draft
+flag separately from a running-thread conflict.
+
+**Observed on the PowerBook.** The retry passed the root check and
+started a turn. A separate provider refusal ended it. An outside-workspace
+approval still needs hardware confirmation.
+
+## PowerPC Chat activity (2026-12-25)
+
+**Tested with scripted Codex events in Mac OS 9.1 QEMU.** Public
+commentary uses message formatting. Each consecutive group of operations
+has its own disclosure. A command with an item ID can request its command
+line and output in pages, independently of conversation scrollback.
+Opening a command and refreshing the latest page kept its output visible.
+The guest remembers up to 32 open groups in the current conversation
+and holds one page of command detail at a time.
+
+**Unverified on hardware.** Check a live Desktop thread with a long
+build and a failed command on the PowerBook. Older hosts and providers
+without command identities cannot supply targeted output. When the
+provider supplies no structured action, labels use recognized shell
+operations or a generic fallback. Raw arguments stay in the output view.
+
+## Desktop progress in an open PowerPC conversation (2026-12-25)
+
+**Host tested against active Desktop threads.** Summary reads omitted
+commands and commentary, and a second size check dropped full replies
+above 1 MiB. The host requests the newest turn with activity and images
+deferred, then follows its cursor for older summaries. The transport and
+decoder now share the 8 MiB record limit. A failed refresh preserves
+the last displayed snapshot. The earlier emulator fixture included
+commands in summary responses, so it missed this distinction.
+
+**Recovery tested with a live Desktop reader and a scripted Mac OS 9.1
+QEMU session.** The independent reader can report an unfinished Desktop
+turn as interrupted even as items accumulate. NOW treats recent item
+times or growth on the same turn as evidence of work for 90 seconds.
+Without fresh evidence it shows a waiting status and keeps checking
+while following the latest page. An interrupted turn with a completion
+timestamp is displayed as interrupted. In QEMU a host restart restored
+the active conversation and the final reply arrived without resubmission.
+The new statuses still need hardware verification. The reader cannot
+confirm unsaved work or take control of the Desktop turn.
+
+## PowerPC conversation recovery (2026-12-25)
+
+**Tested in Mac OS 9.1 QEMU with a scripted Codex reader.** New
+Desktop-side messages appeared in the open thread, a malformed refresh
+kept the previous transcript, and paging up held the reading position.
+Returning to the end caught up. Work, Changes and Output showed the
+recorded events. A host restart restored the selected thread and draft.
+Losing the host during a question and follow-up left the sent text
+available for manual recovery. Quitting and relaunching the guest
+restored unsent text.
+
+Changing connections entirely while another Workshop page was visible
+initially left Chat showing the previous session. After an in-place
+update to guest build `b8b19c18d7f9`, repeating that test restored the
+new history, project and draft. Malformed and successful refreshes were
+rechecked on this build. The test exercised the host and PowerPC wire
+and UI. Live Desktop persistence timing and physical network recovery
+remain unverified.
+
+**Limits.** The guest follows saved Codex turns while idle at the end.
+The Desktop owner can have newer private state. An interrupted report
+from a separate reader cannot prove cancellation. Link loss closes
+local tools and decisions and detaches the Desktop monitor. It does
+not request withdrawal of work already queued with Desktop. Explicit
+Stop still requests withdrawal before pickup. The guest never retries
+a submitted prompt on reconnect. Saved conversation recovery depends
+on a stable machine ID and current access. Drafts on disk are local,
+unencrypted and limited to six saved conversation identities.
+
+## Codex access after an address change (2026-12-25)
+
+A PowerBook returned on a different LAN address with a new automatic
+machine ID. The old ID still held the single library grant, leaving
+the new ID without a way to request access. Connect to Codex now asks
+the host to replace an inactive grant explicitly. An attached session
+keeps its grant. The harness picker is restored when Chat reopens so
+NOW Chat remains reachable without Codex approval.
+
+The registry still treats the new address as a separate machine. Moving
+a grant on physical hardware after an address change needs verification.
+
+## PowerPC Chat Markdown (2026-12-25)
+
+**Native tests and PowerPC build passed.** Assistant text supports simple
+emphasis, inline code, lists, quotes, rules and links with visible destinations.
+Links are display-only. Nested spans remain outside this subset.
+Assistant pipe tables use measured widths, column alignment, wrapped
+cells and header arrows for horizontal scrolling. The parser accepts
+2 to 16 columns and rows up to 2047 MacRoman bytes. Escape literal pipes
+with a backslash. Irregular rows fall back to ordinary transcript text.
+Native tests cover streaming, alignment, resizing and literal contexts.
+Mac OS 9.1 QEMU showed the saved table, a streaming table with wrapped
+and styled cells, and horizontal navigation in both directions using
+the arrow keys with an empty composer. Header clicks and physical
+hardware remain unverified.
+
+Inline matching looks ahead at most 512 bytes per delimiter. Source text
+remains intact for copying. In Mac OS 9.1 QEMU, a saved reply showed the
+expected faces, hanging indents, quote bar, rule and link destination.
+A streamed reply switched from literal markers to bold when the closing
+delimiter arrived. A shrinking row count still needs an emulator check.
+Physical hardware verification is pending.
+
 ## PowerPC Chat workbench (2026-12-25)
 
 **Tested in a Mac OS 9.1 emulator with scripted providers.** The Work
@@ -201,13 +456,10 @@ single usable root. The first send retains its reference and leaves a
 fresh draft action. Wire tests cover returning home, continuing the
 created thread and a directory exceeding one roster frame.
 
-By default a Desktop handoff approval lasts for the open thread on
-its current connection. A denial is never remembered. Connections
-offers automatic use of Desktop model and permissions for all threads
-owned by Desktop on the approved Mac. This opt-in survives reconnects
-and host restarts. Revoking Codex access clears it. Command approvals
-remain independent. Repeated handoff on the physical PowerBook still
-needs verification.
+The machine's Codex library grant now covers continuing Desktop-owned
+threads. Each send and queued follow-up checks the workspace and live
+grant. Action approvals remain independent. Repeated handoff on the
+physical PowerBook still needs verification.
 
 ## Guest-initiated tool use (2026-12-24)
 
@@ -26021,17 +26273,9 @@ Open, from this slice:
   for the wrong machine — addressing is checked before any of them — but
   a caller reading one of those results alone still has to remember what
   it asked about.
-- **The real fix is still a guest-minted id in `hello`.** A stable id the
-  MACHINE knows would survive a DHCP change without a rename and would
-  tell two emulated guests apart. It is a contract change and both
-  guests, deliberately not half-implemented here. The candidates and
-  their failure modes — boot volume creation date (a cloned disk yields
-  two machines with one id), a self-assigned id in the guest's own
-  preferences (PPC preferences key off the BINARY'S name, so a side build
-  mints a new one), PRAM (wiped every power cycle on the 180c), the
-  Ethernet address (it belongs to a SCSI-Ethernet dongle that moves) —
-  are recorded in `GuestRegistry`'s header so the next attempt starts
-  where this one stopped.
+- **Persistent UUIDs supersede address matching on updated guests.** See
+  the machine identity check above for current limits. Legacy peers still
+  use address, fingerprint and loopback port.
 - **The address is not on the agent surface, on purpose.** The host
   observes it and uses it internally; the companion is told the id, the
   session id and the display name, and nothing about where anything is.

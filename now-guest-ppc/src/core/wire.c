@@ -1,3 +1,4 @@
+#include "machine_identity.h"
 #include "wire.h"
 
 #include <stdio.h>
@@ -832,7 +833,7 @@ static void send_hello(void)
              kNowContractRevision, PRODUCT_VERSION, now_build_stamp(),
              now_agent_access(), esc, sysver, extension_fields,
              now_machine_type(), model_esc, kNowDefaultChunk);
-    if (!send_control(json)) {
+    if (!now_machine_hello(json, sizeof json) || !send_control(json)) {
         fail("Sending hello failed");
         return;
     }
@@ -1030,6 +1031,13 @@ static int on_hello(const char *reply)
     if (!now_json_find_string(reply, "version", g.peer_version,
                           sizeof g.peer_version)) {
         strcpy(g.peer_version, "?");
+    }
+    {
+        char offer[64], receipt[kMachineReceiptCap];
+        if (now_json_find_string(reply, "machineUUID", offer, sizeof offer)) {
+            now_machine_receipt(offer, receipt);
+            if (!send_control(receipt)) return 0;
+        }
     }
     g.phase = kConnConnected;
     now_update_model_reset();
@@ -3344,6 +3352,12 @@ static struct {
 } g_chat;
 
 static ConnChatNote g_chat_hook;
+static unsigned long g_chat_epoch;
+/* Connection state survives the console borrowing the chat reply hook. */
+static const char *g_chat_desktop_mode = "";
+const char *now_wire_chat_desktop_mode(void) { return g_chat_desktop_mode; }
+
+unsigned long now_wire_chat_epoch(void) { return g_chat_epoch; }
 
 ConnChatNote conn_set_chat_note(ConnChatNote fn)
 {
@@ -3444,7 +3458,7 @@ int now_wire_chat_send(const char *ref, const char *prompt,
    on a machine where that memory is part of the product contract. */
 static char g_chat_frame[kNowMaxControl];
 #include "../chat/chat_model.h"
-static char g_chat_escaped_prompt[kNowMaxControl - 320 + 1];
+static char g_chat_escaped_prompt[kNowMaxControl - 352 + 1];
 
 /* Reserve envelope space for the longest queue request and the reply.
    Escaping MacRoman may cost six JSON bytes per character. */
@@ -3517,7 +3531,7 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
         char esc_model[64];
         now_json_escape(model, esc_model, sizeof esc_model);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"submission\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"reviewParts\":true,\"submission\":\"%s\","
                  "\"mode\":\"build\",\"modelRef\":\"%s\",\"codexMode\":\"%s\",\"effort\":\"%s\",\"prompt\":\"%s\"}",
                  g.offer_seq, esc_ref, submission, esc_model, mode, effort, g_chat_escaped_prompt);
     } else if (mode != NULL && mode[0] != '\0') {
@@ -3525,7 +3539,7 @@ static int send_chat_turn(const char *ref, const char *prompt, const char *model
 
         now_json_escape(mode, esc_mode, sizeof esc_mode);
         snprintf(g_chat_frame, sizeof g_chat_frame,
-                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"submission\":\"%s\","
+                 "{\"type\":\"chat.send\",\"id\":%ld,\"ref\":\"%s\",\"questions\":true,\"reviewParts\":true,\"submission\":\"%s\","
                  "\"mode\":\"%s\",\"prompt\":\"%s\"}",
                  g.offer_seq, esc_ref, submission, esc_mode, g_chat_escaped_prompt);
     } else {
@@ -3575,7 +3589,7 @@ int now_wire_chat_sidebar(long cursor, const char *scope, const char *query,
     ++g.offer_seq;
     snprintf(g_chat_frame, sizeof g_chat_frame,
              "{\"type\":\"chat.chats\",\"id\":%ld,\"cursor\":%ld,\"navigator\":\"%s\","
-             "\"query\":\"%s\",\"toggle\":\"%s\"%s}",
+             "\"watchDesktop\":true,\"query\":\"%s\",\"toggle\":\"%s\"%s}",
              g.offer_seq, cursor, scope, g_chat_escaped_prompt, escaped, extra);
     return chat_ask_begin(g_chat_frame, kChatAnswerRoster, err, cap);
 }
@@ -3678,7 +3692,19 @@ int now_wire_chat_view(long cursor, const char *view, const char *query, char *e
     snprintf(g_chat_frame, sizeof g_chat_frame,
              "{\"type\":\"chat.history\",\"id\":%ld,\"cursor\":%ld,\"view\":\"%s\",\"query\":\"%s\"}",
              g.offer_seq, cursor, view, g_chat_escaped_prompt);
-    return chat_ask_begin(g_chat_frame, kChatAnswerTranscript, err, cap);
+    return chat_ask_begin(g_chat_frame, !strcmp(view, "output") && query && *query
+        ? kChatAnswerStep : kChatAnswerTranscript, err, cap);
+}
+
+int now_wire_chat_snapshot(long cursor, const char *revision, char *err, long cap)
+{
+    char json[144];
+
+    ++g.offer_seq;
+    snprintf(json, sizeof json,
+             "{\"type\":\"chat.history\",\"id\":%ld,\"cursor\":%ld,\"since\":\"%.36s\"}",
+             g.offer_seq, cursor, revision);
+    return chat_ask_begin(json, kChatAnswerTranscript, err, cap);
 }
 
 int now_wire_chat_history(long cursor, char *err, long cap)
@@ -3897,9 +3923,15 @@ static void chat_catalog_answer(const char *reply)
    not each grow their own copy of it. */
 static void chat_paged_answer(const char *reply, int kind)
 {
+    if (kind == kChatAnswerTranscript && g_chatask.kind == kChatAnswerStep)
+        kind = kChatAnswerStep;
     if (!g_chatask.pending || g_chatask.kind != kind
         || now_json_find_int(reply, "id", -1) != g_chatask.id) {
         return;
+    }
+    if (kind == kChatAnswerRoster) {
+        const char *mode = chat_parse_desktop_mode(reply);
+        if (mode) g_chat_desktop_mode = mode;
     }
     g_chatask.pending = false;
     chat_note(kind, reply);
@@ -3946,6 +3978,11 @@ static void chat_result_answer(const char *reply)
         chat_note(kChatAnswerResult, reply);
         return;
     }
+    if (g_chatask.pending && g_chatask.kind == kChatAnswerStep && id == g_chatask.id) {
+        g_chatask.pending = false;
+        chat_note(kChatAnswerStep, "{}");
+        return;
+    }
     if (g_chatask.pending && g_chatask.kind == kChatAnswerFollowUp && id == g_chatask.id) {
         g_chatask.pending = false;
         chat_note(kChatAnswerFollowUp, reply);
@@ -3958,6 +3995,9 @@ static void chat_result_answer(const char *reply)
         if (!g_open_directory && now_json_find_bool(reply, "ok", 0)) {
             g_chat.pending = running >= 0;
             if (g_chat.pending) {
+                /* After a relaunch our counter can be below the old turn.
+                   A colliding approval ACK would end the stream. */
+                if (running > g.offer_seq) g.offer_seq = running;
                 g_chat.id = running;
                 g_chat.next_seq = now_json_find_int(reply, "nextSeq", 0);
                 g_chat.quiet_deadline = TickCount() + kChatQuietTimeoutTicks;
@@ -3996,6 +4036,8 @@ static void service_chat(void)
             chat_note(kChatAnswerSwitch, "{}");
         else if (g_chatask.kind == kChatAnswerFollowUp)
             chat_note(kChatAnswerFollowUp, "{}");
+        else if (g_chatask.kind == kChatAnswerStep)
+            chat_note(kChatAnswerStep, "{}");
         else chat_note(kChatAnswerError, "no answer");
     }
     if (g_chat.pending && TickCount() > g_chat.quiet_deadline) {
@@ -4017,13 +4059,16 @@ static void service_chat(void)
    host is thinking. Idle-safe, touches no wire. */
 static void chat_drop(void)
 {
+    g_chat_desktop_mode = "";
+    ++g_chat_epoch;
     if (g_chat.pending) {
         g_chat.pending = false;
         chat_note(kChatAnswerError, "connection lost");
     }
     if (g_chatask.pending) {
         g_chatask.pending = false;
-        chat_note(kChatAnswerError, "connection lost");
+        if (g_chatask.kind == kChatAnswerStep) chat_note(kChatAnswerStep, "{}");
+        else chat_note(kChatAnswerError, "connection lost");
     }
 }
 
@@ -8453,6 +8498,11 @@ static int handle_frame(const char *reply)
     }
     if (now_json_type_is(reply, "chat.catalog")) {
         chat_catalog_answer(reply);
+        return 1;
+    }
+    if (now_json_type_is(reply, "chat.desktop")) {
+        const char *mode = chat_parse_desktop_mode(reply);
+        if (mode) g_chat_desktop_mode = mode;
         return 1;
     }
     if (now_json_type_is(reply, "chat.roster")) {

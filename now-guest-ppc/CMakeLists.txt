@@ -32,6 +32,8 @@ add_application(now-guest-ppc
     # contract/ carries the headers both guests include. See its own
     # header for why the console history in particular is out here.
     ../now-guest-shared/src/console_history.c
+    ../now-guest-shared/src/machine_identity.c
+    ../now-guest-shared/src/machine_identity_classic.c
     ../now-guest-shared/src/macbinary_lengths.c
     src/screenshots/capture.c
     src/files/fileshare.c
@@ -79,11 +81,16 @@ add_application(now-guest-ppc
     src/network/network_module.c
     src/network/network_module_definition.c
     src/chat/chat_layout.c
+    src/chat/chat_review.c
     src/chat/chat_typeset.c
+    src/chat/chat_table.c
+    src/chat/chat_steps.c
+    src/chat/chat_markdown.c
     src/chat/chat_model.c
     src/chat/chat_workbench.c
     src/chat/chat_sessions_view.c
     src/chat/chat_editor.c
+    src/chat/chat_drafts.c
     src/chat/chat_module.c
     src/chat/chat_development.c
     src/chat/chat_module_definition.c

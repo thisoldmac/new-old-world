@@ -22,6 +22,7 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 
 | Operation | Direction | Channel | Messages |
 |---|---|---|---|
+| `guestConfirmsMachineIdentity` | `send` | `control` | `machineSaved` |
 | `hostPublishesUpdates` | `send` | `control` | `updateOffer` |
 | `guestRequestsUpdate` | `send` | `control` | `updateRequest`, `updateResult` |
 | `hostExecutesLine` | `receive` | `control` | `execRequest`, `execCancel`, `execInput` |
@@ -48,7 +49,7 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 | `guestAsksCloud` | `send` | `control` | `cloudServices`, `cloudList`, `cloudDetail`, `cloudGet`, `cloudPreview` |
 | `hostServesCloud` | `receive` | `control` | `cloudReport`, `cloudListing`, `cloudCard`, `cloudRefuse`, `previewBegin`, `previewEnd` |
 | `guestAsksChat` | `send` | `control` | `chatModels`, `chatSend`, `chatCancel`, `chatReset`, `chatChats`, `chatOpen`, `chatHistory`, `chatProjects`, `chatProject`, `chatSkills`, `chatQueue` |
-| `hostServesChat` | `receive` | `control` | `chatCatalog`, `chatRoster`, `chatTranscript`, `chatProjectRoster`, `chatSkillRoster`, `chatDelta`, `chatStatus`, `chatQueued`, `chatResult` |
+| `hostServesChat` | `receive` | `control` | `chatCatalog`, `chatRoster`, `chatDesktop`, `chatTranscript`, `chatProjectRoster`, `chatSkillRoster`, `chatDelta`, `chatStatus`, `chatQueued`, `chatResult` |
 | `guestAsksWeb` | `send` | `control` | `webRequest`, `webCancel` |
 | `hostServesWeb` | `receive` | `control` | `webResponseBegin`, `webResponseChunk`, `webResponseEnd` |
 | `guestAsksHostSurface` | `send` | `control` | `hostShow` |
@@ -62,6 +63,7 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 
 | Registry ID | Wire name | Payload schema |
 |---|---|---|
+| `machineSaved` | `machine.saved` | `MachineSaved` |
 | `hello` | `hello` | `Hello` |
 | `refuse` | `refuse` | `Refuse` |
 | `ping` | `ping` | `Ping` |
@@ -151,6 +153,7 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 | `chatCancel` | `chat.cancel` | `ChatCancel` |
 | `chatReset` | `chat.reset` | `—` |
 | `chatChats` | `chat.chats` | `—` |
+| `chatDesktop` | `chat.desktop` | `ChatDesktop` |
 | `chatRoster` | `chat.roster` | `—` |
 | `chatOpen` | `chat.open` | `—` |
 | `chatHistory` | `chat.history` | `—` |

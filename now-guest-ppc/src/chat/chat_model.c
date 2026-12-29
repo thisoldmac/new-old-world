@@ -8,6 +8,17 @@
    writes into caller storage; a malformed frame reads as failure and
    leaves the outputs unclaimed. */
 
+const char *chat_parse_desktop_mode(const char *reply)
+{
+    char mode[16];
+    if (!reply || !now_json_find_string(reply, "desktopMode", mode, sizeof mode)) return NULL;
+    if (!strcmp(mode, "live")) return "live";
+    if (!strcmp(mode, "queue")) return "queue";
+    if (!strcmp(mode, "reconnect")) return "reconnect";
+    if (!strcmp(mode, "revoked")) return "revoked";
+    return NULL;
+}
+
 int chat_parse_providers(const char *reply, ChatProviderRow *rows,
                          int max)
 {
@@ -264,6 +275,19 @@ int chat_parse_skills(const char *reply, ChatSkillRow *rows, int max,
     return count;
 }
 
+static int step_action(const char *object)
+{
+    char value[16];
+    if (!now_json_find_string(object, "action", value, sizeof value)) return kStepTool;
+    if (!strcmp(value, "read")) return kStepRead;
+    if (!strcmp(value, "search")) return kStepSearch;
+    if (!strcmp(value, "run")) return kStepRun;
+    if (!strcmp(value, "edit")) return kStepEdit;
+    if (!strcmp(value, "plan")) return kStepPlan;
+    if (!strcmp(value, "elapsed")) return kStepElapsed;
+    return kStepTool;
+}
+
 int chat_parse_history(const char *reply, ChatHistoryRow *rows, int max,
                        int *more)
 {
@@ -303,8 +327,14 @@ int chat_parse_history(const char *reply, ChatHistoryRow *rows, int max,
         if (now_json_find_string(object, "kind", kind, sizeof kind)
             && strcmp(kind, "person") == 0) {
             row->kind = kChatLinePerson;
-        } else if (strcmp(kind, "tool") == 0 || strcmp(kind, "note") == 0) {
-            row->kind = kChatLineMarker;
+        } else if (!strcmp(kind, "tool")) {
+            row->step.action = step_action(object);
+            now_json_find_string(object, "call", row->step.call, sizeof row->step.call);
+            row->kind = row->step.action == kStepElapsed ? kChatLineElapsed :
+                now_json_find_bool(object, "failed", 0) ? kChatLineFailure : kChatLineWork;
+        } else if (!strcmp(kind, "note")) {
+            row->kind = now_json_find_bool(object, "failed", 0)
+                ? kChatLineFailure : kChatLineMarker;
         } else {
             row->kind = kChatLineModel;
         }
@@ -347,6 +377,11 @@ int chat_parse_activity(const char *reply, ChatActivity *out)
     if (!now_json_find_string(reply, "phase", phase, sizeof phase)) {
         out->phase = kChatActivityLegacy;
         return 1;
+    }
+    {
+        char value[16];
+        out->has_action = now_json_find_string(reply, "action", value, sizeof value);
+        out->action = step_action(reply);
     }
     out->phase = activity_phase(phase);
     if (out->phase < 0) return 0;
@@ -511,6 +546,7 @@ static void transcript_take_line(void *ctx, const char *line)
     if (t->count == kChatMaxLines) {
         memmove(t->lines[0], t->lines[1],
                 (size_t)(kChatMaxLines - 1) * kChatCols);
+        memmove(t->step, t->step + 1, sizeof t->step[0] * (kChatMaxLines - 1));
         memmove(t->kind, t->kind + 1, (size_t)(kChatMaxLines - 1));
         memmove(t->continued, t->continued + 1, sizeof(Boolean) * (kChatMaxLines - 1));
         --t->count;
@@ -520,8 +556,15 @@ static void transcript_take_line(void *ctx, const char *line)
     strncpy(t->lines[t->count], line, kChatCols - 1);
     t->lines[t->count][kChatCols - 1] = '\0';
     t->continued[t->count] = t->feed.continued;
+    memset(&t->step[t->count], 0, sizeof t->step[0]);
     t->kind[t->count] = t->adding_kind;
     ++t->count;
+}
+
+void chat_transcript_copy(ChatTranscript *to, const ChatTranscript *from)
+{
+    *to = *from;
+    to->feed.ctx = to; /* The next streamed line belongs to the displayed copy. */
 }
 
 void chat_transcript_reset(ChatTranscript *t)
@@ -705,6 +748,7 @@ static void put_history_row(ChatTranscript *t, int i, const ChatHistoryRow *row)
     const char *prefix = kind == kChatLineModel ? "" : kind == kChatLinePerson ? "> " : "* ";
     strcpy(t->lines[i], prefix);
     strncat(t->lines[i], row->text, kChatCols - 1 - strlen(prefix));
+    t->step[i] = row->step;
     t->kind[i] = kind;
     t->continued[i] = row->continuation;
 }
@@ -715,6 +759,7 @@ int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n)
     if (n < 1 || n > kChatHistoryRows || t->answering) return 0;
     keep = t->count < kChatMaxLines - n ? t->count : kChatMaxLines - n;
     memmove(t->lines[n], t->lines[0], keep * sizeof t->lines[0]);
+    memmove(t->step + n, t->step, keep * sizeof t->step[0]);
     memmove(t->kind + n, t->kind, keep * sizeof t->kind[0]);
     memmove(t->continued + n, t->continued, keep * sizeof t->continued[0]);
     for (i = 0; i < n; ++i) put_history_row(t, i, rows + i);
@@ -767,6 +812,7 @@ int chat_history_merge(ChatHistoryWindow *w, ChatTranscript *t,
     keep = t->count - drop;
     if (drop) {
         memmove(t->lines, t->lines[drop], keep * sizeof t->lines[0]);
+        memmove(t->step, t->step + drop, keep * sizeof t->step[0]);
         memmove(t->kind, t->kind + drop, keep * sizeof t->kind[0]);
         memmove(t->continued, t->continued + drop, keep * sizeof t->continued[0]);
         w->taken -= drop;

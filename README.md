@@ -88,11 +88,12 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   bootstrap control. Its credential is distinct from the MCP bearer token; the
   bundled CLI can read the private API credential itself, while third-party
   clients currently need an explicitly supplied key.
-- Each remembered machine can be given its own listening port, which is how
-  the host tells two emulated Macs apart when they all reach it from the same
-  loopback address. Assigning one opens the socket but does not repoint a
-  running guest — download that machine's settings to move it. Tested; not yet
-  exercised with two emulated guests, and never on metal.
+- Updated PowerPC and 68K guests keep a UUID in **System Folder →
+  Preferences → NOW Machine ID** across app reinstalls and IP changes.
+  In Connections, use **Use Saved Profile** on a connected guest to restore
+  an older profile. A disk clone copies the UUID. Before connecting a clone,
+  remove that file from the clone with NOW closed. Legacy guests still use
+  address matching and may need separate ports. Tested in QEMU.
 - The macOS app can be signed as part of release assembly, but classic in-app
   updates are unsigned. They verify SHA-256 and require fork-preserving
   transfer. A Full Access agent can request application installation and
@@ -116,14 +117,39 @@ The short table is navigation, not a claim of parity. The [module reference](doc
   keep the tools they started with. NOW audits its own operations.
   Codex governs local commands and file edits. Ask routes
   approval requests to the guest. Auto uses Codex review. Bypass allows
-  full host and network access. When another Codex window owns the
-  thread, you can approve sending through its queue with that window's
-  model, reasoning and permissions. Connections can remember this choice
-  for all Desktop-owned threads on the approved Mac. NOW prefers the Codex runtime bundled
-  with ChatGPT on macOS and falls back to the standalone CLI. The PowerPC
-  shows the last reported Desktop settings. Stop monitoring on the guest or cancel the
-  accepted turn in the owning window. Use only on a trusted LAN.
-  Revoke library access in Connections.
+  full host and network access. For threads open in Desktop, the
+  default queue uses Desktop's settings. Detach stops monitoring. Answer
+  requests and cancel accepted queued work in Desktop.
+- **Live Desktop control** requires an enrolled NOW controller paired
+  with one online Desktop. Select the approved guest in Connections.
+  In the header, choose Set Up Desktop and then Sign In. Use the same
+  Codex account in the browser. Enter the eight-character code from
+  Codex Desktop in NOW and choose Pair. This requires a Secure Enclave.
+  To continue after a break, open Codex Desktop or Pair Desktop in the
+  Connections header. Existing controllers skip sign-in.
+  Choose Check Desktop, confirm the computer name and choose Enable Live
+  Control. macOS may ask for the controller key while connecting.
+  NOW remembers the selected Desktop. If live control is enabled and the
+  guest still has access, NOW tries to reconnect once at launch. macOS may
+  ask for the controller key then. If Desktop is unavailable or the link
+  drops later, choose Reconnect Desktop in Connections. To stop automatic
+  reconnects, choose Use Queue for New Turns. The PowerPC guest updates
+  the thread footer automatically and keeps your draft open.
+  A guest cannot trigger a new login. Live control applies to new turns
+  in idle Desktop threads. Desktop keeps its model and permissions.
+  The guest can steer and stop the turn
+  it starts. When a Question appears, choose an option, type its number or
+  enter a custom answer, then choose Answer. Skip leaves that question
+  unanswered. NOW sends the answers together after the last question in
+  a group. Answer while the turn is running. For ordinary text without
+  a Question panel, use Steer. When Desktop asks to run a command, choose
+  Allow to approve it once or Deny to prevent it from running.
+  File and permission approvals still have scripted coverage only.
+  If a connection fails, check Desktop
+  before retrying. NOW never resends a live turn through the queue.
+  The live path is experimental. Use only on a trusted LAN.
+  To revoke access, open the Desktop sheet in Connections and choose
+  Revoke Codex Access.
 - Chat's separate workspace lane is a coding agent on the MODERN Mac. With it on — the default, reversible in
   Settings > Chat — a turn typed at the classic machine's Chat page runs a
   Claude runtime with its own file and command tools inside New Old World's own

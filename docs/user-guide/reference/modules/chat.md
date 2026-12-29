@@ -9,7 +9,7 @@ authority: [contract/asyncapi.yaml, docs/agent-integration.md]
 module_ids: [chat]
 source_dependencies: [contract/asyncapi.yaml, now-host/Sources/Host/ModuleRegistry.swift, now-host/Sources/Host/Chat/ChatSessionEvent.swift, now-host/Sources/Host/Chat/ChatStore.swift, now-host/Sources/Host/Chat/ChatWorkspaceLane.swift, now-guest-ppc/src/chat, docs/agent-integration.md]
 media_ids: [chat-host, chat-ppc, chat-detail]
-last_verified: 2026-12-24
+last_verified: 2026-12-25
 ---
 
 <!-- now-doc-provenance: generated reviewed=false -->
@@ -199,29 +199,50 @@ Control-9 open the corresponding rows.
 
 ### Continue a Codex thread
 
-1. Choose **Request Codex access** in Chat. Check the requesting Mac's
-   machine ID on the host and choose **Allow and Remember**. Then select
-   **Check host approval** in Chat. Connections also offers **Allow Codex
-   Access** and **Revoke Codex Access**. Use only on a trusted LAN. Traffic
-   is plaintext and machine IDs are not credentials.
+Choose **NOW Chat** above the conversation list to use saved chats and
+configured providers without granting Codex access. You can switch while
+a Codex request is waiting for approval.
+
+1. Choose **Connect to Codex** in Chat or in the host's Connections panel.
+   Check the requesting Mac's machine ID on the host and choose **Allow
+   and Remember**. If a different ID has access, **Replace and Remember**
+   moves access to the new ID.
+   A change of network address can give the same Mac a new ID. If another
+   session is using the library, disconnect it first. Denying a request
+   keeps the previous approval. Select **Check host approval** in Chat to
+   refresh. Use **Revoke Codex Access** in Connections to remove approval.
+   Use only on a trusted LAN. Traffic is plaintext and machine IDs are
+   not credentials.
 2. Choose **Codex**. Expand **Projects** to browse by folder, or
    choose a thread under **Pinned** or **Recent**. Option-click a
    project to start a draft. A new project thread needs one usable
    workspace root. Codex and NOW Chat keep separate project lists.
 3. For a thread you control, choose a model, reasoning level and permission
    mode below the prompt. Reasoning choices come from the selected model.
-   **Ask** sends approval requests to the PowerPC. Read each page before
-   choosing **Allow**. Return on the final page or Escape denies the action.
+   **Ask** shows Codex permission requests above the prompt, even while you
+   scroll. Ordinary workspace operations can run without asking. When NOW
+   runs the turn, it presents one request at a time. Reopening a pending
+   request on the same Mac gives it fresh controls without granting access.
+   Choose **Details** (Command-J) to inspect the complete action, then
+   **Allow** (Control-Y) or **Deny** (Control-N). Return never grants access.
+   For a question, select an option or type an answer and choose **Answer**.
+   **Skip** declines the question. Your draft returns when the question closes.
    **Auto** uses the Codex reviewer. **Bypass** grants unrestricted host
    and network access after a second selection. Each connection starts in
    **Ask**. The machine's library permission survives reconnection.
-4. Scroll toward either end to load more history automatically.
+   You can resume a thread that lists other folders. In Ask and Auto,
+   listing a folder does not give the new turn permission to write there.
+   Codex routes requests for extra access to the selected reviewer.
+4. If Codex reports a failed turn, its message appears in red below the
+   turn. Reopening the conversation restores the error from Codex history.
+   You can also find it in Work history.
+   Scroll toward either end to load more history automatically.
    The initial window covers up to 96 rows and expands through the latest
    prompt and answer, keeping up to 600 rows in memory. **Earlier** remains
    available. **Latest** returns to the tail if you are browsing older pages.
 5. During a turn, leave the prompt empty for **Stop**. Type a follow-up
    to **Steer** a running local turn or **Queue** it for Desktop when
-   available. Reopening a running turn on the same connection restores
+   available. Reopening a running turn from the same Mac restores
    recent activity. Older pages become available after completion.
 
 **Desktop** marks a thread controlled by another Codex window. The
@@ -230,16 +251,33 @@ refreshes these when you open the thread and after a successful reply.
 Changes made in Desktop can stay private to that window until a turn
 is saved. Make changes there while it owns the thread.
 
-If another Codex window already owns the thread, the PowerPC asks
-whether to use that window's model and permissions. Choose **Allow** to
-queue the prompt on the same thread. To remember this choice for all Desktop-owned
-threads on this Mac, enable **Always use Desktop model and permissions
-for Desktop-owned threads** in Connections. Revoking Codex access clears
-that preference. The owning window handles tool approvals. Activity
-and tool summaries can lag behind Desktop. **Deny** leaves the prompt
-unsent and restores it if the editor is still empty. **Stop** requests
+Once this Mac has Codex access, sending to a Desktop-owned thread
+automatically queues the prompt on that thread. Desktop keeps its
+model and permissions and handles tool approvals and questions. If Desktop
+reports a pending request, Chat can show what it needs. Some Desktop
+versions only expose saved history. The queue cannot answer a pending
+request. Opening the thread
+only reads its history. Activity and tool summaries can lag behind
+Desktop. **Stop** requests
 withdrawal while queued. Once the owner takes the turn, **Stop** only
 ends monitoring. Check Desktop before resending after a disconnect.
+
+When you're at the end of an open Codex conversation, Chat checks for
+saved updates about every five seconds while idle. Scroll up to read
+without moving the page. Return to the end to catch up. Work shows
+recorded progress and tool summaries. Changes and Output show details
+when the provider recorded them.
+
+After reconnecting, Chat asks the host to reopen the last saved
+conversation for this machine and harness. Codex access and the
+workspace must still match. An unconfirmed turn may still be running
+in Desktop. Inspect the thread before repeating a request.
+
+The PowerPC keeps the six most recently edited unsent drafts for saved
+conversations in **New Old World Drafts v1** in the Preferences folder.
+This file is local and unencrypted. A new thread needs a saved identity
+before it can recover a draft across launches. Chat never sends a
+recovered prompt automatically.
 
 Use **Edit → Search Chats** (Command-F) for titles and projects, or
 **Find in Conversation** (Command-K) for text in the loaded conversation. Type in
@@ -254,9 +292,17 @@ thread to resume live output. Once the turn finishes, the guest reloads
 history to fill in what you missed. Choose **Show activity** to inspect
 completed steps. Click an expanded step to fold them again. Errors stay
 visible. The live activity list is temporary. Codex owns saved history,
-which shows user text and final responses. Disconnecting or revoking access
-requests cancellation of turns NOW runs directly. Check the desktop
-thread before retrying. **New Chat** starts an ordinary NOW conversation.
+which shows user text and final responses.
+
+You can quit the PowerPC app while a Codex or saved NOW Chat turn runs.
+Keep the modern Mac awake with NOW running. Reopen the thread from the
+same classic Mac to rejoin it. Tools that need the classic Mac can fail
+while it is offline. Pending questions and permission requests retain
+their original five-minute deadline. Reconnecting never grants permission.
+Choose **Stop** to cancel host-owned work. Revoking Codex access cancels
+host-owned Codex turns, including those running in the background.
+
+**New Chat** starts an ordinary NOW conversation.
 The provider, project, queue
 and skill controls apply to ordinary NOW chats.
 Previously displayed text may remain visible on the guest.

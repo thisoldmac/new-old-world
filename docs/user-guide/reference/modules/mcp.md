@@ -147,9 +147,9 @@ and [MCP coverage](../../../mcp-coverage.md).
 
 <!-- derived-doc v1
 sources: now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift now-host/Sources/Host/AgentCompanionModel.swift docs/mcp-coverage.md scripts/docs-source-group tools/docs-gate
-sources-sha1: 9eb1d5b61bd1fc0d62e779708d39ed36901d77f1
+sources-sha1: 4b97e53a3c2c9353f828ae9efa658a34e40a84e2
 
-sources-sha1: 9eb1d5b61bd1fc0d62e779708d39ed36901d77f1
+sources-sha1: 4b97e53a3c2c9353f828ae9efa658a34e40a84e2
 derive mcp-catalog sha256=1bdf44d465d6e81f40ee7866565e0dd5199c7d9a932c5b2591a2474a861cbc9f lines=3
     scripts/docs-source-group mcp
 rederived: pending
@@ -406,5 +406,23 @@ rederived: 2026-12-25T15:51:08-0500 13a7315f sources, sources
 rederived: 2026-12-25T15:57:02-0500 2b6c3172 sources, sources
 rederived: 2026-12-25T16:58:17-0500 7c1c10e3 sources, sources
 rederived: 2026-12-25T17:12:25-0500 fa3e6e59 sources, sources
+rederived: 2026-12-25T19:21:55-0500 03463e67 sources, sources
+rederived: 2026-12-25T19:33:59-0500 a5063968 sources, sources
+rederived: 2026-12-25T20:01:43-0500 bd9b2008 sources, sources
+rederived: 2026-12-25T22:06:22-0500 e5cf1f26 sources, sources
+rederived: 2026-12-25T22:35:20-0500 7072d929 sources, sources
+rederived: 2026-12-26T14:34:51-0500 3d2a46a8 sources, sources
+rederived: 2026-12-26T14:41:32-0500 53c14663 sources, sources
+rederived: 2026-12-26T15:01:09-0500 e4af2f0c sources, sources
+rederived: 2026-12-26T15:49:20-0500 81ad2f33 sources, sources
+rederived: 2026-12-27T14:29:39-0500 fce58ee1 sources, sources
+rederived: 2026-12-27T15:50:42-0500 c6996e4b sources, sources
+rederived: 2026-12-27T16:55:28-0500 ebf4562a sources, sources
+rederived: 2026-12-27T20:40:41-0500 7aa3e148 sources, sources
+rederived: 2026-12-27T23:36:27-0500 8c908407 sources, sources
+rederived: 2026-12-27T23:40:43-0500 92ff529c sources, sources
+rederived: 2026-12-28T00:33:38-0500 ac902b65 sources, sources
 rederived: 2026-12-29T13:49:23-0500 e4209898 sources, sources
+rederived: 2026-12-29T15:43:46-0500 9a8a95eb sources, sources
+rederived: 2026-12-29T15:54:43-0500 8a8f3459 sources, sources
 -->

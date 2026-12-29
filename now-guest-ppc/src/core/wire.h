@@ -493,12 +493,15 @@ typedef enum {
     kChatAnswerGap,                   /* reply = a reason; turn continues */
     kChatAnswerError,                 /* reply = a reason; turn is over */
     kChatAnswerRoster,                /* reply = one saved-chats page */
+    kChatAnswerStep,                  /* isolated command inspection */
     kChatAnswerTranscript,            /* reply = one history page */
     kChatAnswerProjects,              /* reply = one projects page */
     kChatAnswerSkills,                /* reply = one skillroster page */
     kChatAnswerQueued                 /* reply = host-owned pending item */
 } ChatAnswerKind;
 typedef void (*ConnChatNote)(int kind, const char *reply);
+unsigned long now_wire_chat_epoch(void);
+const char *now_wire_chat_desktop_mode(void);
 ConnChatNote conn_set_chat_note(ConnChatNote fn);
 
 /* Each returns 0 once the question is on the wire; -1 with a reason in
@@ -541,6 +544,7 @@ int now_wire_chat_switch(const char *ref, Boolean directory, char *err, long cap
 int now_wire_chat_open(const char *ref, char *err, long cap);
 int now_wire_chat_reply(const char *ref, const char *answer, char *err, long cap);
 int now_wire_chat_view(long cursor, const char *view, const char *query, char *err, long cap);
+int now_wire_chat_snapshot(long cursor, const char *revision, char *err, long cap);
 int now_wire_chat_history(long cursor, char *err, long cap);
 int now_wire_chat_projects(long cursor, Boolean codex, char *err, long cap);
 /* The loadable-skills catalogue; a row's command is what a person

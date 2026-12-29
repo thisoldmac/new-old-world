@@ -73,14 +73,10 @@ this file says what a **guest** serves, that one says what a **host
 face** can ask for, gap by gap. Neither restates the other's tables.
 
 
-> **Guest identity and addressing changed nothing here (2026-07-28).**
-> Guests are now addressed by a host-assigned machine id mapped to the
-> host-observed peer address, and the agent projections that carry a guest
-> name it. All of it is host-side: the address arrives on the
-> socket and the display name is already in `hello`. No message, no verb
-> and no probe moved. The row that WOULD move is a guest-minted stable id
-> in `hello`, which is deliberately not implemented — see
-> docs/open-issues.md.
+> **Persistent machine identity (2026-12-28).** Both guests advertise a
+> saved machineUUID or request one in hello. Only a host offer requires a
+> machine.saved receipt. The host records a new binding after disk readback.
+> The public machine selector and per-connection session ID remain distinct.
 >
 > That feature was also **unreachable over its own socket from 2026-07-28
 > until 2026-07-29**: the local protocol's strict allowlist decoder had
@@ -177,6 +173,7 @@ What each guest does when the host sends it. ✅ served · ❌ not served.
 
 | Message | PPC | 68K | Note |
 |---|:--:|:--:|---|
+| `machine.saved` | ✅ | ✅ | Both QEMU guests confirmed host-issued UUIDs and redialled with the saved values. A receipt without a UUID means persistence failed. Older hosts receive no receipt. |
 | `hello`, `bye`, `pong`, `refuse`, `error` | ✅ | ✅ | the handshake and keepalive floor. What each guest SENDS in `hello` now differs — see the notes above |
 | `command.request` | ✅ | ✅ | verb sets differ — see below |
 | `census.request` | ✅ | ✅ | both answer, probe by probe — the subsets differ, see below |
@@ -213,7 +210,7 @@ What each guest does when the host sends it. ✅ served · ❌ not served.
 | `continuity.hostDragBegin` | ✅ | ❌ | **Declared 2026-08-17, served by PPC the same day** — the crossing itself, and deliberately not the offer. `continuity.offer` says what the host is CARRYING; this says the hand has CROSSED, and asks the Macintosh to begin a real Drag Manager drag of it at a named point. It carries the STARTING state only — `pos`, the item skeleton, the gesture id — because the ordinary Continuity position datagrams carry the rest: measured 2026-08-17, the drag's `SetDragInputProc` read the notifier-written plane on 12786 of 12786 samples while `TrackDrag` held the application, so no drag-move or drag-end message exists or is needed. THE GUEST ANSWERS NOTHING: an instruction's only honest report is what the drag does, and the drag's own log says it, joined to the host's account by `dragSeq`. It does NOT invert — a drag begun by a person AT the Macintosh is already `continuity.dragBegin`, sent by the resident — and its console face already exists as `offer --drag`, which is what satisfies command parity rather than an exemption from it. NOW-68K serves nothing of Continuity, the same subsystem asymmetry as every row above |
 | `agent.access` | ❌ | ❌ | neither guest HANDLES one — it is guest-to-host only, and a host never sends it. PPC SENDS it when its consent tier changes; 68K has no tier to change |
 | `cloud.report` / `cloud.listing` / `cloud.card` / `cloud.refuse` | ✅ | ❌ | the ASKER's half: the PPC guest consumes these as answers for its iCloud page and SENDS `cloud.services` / `cloud.list` / `cloud.detail` / `cloud.get` / `cloud.preview`. No guest serves the family — its subject is the host's own iCloud (contract `guestAsksCloud`), so these rows can never grow guest ticks |
-| `chat.catalog` / `chat.delta` / `chat.status` / `chat.result` / `chat.roster` / `chat.transcript` / `chat.projectroster` / `chat.skillroster` / `chat.queued` | ✅ | ❌ | the ASKER's half of the chat family (contract `guestAsksChat`): the PPC guest SENDS `chat.models` / `chat.send` / `chat.cancel` / `chat.reset` / `chat.projects` / `chat.queue` — from its Chat page and its console `chat` / queue verbs — and consumes these as answers; the host serves the family from its harness (`ChatWireService`). `chat.models` is TWO asks in one message and `chat.catalog` two answer shapes: without a provider it lists providers; with one it pages that provider's models (cursor/more, asked lazily on selection), each row carrying a HOST-MINTED `ref` that `chat.send` and `chat.queue` return — a provider's model name never crosses the wire. The project listing is scoped to NOW or Codex. Codex returns draft refs for chat.open and NOW accepts a destination on chat.reset. The host owns the single pending prompt and its stamped settings; `chat.queued` is its bounded projection after list, replace, or cancel. Like cloud, its subject is the host's own model harness, so this row can never grow guest-SERVING ticks. 68K never asks, deliberately: the page is PPC-only and the family is a luxury a 384 KB partition does not buy |
+| `chat.catalog` / `chat.delta` / `chat.status` / `chat.result` / `chat.roster` / `chat.desktop` / `chat.transcript` / `chat.projectroster` / `chat.skillroster` / `chat.queued` | ✅ | ❌ | the ASKER's half of the chat family (contract `guestAsksChat`): the PPC guest SENDS `chat.models` / `chat.send` / `chat.cancel` / `chat.reset` / `chat.projects` / `chat.queue` — from its Chat page and its console `chat` / queue verbs — and consumes these as answers; the host serves the family from its harness (`ChatWireService`). `chat.models` is TWO asks in one message and `chat.catalog` two answer shapes: without a provider it lists providers; with one it pages that provider's models (cursor/more, asked lazily on selection), each row carrying a HOST-MINTED `ref` that `chat.send` and `chat.queue` return — a provider's model name never crosses the wire. PowerPC Chat advertises reviewParts for ordered, bounded approval and question details. Only a complete request with matching decision references is actionable. The PowerPC sidebar requests watchDesktop so the approved guest receives route changes independently of replies until disconnect or revocation. The restore roster can offer a fresh chat ref. A chat.history revision lets the guest keep its current pages on an unchanged reply. The project listing is scoped to NOW or Codex. Codex returns draft refs for chat.open and NOW accepts a destination on chat.reset. The host owns the single pending prompt and its stamped settings; `chat.queued` is its bounded projection after list, replace, or cancel. Like cloud, its subject is the host's own model harness, so this row can never grow guest-SERVING ticks. 68K never asks, deliberately: the page is PPC-only and the family is a luxury a 384 KB partition does not buy |
 | `host.shown` | ✅ | ❌ | the ASKER's half of the host-surface family (contract `guestAsksHostSurface`): the PPC guest SENDS `host.show` — from the Mirror page's button and its console-only `showmirror` verb — and consumes this as the answer; the host serves it (`HostSurfaceService.swift`), opening its own Mirror window. Like cloud and chat, the subject is a surface on the HOST, so this row can never grow guest-SERVING ticks. **NOW-68K neither asks nor serves, and that is out of scope rather than decided** — nothing about a 68030 makes the ask impossible, and a NOW-68K that grew a Mirror page would want it |
 | `preview.begin` / `preview.end` | ✅ | ❌ | the photo preview's transfer bracket, answering the PPC guest's own `cloud.preview`: raw indexed rows the HOST already dithered, landed in the iCloud page's pane by one CopyBits. Asker's half again — no guest will ever serve it |
 | `update.offer` | ✅ | ❌ | the host-owned updater's publication half. PPC consumes the offer, compares release version and exact build, and may SEND `update.request`; it later SENDS `update.result` after the existing `file.*` transfer and local install. PPC advertises `hello.updateRelaunch` for optional app relaunch after installation. NOW-68K implements none of the family |
@@ -1389,8 +1386,8 @@ moved; the hash is the receipt, not the point.
 
 <!-- derived-doc v1
 sources: now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c contract/asyncapi.yaml now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c
-sources-sha1: f8b4d958d3cecb9665f4e35207ca1ab5f5b1fca9
-derive ppc-inbound-types sha256=007850f95acadce1afb985b6b79172402d3b404a25ccf8f774a232b999d9823e lines=63 published
+sources-sha1: 22993d1847b4039db30c88470e5cd4c7a75dd1cc
+derive ppc-inbound-types sha256=2d58090bc32692c9250d1cbdeed39c3fb26cda8f4eea1b619d1b4f90338993ec lines=64 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
 derive 68k-inbound-types sha256=53d664d7837eb250945e6c2d46f0aaeedd8a8c65aca5154477236991be70825b lines=25 published
@@ -1706,5 +1703,23 @@ rederived: 2026-12-25T15:57:01-0500 2b6c3172 sources
 rederived: 2026-12-25T16:42:01-0500 5728de45 unchanged
 rederived: 2026-12-25T16:57:03-0500 7c1c10e3 sources
 rederived: 2026-12-25T17:12:24-0500 fa3e6e59 sources
+rederived: 2026-12-25T19:21:55-0500 03463e67 sources
+rederived: 2026-12-25T19:32:48-0500 a5063968 sources
+rederived: 2026-12-25T20:01:43-0500 bd9b2008 sources
+rederived: 2026-12-25T22:06:22-0500 e5cf1f26 sources
+rederived: 2026-12-25T22:35:19-0500 7072d929 sources
+rederived: 2026-12-26T14:34:48-0500 3d2a46a8 sources
+rederived: 2026-12-26T14:41:31-0500 53c14663 sources
+rederived: 2026-12-26T15:01:08-0500 e4af2f0c sources
+rederived: 2026-12-26T15:49:17-0500 81ad2f33 sources
+rederived: 2026-12-27T14:29:38-0500 fce58ee1 sources
+rederived: 2026-12-27T15:50:36-0500 c6996e4b sources
+rederived: 2026-12-27T16:55:22-0500 ebf4562a sources
+rederived: 2026-12-27T20:40:39-0500 7aa3e148 sources
+rederived: 2026-12-27T23:36:25-0500 8c908407 sources, ppc-inbound-types 63->64
+rederived: 2026-12-27T23:40:42-0500 92ff529c sources
+rederived: 2026-12-28T00:33:37-0500 ac902b65 sources
 rederived: 2026-12-29T13:49:10-0500 e4209898 sources
+rederived: 2026-12-29T15:43:45-0500 9a8a95eb sources
+rederived: 2026-12-29T15:54:42-0500 8a8f3459 sources
 -->

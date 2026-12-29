@@ -3,6 +3,9 @@
 
 #include "chat_model.h"
 
+Boolean chat_restore_sidebar(const char *scope, long cursor, const char *query,
+                             const ChatRosterRow *rows, int count);
+
 Boolean chat_repeatable(unsigned char key, Boolean has_text);
 Boolean chat_show_stop(Boolean streaming, Boolean searching, Boolean has_text);
 

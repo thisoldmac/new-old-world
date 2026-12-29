@@ -79,16 +79,15 @@
 #   Macs sharing a name were one guest and the second was refused busy,
 #   while every redeploy minted a phantom machine. It is a label now, shown
 #   to people, never compared.
-#   HOW A HOST TELLS TWO MACHINES APART IS ITS OWN BUSINESS and is not on
-#   the wire. This one anchors on the address it observed, which a guest
-#   cannot misreport — and where that address cannot distinguish (loopback,
-#   and therefore every emulated guest), on WHICH PORT the machine dialled.
-#   That is why a host may listen on several ports at once: a port is a
-#   distinction a person can configure when the network offers none. It
-#   needs no agreement from the guest, because a guest already chooses the
-#   port it dials and has never been told the number by this protocol.
-#   A stable per-machine id, if that ever bites, is still a new optional
-#   `hello` field and a change to both halves.
+#   A session guest can supply a persistent machineUUID. It names a profile,
+#   never a permission. Older peers fall back to address, model and port.
+#   With no identity file, a guest sends machineIdentity: request. A host
+#   can offer a fresh machineUUID in its hello. Only then must the first
+#   guest control be machine.saved, echoing the UUID after exclusive creation
+#   and readback, or omitting it on failure. The host waits for this receipt
+#   before admitting the session. If the receipt is lost, the next hello
+#   carries the saved UUID. A damaged or inaccessible file uses unavailable
+#   and is never overwritten. Residents do not participate.
 # - A connection may declare a ROLE in its hello. Absent or `session` is a
 #   normal guest session and is everything above. `resident` is a LIVENESS
 #   CHANNEL opened by an optional resident component on the same machine,
@@ -287,6 +286,7 @@ channels:
     address: "0"
     description: JSON control messages, framed on channel 0.
     messages:
+      machineSaved: { $ref: "#/components/messages/machineSaved" }
       hello: { $ref: "#/components/messages/hello" }
       refuse: { $ref: "#/components/messages/refuse" }
       ping: { $ref: "#/components/messages/ping" }
@@ -377,6 +377,7 @@ channels:
       chatCancel: { $ref: "#/components/messages/chatCancel" }
       chatReset: { $ref: "#/components/messages/chatReset" }
       chatChats: { $ref: "#/components/messages/chatChats" }
+      chatDesktop: { $ref: "#/components/messages/chatDesktop" }
       chatRoster: { $ref: "#/components/messages/chatRoster" }
       chatOpen: { $ref: "#/components/messages/chatOpen" }
       chatHistory: { $ref: "#/components/messages/chatHistory" }
@@ -419,6 +420,11 @@ channels:
       message that began the transfer says which.
 
 operations:
+  guestConfirmsMachineIdentity:
+    action: send
+    channel: { $ref: "#/channels/control" }
+    messages:
+      - $ref: "#/channels/control/messages/machineSaved"
   hostPublishesUpdates:
     action: send
     channel: { $ref: "#/channels/control" }
@@ -1345,6 +1351,7 @@ operations:
     messages:
       - $ref: "#/channels/control/messages/chatCatalog"
       - $ref: "#/channels/control/messages/chatRoster"
+      - $ref: "#/channels/control/messages/chatDesktop"
       - $ref: "#/channels/control/messages/chatTranscript"
       - $ref: "#/channels/control/messages/chatProjectRoster"
       - $ref: "#/channels/control/messages/chatSkillRoster"
@@ -1625,6 +1632,9 @@ operations:
 
 components:
   messages:
+    machineSaved:
+      name: machine.saved
+      payload: { $ref: "#/components/schemas/MachineSaved" }
     hello:
       name: hello
       payload: { $ref: "#/components/schemas/Hello" }
@@ -1890,6 +1900,9 @@ components:
       name: chat.reset
     chatChats:
       name: chat.chats
+    chatDesktop:
+      name: chat.desktop
+      payload: { $ref: "#/components/schemas/ChatDesktop" }
     chatRoster:
       name: chat.roster
     chatOpen:
@@ -1943,12 +1956,27 @@ components:
       payload: { $ref: "#/components/schemas/MirrorInvalidate" }
 
   schemas:
+    MachineUUID:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+    MachineSaved:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: { const: machine.saved }
+        machineUUID: { $ref: "#/components/schemas/MachineUUID" }
     Hello:
       type: object
       required: [type, contract, side, version]
       additionalProperties: false
       properties:
         type: { const: hello }
+        machineUUID: { $ref: "#/components/schemas/MachineUUID" }
+        machineIdentity:
+          enum: [request, unavailable]
+          description: Guest session only, mutually exclusive with machineUUID.
         contract:
           type: integer
           description: Contract revision; unequal revisions are refused.
@@ -3806,12 +3834,15 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.send }
+        reviewParts:
+          type: boolean
+          description: Guest can assemble up to 8192 bytes of review text from ordered chat.status frames.
         questions:
           type: boolean
           description: >
             Guest can present a non-secret question during this turn, answer once
             via chat.open, or skip. Omit to disable the NOW Chat question tool.
-            A pending request expires after five minutes or on disconnect.
+            A pending request expires after five minutes. Rejoining issues fresh decision refs.
         submission:
           type: string
           maxLength: 64
@@ -3845,8 +3876,8 @@ components:
             A model's host-minted ref from this connection's catalog
             pages, or the active codex row's own ref after chat.open.
             That ref requires build mode, the same live session and an
-            explicit host grant for the library. Only an approved handoff
-            may enqueue on an existing writer (see chat.status).
+            explicit host grant for the library. This grant includes
+            continuing a thread on its existing writer (see chat.status).
             Unknown or stale refs are answered chat.result
             ok:false unknown-model — a well-formed refusal, never a
             protocol error, which is what keeps the catalog additive.
@@ -3864,6 +3895,9 @@ components:
           enum: [Ask, Auto, Bypass]
           description: >
             Per-turn review choice for a Codex thread. Defaults to Ask.
+            Existing thread directories are context, not new write grants.
+            Outside the workspace, Codex requests approval when needed.
+            Ask routes requests to the guest and Auto to the Codex reviewer.
             Bypass requires confirmation on the PowerPC.
         mode:
           enum: [chat, plan, build]
@@ -3907,20 +3941,59 @@ components:
             BEFORE sending (MacRoman-expressible, composed), and
             bounded by MEASURED encoded bytes so the frame stays under
             the 4 KB control cap.
+    ChatStepAction:
+      type: string
+      enum: [read, search, run, edit, tool, plan, elapsed]
+      description: >
+        Presentation category for one logical step. Read, search and run
+        may have command detail. Elapsed is a turn footer. The same action
+        and opaque call identity travel live, in replay and in history.
     ChatStatus:
       type: object
       required: [type, id, text]
       additionalProperties: false
       properties:
         type: { const: chat.status }
+        questionIndex: { type: integer, minimum: 1, description: One-based position in the current question batch. }
+        questionCount: { type: integer, minimum: 1, description: Number of prompts in that batch. }
+        action: { $ref: '#/components/schemas/ChatStepAction' }
         expiredRef:
           type: string
           maxLength: 8
           description: Allow ref of an expired request. Clear only that matching prompt.
+        choiceLabels:
+          type: array
+          items: { type: string }
+          description: Optional display labels in numbered question order. Send the one-based index as answer text.
+        freeText:
+          type: boolean
+          description: True if the question also accepts a custom answer.
+        desktopWait:
+          enum: [approval, question, clear]
+          description: Queue-only Desktop handoff. Answer in the owning window. A live controller sends actionable review refs instead.
+        reviewPart:
+          type: string
+          maxLength: 512
+          description: Ordered fragment of a long request. Display only after assembling every part with the same refs and kind. Never accept partial actions.
+        reviewKind:
+          enum: [approval, question]
+        reviewIndex:
+          type: integer
+          minimum: 0
+        reviewCount:
+          type: integer
+          minimum: 1
+          maximum: 16
         question:
           type: string
           maxLength: 768
-          description: Non-secret question and numbered choices. Reply via chat.open answer and the one-use allowRef or decline via denyRef. Never treat as permission.
+          description: >
+            Non-secret question and numbered choices. Reply via chat.open answer
+            and the one-use allowRef or decline via denyRef. Never treat as
+            permission. A live Desktop turn can continue while a question is
+            open. The host correlates each answer to its original question
+            and turn. Skipping an asynchronous question sends no answer.
+            A closed request or ended turn invalidates its references.
         followUp:
           enum: [steer, queue]
           description: Available input action on the active or rejoined turn.
@@ -3930,15 +4003,14 @@ components:
           maxLength: 768
           description: >
             Full printable action for explicit review. Never truncate.
-            For an active writer, ask before first using its settings
-            unless the host has enabled automatic Desktop handoff for
-            this approved machine across threads and reconnects.
-            Revoking library access clears that setting. A guest dialog
-            grants handoff only for the open thread on this connection
-            until native execution resumes. Tool approvals remain separate. Only
-            a matching client message ID may supply the final reply.
-            Stop can withdraw a pending submission. Once accepted, the
-            original writer owns execution and cancellation.
+            An authorized Codex session automatically uses the existing
+            writer's model and permissions for a Desktop-owned thread.
+            Attaching never approves an individual tool action. With
+            live control, steer and stop target only the turn started
+            by this guest. Review refs belong to that turn. For queued
+            submissions, match replies by client message ID. Stop can
+            withdraw a pending submission. After acceptance only the
+            original writer can cancel queued work.
         allowRef: { type: string, maxLength: 8 }
         denyRef: { type: string, maxLength: 8 }
         text:
@@ -4070,13 +4142,16 @@ components:
           description: Available input action on the active or rejoined turn.
         notSubmitted:
           type: boolean
-          description: No prompt was submitted. The guest may restore the draft.
+          description: >
+            No prompt was submitted. The guest may restore the draft.
+            A provider preflight refusal can set this independently of busy.
         rows:
           $ref: '#/components/schemas/ChatTranscript/properties/rows'
         runningID:
           type: integer
           description: >
-            Original send id on reattaching an active Codex thread.
+            Original send id on reattaching a Codex or saved NOW Chat turn.
+            Reserve this id before allocating further request ids on a new connection.
             Optional rows are a bounded snapshot preceding nextSeq.
         nextSeq:
           type: integer
@@ -4116,6 +4191,9 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.chats }
+        watchDesktop:
+          type: boolean
+          description: With a Codex sidebar request, opt into chat.desktop changes for this connection and library grant only.
         navigator:
           enum: [restore, now, codex]
           description: Request a structured sidebar. Absence preserves the console directory.
@@ -4135,12 +4213,28 @@ components:
         roster never carries transcript text, which is what makes it
         affordable to draw a sidebar on a machine that cannot hold the
         chats it is listing.
+    ChatDesktopMode:
+      enum: [queue, live, reconnect, revoked]
+      description: Route for new Desktop turns, or revoked when this guest loses access.
+    ChatDesktop:
+      type: object
+      required: [type, desktopMode]
+      additionalProperties: false
+      description: >
+        Unsolicited update after an opted-in Codex roster. Does not answer
+        an outstanding request, change an active turn or replace sidebar rows.
+      properties:
+        type: { const: chat.desktop }
+        desktopMode: { $ref: '#/components/schemas/ChatDesktopMode' }
     ChatRoster:
       type: object
       required: [type, id, chats, more]
       additionalProperties: false
       properties:
         type: { const: chat.roster }
+        desktopMode: { $ref: '#/components/schemas/ChatDesktopMode' }
+        resumeRef: { type: string, description: Fresh connection ref for the last saved conversation on restore only. }
+        resumeLabel: { type: string, description: Display label for a resumed conversation outside the visible roster. }
         navigator: { enum: [now, codex] }
         width: { type: integer, minimum: 150, maximum: 320 }
         collapsed: { type: boolean }
@@ -4242,15 +4336,18 @@ components:
           description: >
             The guest supports switching away from an active Codex or saved NOW Chat task.
             Only a successful conversation switch detaches the old stream.
-            Directory navigation keeps it attached. A task remains bound
-            to this grant and ends on cancellation, disconnect or revocation.
+            Directory navigation keeps it attached. Guest exit or link loss
+            detaches delivery without cancelling Codex or saved NOW Chat tasks. On the same
+            running host the approved machine can reopen the thread with
+            fresh refs and resume the original turn. Explicit cancellation
+            and revocation still stop host-owned work.
         ref:
           type: string
           maxLength: 8
           description: >
             A roster ref or a one-use allowRef or denyRef from chat.status.
-            Decisions answer only the requesting session and foreground
-            turn, without selecting a conversation.
+            Decisions answer only the attached session and foreground turn.
+            Reconnection invalidates old decision refs without renewing the deadline.
             Unknown or stale refs are answered chat.result
             ok:false unknown-model — the catalog rule, one refusal
             vocabulary for every stale ref in this family.
@@ -4267,18 +4364,24 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.history }
+        since: { type: string, maxLength: 36, description: Optional latest-page revision. Empty requests an initial snapshot with activity. }
         view:
           enum: [conversation, work, changes, output, search, setup]
           description: Optional read-only filtered transcript. Pages count backwards within this view. Old clients omit this field.
         query:
           type: string
           maxLength: 80
-          description: Literal case-insensitive search within the current authorized conversation.
+          description: >
+            Literal case-insensitive search for the search view. In output,
+            a nonempty query selects exactly one command by its opaque call
+            ref in the current authorized conversation. A missing match
+            never falls back to unrelated output. Only this targeted output
+            view counts cursor rows from the beginning, command first.
         id: { type: integer }
         cursor:
           type: integer
           description: >
-            How many rows from the END of the transcript have already
+            Except for targeted output, how many rows from the END of the transcript have already
             been received. Absent means the newest page. Counting from
             the end rather than the start is what makes an open cheap:
             a person sees the last thing said first, and pays for older
@@ -4291,6 +4394,17 @@ components:
       additionalProperties: false
       properties:
         type: { const: chat.transcript }
+        revision: { type: string, maxLength: 36 }
+        anchor: { type: string, maxLength: 36, description: Opaque identity for local draft recovery only. }
+        unchanged: { type: boolean, description: Preserve all loaded pages when true. }
+        state:
+          enum: [running, completed, failed, unconfirmed, interrupted]
+          description: >
+            Latest turn only. Running includes recent activity on an unfinished
+            turn observed through another reader. Unconfirmed means the reader
+            cannot establish execution or completion. Continue following both
+            states without resubmission. Interrupted requires evidence that the
+            turn ended. None of these states grants ownership of the turn.
         id: { type: integer, description: Echoes the chat.history id. }
         rows:
           type: array
@@ -4307,8 +4421,15 @@ components:
             properties:
               kind:
                 enum: [person, model, tool, note]
+                description: Model includes public commentary. Tool denotes one operation.
+              call: { type: string, maxLength: 16, description: Opaque activity identity within the selected conversation. }
+              action: { $ref: '#/components/schemas/ChatStepAction' }
+              failed:
+                type: boolean
                 description: >
-                  Speaker or activity kind.
+                  Keep a failed operation or provider error visible outside folded
+                  groups. A failed note carries the public error message recorded
+                  for this turn and may span continuation rows.
               continuation:
                 type: boolean
                 description: >

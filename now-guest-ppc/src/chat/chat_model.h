@@ -97,10 +97,17 @@ typedef struct {
 /* One transcript row as it arrives. `kind` is kChatLine* below: who
    said it is a DRAWING fact, and the page right-aligns a person's
    lines whether they were typed a second or a year ago. */
+enum { kStepTool, kStepRead, kStepSearch, kStepRun, kStepEdit, kStepPlan, kStepElapsed };
+typedef struct {
+    char call[17];
+    unsigned char action;
+} ChatStepInfo;
+
 typedef struct {
     int kind;
     Boolean continuation;
     char text[kChatCols];
+    ChatStepInfo step;
 } ChatHistoryRow;
 
 enum {
@@ -119,10 +126,12 @@ typedef struct {
     char verb[32];
     char outcome[97];
     int phase;
+    int action, has_action;
 } ChatActivity;
 
 /* Parsers. A malformed frame reads as failure (-1 / 0), never a crash;
    the wire has already matched type, id and which shape was asked. */
+const char *chat_parse_desktop_mode(const char *reply);
 int chat_parse_providers(const char *reply, ChatProviderRow *rows,
                          int max);
 /* One models page: returns the row count, sets *more when another page
@@ -187,12 +196,13 @@ enum {
     kChatLineModel = 0,
     kChatLinePerson = 1,
     kChatLineMarker = 2,
-    kChatLineWork = 3
+    kChatLineWork = 3, kChatLineFailure, kChatLineElapsed
 };
 
 typedef struct {
     char lines[kChatMaxLines][kChatCols];
     unsigned char kind[kChatMaxLines];
+    ChatStepInfo step[kChatMaxLines + 1];
     Boolean continued[kChatMaxLines];
     unsigned char adding_kind;        /* what take_line stamps next */
     int count;
@@ -223,6 +233,7 @@ int chat_prepend_history(ChatTranscript *t, const ChatHistoryRow *rows, int n);
 int chat_paragraph_start(const ChatTranscript *t, int row);
 int chat_paragraph_end(const ChatTranscript *t, int row);
 void chat_transcript_reset(ChatTranscript *t);
+void chat_transcript_copy(ChatTranscript *to, const ChatTranscript *from);
 /* Lines visible now, the open tail included while answering. */
 int chat_transcript_count(const ChatTranscript *t);
 const char *chat_transcript_line(const ChatTranscript *t, int index);

@@ -15,6 +15,7 @@ enum Contract {
 
 enum ControlMessage: Equatable, Sendable {
     case hello(Hello)
+    case machineSaved(MachineSaved)
     case refuse(Refuse)
     case ping(id: Int)
     case pong(id: Int)
@@ -83,6 +84,7 @@ enum ControlMessage: Equatable, Sendable {
     case chatCatalog(ChatCatalog)
     case chatChats(ChatChats)
     case chatRoster(ChatRoster)
+    case chatDesktop(ChatDesktop)
     case chatOpen(ChatOpen)
     case chatHistory(ChatHistory)
     case chatTranscript(ChatTranscript)
@@ -780,6 +782,7 @@ struct ChatCatalog: Codable, Equatable, Sendable {
 enum ChatFollowUp: String, Codable, Sendable { case steer, queue }
 
 struct ChatSend: Codable, Equatable, Sendable {
+    var reviewParts: Bool? = nil
     var questions: Bool? = nil
     var submission: String? = nil
     var followUpTo: Int? = nil
@@ -824,6 +827,7 @@ enum ChatMode: String, Codable, Equatable, Sendable, CaseIterable {
 struct ChatChats: Codable, Equatable, Sendable {
     var id: Int
     var navigator: String?
+    var watchDesktop: Bool?
     var query: String?
     var toggle: String?
     var width: Int?
@@ -855,7 +859,16 @@ struct ChatRosterRow: Codable, Equatable, Sendable, Identifiable {
     var id: String { ref }
 }
 
+enum ChatDesktopMode: String, Codable, Sendable { case live, queue, reconnect, revoked }
+
+struct ChatDesktop: Codable, Equatable, Sendable {
+    let desktopMode: ChatDesktopMode
+}
+
 struct ChatRoster: Codable, Equatable, Sendable {
+    var desktopMode: ChatDesktopMode?
+    var resumeRef: String?
+    var resumeLabel: String?
     var id: Int
     var chats: [ChatRosterRow]
     var more: Bool
@@ -879,7 +892,12 @@ struct ChatHistory: Codable, Equatable, Sendable {
     var query: String?
     var id: Int
     /// Rows already received, counted from the END of the transcript.
+    var since: String?
     var cursor: Int? = nil
+}
+
+enum ChatStepAction: String, Codable, Sendable {
+    case read, search, run, edit, tool, plan, elapsed
 }
 
 struct ChatTranscriptRow: Codable, Equatable, Sendable {
@@ -888,9 +906,16 @@ struct ChatTranscriptRow: Codable, Equatable, Sendable {
     var kind: String
     var text: String
     var continuation: Bool? = nil
+    var call: String? = nil
+    var action: ChatStepAction? = nil
+    var failed: Bool? = nil
 }
 
 struct ChatTranscript: Codable, Equatable, Sendable {
+    var revision: String?
+    var anchor: String?
+    var unchanged: Bool?
+    var state: String?
     var id: Int
     var rows: [ChatTranscriptRow]
     var more: Bool
@@ -967,6 +992,15 @@ struct ChatStatus: Codable, Equatable, Sendable {
     /// family's keep-alive. Empty clears.
     var text: String
     var question: String?
+    var questionIndex: Int?
+    var questionCount: Int?
+    var desktopWait: String?
+    var reviewPart: String?
+    var reviewKind: String?
+    var reviewIndex: Int?
+    var reviewCount: Int?
+    var choiceLabels: [String]?
+    var freeText: Bool?
     var expiredRef: String?
     var approval: String? = nil
     var allowRef: String? = nil
@@ -978,6 +1012,7 @@ struct ChatStatus: Codable, Equatable, Sendable {
     var verb: String? = nil
     /// Bounded terminal summary. Routine success normally omits it.
     var outcome: String? = nil
+    var action: ChatStepAction? = nil
 }
 
 enum ChatActivityPhase: String, Codable, Equatable, Sendable {
@@ -1090,6 +1125,10 @@ enum ConnectionRole: String {
     case resident
 }
 
+struct MachineSaved: Codable, Equatable, Sendable {
+    var machineUUID: UUID?
+}
+
 struct Hello: Codable, Equatable, Sendable {
     var contract: Int
     var side: String
@@ -1097,6 +1136,9 @@ struct Hello: Codable, Equatable, Sendable {
     /// `resident` by any path: a connection gets the liveness exemptions
     /// only by asking for them out loud.
     var role: String? = nil
+    var machineUUID: UUID? = nil
+    enum IdentityState: String, Codable, Sendable { case request, unavailable }
+    var machineIdentity: IdentityState? = nil
     var version: String
     /// Opaque build identity — a string that differs between two builds of
     /// the same `version`. Nil means the sender does not report one, which
@@ -2168,6 +2210,8 @@ enum ControlMessageCodec {
             throw ControlMessageError.missingType
         }
         switch probe.type {
+        case "machine.saved":
+            return .machineSaved(try decoder.decode(MachineSaved.self, from: data))
         case "hello":
             return .hello(try decoder.decode(Hello.self, from: data))
         case "refuse":
@@ -2309,6 +2353,8 @@ enum ControlMessageCodec {
             return .chatReset(try decoder.decode(ChatReset.self, from: data))
         case "chat.chats":
             return .chatChats(try decoder.decode(ChatChats.self, from: data))
+        case "chat.desktop":
+            return .chatDesktop(try decoder.decode(ChatDesktop.self, from: data))
         case "chat.roster":
             return .chatRoster(try decoder.decode(ChatRoster.self, from: data))
         case "chat.open":
@@ -2487,6 +2533,7 @@ enum ControlMessageCodec {
                 options: [.sortedKeys, .withoutEscapingSlashes])
         }
         switch message {
+        case .machineSaved(let receipt): return try tagged("machine.saved", receipt)
         case .hello(let hello): return try tagged("hello", hello)
         case .refuse(let refuse): return try tagged("refuse", refuse)
         case .ping(let id): return try tagged("ping", ["id": id])
@@ -2542,6 +2589,7 @@ enum ControlMessageCodec {
         case .chatCancel(let m): return try tagged("chat.cancel", m)
         case .chatReset(let m): return try tagged("chat.reset", m)
         case .chatChats(let m): return try tagged("chat.chats", m)
+        case .chatDesktop(let m): return try tagged("chat.desktop", m)
         case .chatRoster(let m): return try tagged("chat.roster", m)
         case .chatOpen(let m): return try tagged("chat.open", m)
         case .chatHistory(let m): return try tagged("chat.history", m)

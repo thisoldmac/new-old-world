@@ -1,5 +1,21 @@
 import Foundation
 
+enum CodexRequestID: Hashable, Sendable {
+    case number(Int), string(String)
+    init?(_ raw: Any?) {
+        if let number = raw as? Int { self = .number(number) }
+        else if let text = raw as? String { self = .string(text) }
+        else { return nil }
+    }
+
+    var value: Any {
+        switch self {
+        case .number(let id): return id
+        case .string(let id): return id
+        }
+    }
+}
+
 enum CodexMode: String, Sendable {
     case ask = "Ask", auto = "Auto", bypass = "Bypass"
     var policy: String { self == .bypass ? "never" : "on-request" }
@@ -14,57 +30,78 @@ enum CodexMode: String, Sendable {
 /// Decisions belong to one live turn, including while it is parked.
 @MainActor
 final class CodexReview {
-    // The library replaces this reference on selection changes. A parked
-    // turn can never grant handoff for the newly selected conversation.
-    final class DesktopChoice { var allowed = false }
-    private let desktop: DesktopChoice
-    private let automaticDesktop: () -> Bool
+    private let hasLibraryGrant: () -> Bool
     private let deliver: (ChatStatus) -> Void
     private let request: Int
     var awaitingDecision: Bool { pending != nil }
     private var pending: ChatStatus?
+    private let parts: Bool
+    private var desktopWait: String?
+    private var occupied = false
+    private var currentRequest: CodexRequestID?
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    private func available() async -> Bool {
+        if occupied {
+            await withCheckedContinuation { waiting.append($0) }
+        } else { occupied = true }
+        guard !stopped, !Task.isCancelled else {
+            advance()
+            return false
+        }
+        return true
+    }
+
+    private func advance() {
+        if waiting.isEmpty { occupied = false }
+        else { waiting.removeFirst().resume() }
+    }
     private var reply: CheckedContinuation<Bool, Never>?
     private var expiry: Task<Void, Never>?
     private var stopped = false
     private var question: CodexQuestion?
     private var response: CheckedContinuation<String?, Never>?
 
-    func ask(_ item: CodexQuestion) async -> String? {
-        guard !stopped, pending == nil else { return nil }
+    func ask(_ item: CodexQuestion, source: CodexRequestID? = nil, index: Int = 1, count: Int = 1) async -> String? {
+        guard fits(item.prompt), await available() else { return nil }
+        guard !stopped, !Task.isCancelled else { advance(); return nil }
         return await withCheckedContinuation { continuation in
+            currentRequest = source
             question = item
             response = continuation
+            // Keep the numbered prompt usable by older clients. Omit the
+            // optional menu if escaping its labels would crowd the frame.
+            let labels = item.choices.map { CloudText.displayable($0) }
+            let fits = !labels.isEmpty && ((try? JSONEncoder().encode(labels).count) ?? Int.max) <= 1024
             pending = ChatStatus(id: request, text: "Waiting for your answer", question: item.prompt,
+                questionIndex: count > 1 ? index : nil, questionCount: count > 1 ? count : nil,
+                choiceLabels: fits ? labels : nil, freeText: item.freeText,
                 allowRef: "q" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
             scheduleExpiry()
             present()
         }
     }
 
-    init(request: Int, desktop: DesktopChoice = DesktopChoice(),
-         automaticDesktop: @escaping () -> Bool = { false },
+    init(request: Int, parts: Bool = false, hasLibraryGrant: @escaping () -> Bool = { false },
          deliver: @escaping (ChatStatus) -> Void) {
-        self.desktop = desktop
-        self.automaticDesktop = automaticDesktop
+        self.hasLibraryGrant = hasLibraryGrant
+        self.parts = parts
         self.request = request
         self.deliver = deliver
     }
 
-    func askDesktop() async -> Bool {
-        guard !stopped else { return false }
-        if automaticDesktop() || desktop.allowed { return true }
-        desktop.allowed = await ask("Desktop model & access for this open chat?")
-        return desktop.allowed
-    }
+    // The library grant covers the writer handoff only. A parked turn
+    // keeps its original grant, even if the same machine reconnects.
+    var desktopID: String?
+    var desktopSession: CodexRelaySession?
+    var canAttachToDesktop: Bool { !stopped && hasLibraryGrant() }
 
-    func resumedLocally() {
-        desktop.allowed = false
-    }
-
-    func ask(_ detail: String) async -> Bool {
-        guard !stopped, pending == nil, detail.utf8.count <= 768,
-              detail.utf8.allSatisfy({ (32...126).contains($0) }) else { return false }
+    func ask(_ detail: String, source: CodexRequestID? = nil) async -> Bool {
+        guard fits(detail), detail.utf8.allSatisfy({ (32...126).contains($0) }),
+              await available() else { return false }
+        guard !stopped, !Task.isCancelled else { advance(); return false }
         return await withCheckedContinuation { continuation in
+            currentRequest = source
             reply = continuation
             pending = ChatStatus(id: request, text: "Codex needs approval", approval: detail,
                 allowRef: "a" + UUID().uuidString.prefix(7), denyRef: "d" + UUID().uuidString.prefix(7))
@@ -82,7 +119,69 @@ final class CodexReview {
         }
     }
 
-    func present() { if let pending { deliver(pending) } }
+    /// Rejoining presents fresh one-use references without restarting
+    /// the original timeout or treating a connection as consent.
+    func renewReferences() {
+        guard pending != nil else { return }
+        pending?.allowRef = (question == nil ? "a" : "q") + UUID().uuidString.prefix(7)
+        pending?.denyRef = "d" + UUID().uuidString.prefix(7)
+    }
+
+    private func fits(_ text: String) -> Bool {
+        guard !stopped else { return false }
+        guard text.utf8.count <= (parts ? 8192 : 768) else {
+            let reason = "Request too long for this guest. Skipped without approval."
+            deliver(ChatStatus(id: request, text: reason, phase: .failed, verb: "Review", outcome: reason))
+            return false
+        }
+        return true
+    }
+
+    func desktopWaiting(_ state: String?) {
+        guard !stopped, desktopWait != state else { return }
+        desktopWait = state
+        if pending == nil { sendDesktopWait() }
+    }
+
+    private func sendDesktopWait() {
+        let text = desktopWait == "approval" ? "Desktop needs approval"
+            : desktopWait == "question" ? "Desktop needs an answer" : "Working in Codex"
+        deliver(ChatStatus(id: request, text: text, desktopWait: desktopWait ?? "clear"))
+    }
+
+    func present() {
+        guard var frame = pending else {
+            if desktopWait != nil { sendDesktopWait() }
+            return
+        }
+        let text = frame.question ?? frame.approval ?? ""
+        if text.utf8.count <= 768 {
+            deliver(frame)
+            return
+        }
+        frame.reviewKind = frame.question == nil ? "approval" : "question"
+        frame.question = nil
+        frame.approval = nil
+        let scalars = text.unicodeScalars
+        var pieces = [String]()
+        var piece = ""
+        for scalar in scalars {
+            if piece.unicodeScalars.count == 512 {
+                pieces.append(piece)
+                piece = ""
+            }
+            piece.unicodeScalars.append(scalar)
+        }
+        pieces.append(piece)
+        frame.reviewCount = pieces.count
+        let labels = frame.choiceLabels
+        for (index, part) in pieces.enumerated() {
+            frame.choiceLabels = index == pieces.count - 1 ? labels : nil
+            frame.reviewIndex = index
+            frame.reviewPart = part
+            deliver(frame)
+        }
+    }
 
     func answer(_ ref: String, text: String? = nil) -> Bool {
         guard let pending, ref == pending.allowRef || ref == pending.denyRef else { return false }
@@ -96,9 +195,26 @@ final class CodexReview {
         return true
     }
 
+    private(set) var disconnected = false
+
+    func disconnect() {
+        if !stopped { disconnected = true }
+        stop()
+    }
+
     func stop() { stopped = true; finish(false) }
 
+    func resolved(_ id: CodexRequestID, questionID: String? = nil) {
+        // A Desktop answer can reach the main actor after the guest has
+        // advanced to another question under the same batch identity.
+        if let questionID, question?.id != questionID { return }
+        guard currentRequest == id, let ref = pending?.allowRef else { return }
+        finish(false)
+        deliver(ChatStatus(id: request, text: "Request closed", expiredRef: ref))
+    }
+
     private func finish(_ allowed: Bool, value: String? = nil) {
+        currentRequest = nil
         expiry?.cancel()
         expiry = nil
         question = nil
@@ -107,6 +223,7 @@ final class CodexReview {
         pending = nil
         reply?.resume(returning: allowed)
         reply = nil
+        advance()
     }
 }
 
@@ -120,14 +237,15 @@ struct CodexDecision: Sendable {
         let action: String
         switch method {
         case "item/commandExecution/requestApproval":
-            action = "Run command"
+            action = params["networkApprovalContext"] is [String: Any] ? "Allow network access" : "Run command"
             for name in ["command", "cwd", "networkApprovalContext", "additionalPermissions"] {
                 if let value = params[name], !(value is NSNull) { fields[name] = value }
             }
             guard fields["command"] != nil || fields["networkApprovalContext"] != nil else { return nil }
         case "item/fileChange/requestApproval":
             action = "Allow file changes"
-            fields["grantRoot"] = params["grantRoot"]
+            if let root = params["grantRoot"] as? String { fields["grantRoot"] = root }
+            if fields.isEmpty { fields["scope"] = "Proposed file changes" }
         case "item/permissions/requestApproval":
             action = "Grant for this turn"
             guard let profile = params["permissions"] as? [String: Any],

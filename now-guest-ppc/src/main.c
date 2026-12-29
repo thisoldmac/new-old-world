@@ -79,7 +79,7 @@ static const char k_chat_commands[] = "zxvakfbln.prhdj";
 static const char *const k_chat_labels[] = {
     "Undo/Z", "Cut/X", "Paste/V", "Select All/A", "Search Chats/F", "Find in Conversation/K",
     "Toggle Chats/B", "Focus Prompt/L", "New Chat/N", "Stop/.",
-    "Pin or Unpin", "Rename Thread...", "Archive Thread...", "Recover Draft", "Review Request/J",
+    "Pin or Unpin", "Rename Thread...", "Archive Thread...", "Recover Draft", "Request Details/J",
 };
 static const unsigned char k_work_menu_title[] = {4, 'W','o','r','k'};
 static const char k_work_commands[] = "wyoqetug";

@@ -6,6 +6,20 @@ import Foundation
 final class CodexLibrary {
     let key: GuestKey
     let sidebar = CodexSidebar()
+    private weak var desktopObserver: Session?
+    private var lastMode: ChatDesktopMode?
+
+    func observeDesktop(on session: Session, current: ChatDesktopMode) {
+        guard session.guestKey == key else { return }
+        desktopObserver = session
+        lastMode = current
+    }
+
+    func desktopChanged(_ mode: ChatDesktopMode) {
+        guard let observer = desktopObserver, observer.guestKey == key, lastMode != mode else { return }
+        lastMode = mode
+        observer.send(.chatDesktop(ChatDesktop(desktopMode: mode)))
+    }
 
     func sidebarToken(_ identity: String) -> String {
         if let token = tokens[identity] { return token }
@@ -61,7 +75,6 @@ final class CodexLibrary {
         return ref
     }
     private(set) var selection: CodexTarget?
-    private(set) var desktopChoice = CodexReview.DesktopChoice()
     private var directory: [ChatRosterRow]?
     private var archives: [String: CodexTarget] = [:]
     private var tokens: [String: String] = [:]
@@ -69,19 +82,29 @@ final class CodexLibrary {
     private var pages: [CodexDirectory] = []
     private var following: CodexDirectory?
     private var navigating = false
-    private var history: [ChatTranscriptRow] = []
-    private var historyView = ChatHistory.View.conversation
-    private var historyQuery: String?
+    private struct Snapshot {
+        var rows = [ChatTranscriptRow]()
+        var older: String?
+        var revision = UUID().uuidString
+        var observation: CodexTurnObservation?
+        var state: String? { observation?.state }
+        var headCount = 0
+        var headCursor: String?
+        var commandPages: [String: String] = [:]
+        var query: String?
+    }
+    private var snapshots: [ChatHistory.View: Snapshot] = [:]
+    private var previousConversation: Snapshot?
+    private var reading = false
     private var lastTurn: [ChatTranscriptRow]?
     var recentRows: [ChatTranscriptRow] {
-        lastTurn ?? Array(history.suffix(ChatWireService.historyRows))
+        lastTurn ?? Array((snapshots[.conversation]?.rows ?? []).suffix(ChatWireService.historyRows))
     }
 
     func remember(_ rows: [ChatTranscriptRow], for target: CodexTarget) {
         guard selection == target else { return }
         lastTurn = rows
     }
-    private var older: String?
     private var generation = 0
     private var serial = Int.random(in: 1...1_000_000_000)
     private func mint() -> String {
@@ -213,12 +236,11 @@ final class CodexLibrary {
         let selected = token.flatMap { resolve($0) }
         guard token == nil || selected != nil else { return false }
         generation += 1
-        if selected != selection { desktopChoice = CodexReview.DesktopChoice() }
         selection = selected
         writableRef = token
         lastTurn = nil
-        history = []
-        older = nil
+        snapshots.removeAll()
+        previousConversation = nil
         return true
     }
 
@@ -245,34 +267,108 @@ final class CodexLibrary {
         if selection.isDraft {
             return ChatTranscript(id: request.id, rows: [], more: false)
         }
+        guard !reading else { throw CodexTarget.unavailable }
+        reading = true
+        defer { reading = false }
         let stamp = generation
         let taken = max(0, request.cursor ?? 0)
         let view = request.view ?? .conversation
-        if taken == 0 || view != historyView || historyQuery != request.query {
-            history = []
-            older = nil
-            historyView = view
-            historyQuery = request.query
-            lastTurn = nil
+        let live = view == .conversation && request.since != nil
+        // The guest may scroll while the replacement is in flight, or
+        // lose the reply. Keep its last acknowledged window until the
+        // next request tells us which revision it actually displayed.
+        var previous = snapshots[view]
+        if live, let revision = request.since, !revision.isEmpty, revision != previous?.revision {
+            if revision == previousConversation?.revision { previous = previousConversation }
+            else if taken > 0 { throw CodexTarget.unavailable }
+        }
+        // Build privately. A failed probe must leave older pages usable.
+        var page = Snapshot()
+        if taken > 0, let previous, previous.query == request.query {
+            page = previous
+        } else {
+            page.query = request.query
         }
         var seen = Set<String>()
-        if taken == 0 || (taken >= history.count && older != nil) {
-            repeat {
-                let data = try await reader.historyData(selection, cursor: older,
-                    full: view != .conversation && view != .search)
-                guard stamp == generation else { throw CodexTarget.unavailable }
-                let rows = try view == .conversation ? CodexTarget.recent(data)
-                    : WorkbenchHistory.codex(data, view: view, query: request.query)
-                history.insert(contentsOf: rows, at: 0)
-                let cursor = try CodexJSON.object(data)["nextCursor"] as? String
-                if let cursor {
-                    guard cursor != older, seen.insert(cursor).inserted else { throw CodexTarget.unavailable }
+        if view == .output, let call = request.query, !call.isEmpty {
+            if taken == 0 || previous?.query != request.query {
+                let cursor = snapshots[.conversation]?.commandPages[call]
+                let data = try await reader.historyData(selection, cursor: cursor, full: true)
+                guard stamp == generation, self.selection == selection else { throw CodexTarget.unavailable }
+                page.rows = try WorkbenchHistory.codex(data, view: view, query: call)
+                if page.rows.isEmpty {
+                    page.rows = CodexTarget.lines("Output unavailable for this command.", kind: "note")
                 }
-                older = cursor
-            } while history.count <= taken && older != nil
+                snapshots[view] = page
+            }
+            return CodexTarget.outputPage(page.rows, request: request)
         }
-        var result = CodexTarget.page(history, request: request)
-        result.more = result.more || older != nil
+        while page.rows.count <= taken && (page.older != nil || page.rows.isEmpty) {
+            let data: Data
+            if live && page.older == nil {
+                // Desktop summary pages omit commentary and commands, sometimes
+                // the entire active turn. Use its own cursor to page backwards.
+                do {
+                    data = try await reader.latestOwnerHistory(selection.id)
+                } catch {
+                    try Task.checkCancellation()
+                    // Never downgrade an already visible turn to a bare prompt.
+                    guard previous == nil else { throw error }
+                    data = try await reader.historyData(selection, cursor: nil)
+                }
+            } else {
+                data = try await reader.historyData(selection, cursor: page.older,
+                    full: live || (view != .conversation && view != .search))
+            }
+            guard stamp == generation, self.selection == selection else { throw CodexTarget.unavailable }
+            let rows = try view == .conversation ? CodexTarget.recent(data, activity: live)
+                : WorkbenchHistory.codex(data, view: view, query: request.query)
+            if live, let origin = page.older {
+                for row in rows {
+                    if let call = row.call { page.commandPages[call] = origin }
+                }
+            }
+            let object = try CodexJSON.object(data)
+            let cursor = object["nextCursor"] as? String
+            if let cursor {
+                guard cursor != page.older, seen.insert(cursor).inserted else { throw CodexTarget.unavailable }
+            }
+            if page.older == nil && live {
+                let newest = (object["data"] as? [[String: Any]])?.first
+                page.observation = newest.map {
+                    CodexTurnObservation(turn: $0, previous: snapshots[view]?.observation,
+                                         now: Date().timeIntervalSince1970)
+                }
+                page.headCount = rows.count
+                page.headCursor = cursor
+            }
+            page.rows.insert(contentsOf: rows, at: 0)
+            page.older = cursor
+            if cursor == nil { break }
+        }
+        if live, taken == 0, let previous {
+            if previous.revision == request.since, previous.observation?.id == page.observation?.id,
+               previous.headCursor == page.headCursor, previous.headCount == page.headCount,
+               previous.rows.suffix(page.headCount).elementsEqual(page.rows.suffix(page.headCount)) {
+                // Items without display rows can advance between polls. Retain
+                // their watermark so identical reads cannot renew activity.
+                if snapshots[view]?.revision == previous.revision {
+                    snapshots[view]?.observation = page.observation
+                }
+                return ChatTranscript(revision: previous.revision, unchanged: true, state: page.state,
+                                      id: request.id, rows: [], more: false)
+            }
+            if page.rows.isEmpty && !previous.rows.isEmpty { throw CodexTarget.unavailable }
+        }
+        if live && taken == 0 { previousConversation = previous }
+        snapshots[view] = page
+        if view == .conversation && taken == 0 { lastTurn = nil }
+        var result = CodexTarget.page(page.rows, request: request)
+        result.more = result.more || page.older != nil
+        if live {
+            result.revision = page.revision
+            result.state = page.state
+        }
         return result
     }
 }
@@ -284,5 +380,64 @@ extension CodexAppServerClient {
         if full { params["limit"] = 1; params["itemsView"] = "full"; params["deferImages"] = true }
         params["cursor"] = cursor
         return try await request(method: "thread/turns/list", params: params)
+    }
+}
+
+/// An independent app-server reconstructs an open Desktop rollout as
+/// interrupted. Observe only item metadata, never acquire the writer or
+/// replay a submission. A quiet reader is not proof of a stopped turn.
+struct CodexTurnObservation {
+    private static let activityWindow: TimeInterval = 90
+    let id: String?
+    private let itemCount: Int
+    private let lastActivity: TimeInterval?
+    let state: String?
+
+    init(turn: [String: Any], previous: Self?, now: TimeInterval) {
+        let turnID = turn["id"] as? String
+        let items = turn["items"] as? [[String: Any]] ?? []
+        id = turnID
+        itemCount = items.count
+        guard turn["status"] as? String == "interrupted" else {
+            lastActivity = nil
+            switch turn["status"] as? String {
+            case "inProgress": state = "running"
+            case "completed": state = "completed"
+            case "failed": state = "failed"
+            default: state = nil
+            }
+            return
+        }
+        if turn["completedAt"] is NSNumber {
+            lastActivity = nil
+            state = "interrupted"
+            return
+        }
+        // A partial final answer is not proof of either execution or success.
+        if items.contains(where: { $0["phase"] as? String == "final_answer" }) {
+            lastActivity = nil
+            state = "unconfirmed"
+            return
+        }
+        var latest: TimeInterval?
+        if let previous, let turnID, !turnID.isEmpty, previous.id == turnID {
+            latest = previous.lastActivity
+            if items.count > previous.itemCount { latest = now }
+        }
+        // On the first read after restart there is no previous snapshot.
+        // Item times are milliseconds, unlike the turn's epoch seconds.
+        for item in items where item["type"] as? String != "userMessage" {
+            for field in ["completedAtMs", "startedAtMs"] {
+                guard let ms = item[field] as? NSNumber else { continue }
+                let time = ms.doubleValue / 1000
+                if time <= now && time > (latest ?? 0) { latest = time }
+            }
+        }
+        lastActivity = latest
+        if let latest, now >= latest, now - latest <= Self.activityWindow {
+            state = "running"
+        } else {
+            state = "unconfirmed"
+        }
     }
 }

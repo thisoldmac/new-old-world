@@ -93,6 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
            configured network service; Continuity may verify its own direct
            UDP path but must never own this permission. */
         state.localNetworkAccess.request()
+        if let chat = state.listener.chatService {
+            Task { await chat.reconnectDesktopAtLaunch() }
+        }
         startAgentLocalServer()
         let preferences = MCPTransportPreferences(defaults: defaults)
         if preferences.httpStartsAutomatically { startMCPHTTP() }

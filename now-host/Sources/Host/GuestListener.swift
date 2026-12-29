@@ -508,7 +508,7 @@ final class GuestListener: ObservableObject {
                 key: key,
                 id: machine?.id ?? key.machine,
                 idIsAutoAssigned: machine?.autoAssigned ?? true,
-                idIsAnchored: live.guestAddress.distinguishesMachines,
+                idIsAnchored: key.machineUUID != nil || (!key.temporary && live.guestAddress.distinguishesMachines),
                 name: live.guestName,
                 displayName: machine?.displayName,
                 listenPort: machine?.listenPort,
@@ -546,15 +546,29 @@ final class GuestListener: ObservableObject {
         let anchor = GuestRegistry.Record.anchorPort(
             address: address.text, listenPort: listenPort)
         let occupied = Set(machineBySession.values.filter {
-            $0.address == address.text && $0.fingerprint == print
+            $0.machineUUID == nil && $0.address == address.text && $0.fingerprint == print
                 && GuestRegistry.Record.anchorPort(
                     address: $0.address,
                     listenPort: $0.listenPort) == anchor
         }.map(\.slot))
+        if hello.machineIdentity == .unavailable {
+            let session = UUID()
+            note("Machine ID unavailable. Check NOW Machine ID in Preferences.")
+            return GuestKey(machine: GuestID("tmp-" + session.uuidString)!, session: session, temporary: true)
+        }
+        if let uuid = hello.machineUUID, let chatService,
+           chatService.approvedMachine == GuestKey.identityString(uuid) {
+            let previous = registry.known.first { $0.machineUUID == uuid }
+            if previous?.address != address.text || previous?.fingerprint != print
+                || (anchor != nil && previous?.listenPort != listenPort) {
+                chatService.revoke(keepSelection: true)
+                note("Machine moved. Approve Codex access again in Connections.")
+            }
+        }
         let record = registry.identify(
             address: address, name: hello.name, operatingSystem: hello.os,
-            occupiedSlots: occupied, listenPort: listenPort)
-        let key = GuestKey(machine: record.id, session: UUID())
+            occupiedSlots: occupied, listenPort: listenPort, machineUUID: hello.machineUUID)
+        let key = GuestKey(machine: record.id, session: UUID(), machineUUID: record.machineUUID)
         machineBySession[key] = record
         return key
     }
@@ -650,6 +664,24 @@ final class GuestListener: ObservableObject {
         return outcome
     }
 
+    /// Revalidate the session and saved profile after the confirmation sheet.
+    /// Disconnect so an in-flight command can never change its addressee.
+    func restoreProfile(_ saved: GuestRegistry.Record, onto key: GuestKey) -> Bool {
+        guard let live = sessions[key], let current = machineBySession[key],
+              !machineBySession.values.contains(where: { $0.key == saved.key }),
+              registry.restoreProfile(saved, onto: current) else { return false }
+        chatService?.restoreProfile(from: saved.storageID, to: current.storageID)
+        live.close(sending: Bye(code: .shuttingDown, reason: "Reconnect to use the restored profile"))
+        return true
+    }
+
+    func forgetProfile(_ key: GuestRegistry.Record.Key) -> Bool {
+        guard let record = registry.known.first(where: { $0.key == key }),
+              registry.forget(key) else { return false }
+        if chatService?.approvedMachine == record.storageID { chatService?.revoke() }
+        return true
+    }
+
     /// Closes one exact live session and removes its durable registry entry.
     /// A guest configured to reconnect may immediately return; this is a
     /// remove operation, not an implicit deny-list.
@@ -657,7 +689,7 @@ final class GuestListener: ObservableObject {
     func removeGuest(_ key: GuestKey) -> Bool {
         guard let live = sessions[key] else { return false }
         if let record = machineBySession[key] {
-            _ = registry.forget(record.key)
+            _ = forgetProfile(record.key)
         }
         note("Removed \(machineBySession[key]?.lastName ?? live.guestName)",
              session: key)
@@ -3600,19 +3632,10 @@ final class GuestListener: ObservableObject {
                 if hello.role == ConnectionRole.resident.rawValue {
                     return nil
                 }
-                /* No identity refusal remains. It used to refuse a hello
-                   name already connected, which meant two Macs sharing a
-                   name were one guest and the second was turned away —
-                   and behind an emulator, where every guest arrives from
-                   the loopback address, an address test would repeat that
-                   mistake in a new place. Identity is per connection now,
-                   so an arriving guest cannot collide with one already
-                   here; a duplicate row left by a half-dead socket is
-                   cleared by the idle timeout, which is a strictly better
-                   failure than refusing a real second machine.
-
-                   The limit is the one refusal left, and it says its
-                   number so a human can tell it from anything else. */
+                if let uuid = hello.machineUUID,
+                   self.machineBySession.values.contains(where: { $0.machineUUID == uuid }) {
+                    return "Machine ID already connected. Reset NOW Machine ID on the clone."
+                }
                 if self.sessions.count >= self.maxGuests {
                     return "too many guests connected "
                         + "(\(self.maxGuests))"

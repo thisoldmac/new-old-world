@@ -397,7 +397,7 @@ static void test_history_keeps_who_said_it(void)
     assert(more == 1);
     assert(rows[0].kind == kChatLinePerson);
     assert(strcmp(rows[0].text, "what is running?") == 0);
-    assert(rows[1].kind == kChatLineMarker);
+    assert(rows[1].kind == kChatLineWork);
     assert(rows[2].kind == kChatLineModel);
     /* A kind from a later build is CONTENT: dropping it holes the
        transcript, and drawing it as the person's puts words in their
@@ -541,7 +541,7 @@ static void test_activity_group(void)
     chat_transcript_add(&t, kChatLineMarker, "* ", "Failure");
     chat_page_fit(&page, &t, &widths, 240, 1);
     assert(chat_page_text(&page, &t, &widths, 0, text) == kChatSteps);
-    assert(!strcmp(text, "Show activity (2 steps)"));
+    assert(!strcmp(text, "2 steps  -  2 tools"));
     assert(chat_page_damage_start(&page, &t, 1) == 0);
     assert(chat_page_source(&page, 1) == 2);
     page.show_steps = 1;
@@ -550,6 +550,201 @@ static void test_activity_group(void)
     assert(!strcmp(text, "Edited file"));
     assert(chat_page_damage_start(&page, &t, 1) == 1);
     assert(chat_page_source(&page, 2) == 2);
+}
+
+static void test_markdown(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    char text[kChatCols];
+    memset(&w, 1, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_add(&t, kChatLineModel, NULL, "**bold** *em* `a_b` [site](url)");
+    chat_transcript_add(&t, kChatLineModel, NULL, "- item");
+    chat_transcript_add(&t, kChatLineModel, NULL, "> quote");
+    chat_transcript_add(&t, kChatLineModel, NULL, "1. one");
+    chat_transcript_add(&t, kChatLineModel, NULL, "---");
+    chat_transcript_add(&t, kChatLineModel, NULL, "a_b_c **open");
+    chat_transcript_add(&t, kChatLinePerson, "> ", "**raw**");
+    chat_transcript_add(&t, kChatLineModel, NULL, "```");
+    chat_transcript_add(&t, kChatLineModel, NULL, "**raw**");
+    chat_page_fit(&p, &t, &w, 200, 0);
+    ChatRowStyle r;
+    chat_page_row(&p, &t, &w, 1, text, &r);
+    assert(!strcmp(text, "bold em a_b site (url)"));
+    assert(r.face[0] == kRunStrong && r.face[4] == kRunPlain);
+    assert(r.face[5] == kRunEmphasis && r.face[8] == kRunMono);
+    assert(r.face[12] == kRunLink && r.face[16] == kRunPlain);
+    assert(!strcmp(chat_transcript_line(&t, 0), "**bold** *em* `a_b` [site](url)"));
+    chat_page_row(&p, &t, &w, 2, text, &r);
+    assert(r.block == kBlockList && !strcmp(text, "\245 item"));
+    chat_page_row(&p, &t, &w, 3, text, &r);
+    assert(r.block == kBlockQuote && !strcmp(text, "quote"));
+    chat_page_row(&p, &t, &w, 4, text, &r);
+    assert(r.block == kBlockList && !strcmp(text, "1. one"));
+    chat_page_row(&p, &t, &w, 5, text, &r);
+    assert(r.block == kBlockRule);
+    chat_page_text(&p, &t, &w, 6, text);
+    assert(!strcmp(text, "a_b_c **open"));
+    chat_page_text(&p, &t, &w, p.start[6] + 1, text);
+    assert(!strcmp(text, "**raw**"));
+    assert(chat_page_text(&p, &t, &w, p.start[8], text) == kChatCode);
+    assert(!strcmp(text, "**raw**"));
+    p.literal = 1;
+    chat_page_text(&p, &t, &w, 1, text);
+    assert(!strcmp(text, chat_transcript_line(&t, 0)));
+}
+
+static void test_markdown_reflow(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    ChatRowStyle r;
+    char text[kChatCols];
+    int i;
+    memset(&w, 1, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "**abcd");
+    chat_page_fit(&p, &t, &w, 5, 0);
+    assert(p.start[p.count] == 3);
+    chat_transcript_feed(&t, "**");
+    chat_page_fit(&p, &t, &w, 5, p.count - 1);
+    assert(p.start[p.count] == 2);
+    memset(w.heading, 2, sizeof w.heading);
+    chat_page_fit(&p, &t, &w, 5, 0);
+    chat_page_row(&p, &t, &w, 2, text, &r);
+    assert(!strcmp(text, "cd") && r.face[0] == kRunStrong);
+    chat_transcript_feed(&t, "\nx **ab**");
+    chat_page_fit(&p, &t, &w, 5, 0);
+    chat_page_row(&p, &t, &w, p.start[p.count]-1, text, &r);
+    assert(!strcmp(text, "ab") && r.face[0] == kRunStrong);
+    chat_transcript_feed(&t, "\n- alpha beta");
+    chat_page_fit(&p, &t, &w, 8, 0);
+    chat_page_row(&p, &t, &w, p.start[p.count]-1, text, &r);
+    assert(!strcmp(text, "beta") && r.indent == 2);
+
+    chat_transcript_feed(&t, "\n`");
+    for (i = 0; i < 120; ++i) chat_transcript_feed(&t, "x");
+    chat_page_fit(&p, &t, &w, 60, 0);
+    chat_transcript_feed(&t, "`");
+    chat_page_fit(&p, &t, &w, 60, p.count-1);
+    chat_page_row(&p, &t, &w, p.start[p.count]-1, text, &r);
+    assert(strlen(text) == 60 && r.face[59] == kRunMono);
+}
+
+static void test_table_stream(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    char text[kChatCols];
+    memset(&w, 6, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "| Name | RAM |\n|---|---");
+    chat_page_fit(&p, &t, &w, 220, 0);
+    chat_transcript_feed(&t, ":|\n| **Wallstreet** | 512 MB |");
+    chat_page_fit(&p, &t, &w, 220, p.count - 1);
+    assert(p.start[p.count] == 3); /* speaker, header, one body row */
+    chat_page_text(&p, &t, &w, 2, text);
+    assert(!strcmp(text, "Wallstreet | 512 MB"));
+    assert(!strcmp(chat_transcript_line(&t, 2), "| **Wallstreet** | 512 MB |"));
+}
+
+static void test_table_layout(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    ChatRowStyle r;
+    char text[kChatCols];
+    int last;
+    memset(&w, 6, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "Feature | Description | Size\n:---|:---:|---:\n"
+        "`a\\|b` | A long sentence wraps here and crosses a storage boundary "
+        "without becoming two rows in the table. | 1\n"
+        "*Italic* | **Bold** | 512 MB\nAfter table");
+    chat_page_fit(&p, &t, &w, 240, 0);
+    assert(p.table[0].count == 3 && !p.table[0].wide);
+    assert(p.table[0].width[1] > p.table[0].width[2]);
+    assert(chat_page_row(&p, &t, &w, 1, text, &r) == kChatTable);
+    assert(r.table->header && r.table->cell[0].face[0] == kRunStrong);
+    chat_page_row(&p, &t, &w, 2, text, &r);
+    assert(!strcmp(r.table->cell[0].text, "a|b") && r.table->cell[0].face[1] == kRunMono);
+    assert(!r.table->last && r.table->cell[2].x == 240 - 6 - 6);
+    last = p.start[p.count] - 1;
+    assert(chat_page_row(&p, &t, &w, last, text, &r) == kChatBody);
+    assert(!strcmp(text, "After table"));
+    chat_page_row(&p, &t, &w, last-1, text, &r);
+    assert(r.table->cell[0].face[0] == kRunEmphasis);
+    assert(r.table->cell[1].face[0] == kRunStrong);
+    assert(r.table->cell[1].x > p.table[0].width[0]+6);
+    assert(!chat_table_scroll(&p, 0, 1));
+
+    chat_page_fit(&p, &t, &w, 120, 0);
+    last = p.start[p.count];
+    assert(p.table[0].wide && !chat_table_scroll(&p, 0, -1));
+    assert(chat_table_scroll(&p, 0, 1));
+    chat_page_row(&p, &t, &w, 1, text, &r);
+    assert(r.table->left && r.table->right && !strcmp(text, "Description"));
+    assert(chat_table_scroll(&p, 0, 1));
+    assert(!chat_table_scroll(&p, 0, 1));
+    chat_page_row(&p, &t, &w, 1, text, &r);
+    assert(!strcmp(text, "Size") && !r.table->right && p.start[p.count] == last);
+    assert(chat_table_scroll(&p, 0, -1));
+    chat_page_fit(&p, &t, &w, 360, 0);
+    assert(!p.table[0].wide && p.table[0].first == 0);
+}
+
+static void test_table_spare_width(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    ChatRowStyle r;
+    char text[kChatCols];
+    memset(&w, 8, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "Processor|Processor|Processor|Processor|Processor|Processor\n"
+                             "---|---|---|---|---|---\n");
+    chat_page_fit(&p, &t, &w, 400, 0);
+    assert(p.table[0].wide);
+    chat_page_row(&p, &t, &w, 1, text, &r);
+    assert(r.table->count == 4 && r.table->last);
+    assert(!strcmp(r.table->cell[3].text, "Processor"));
+    chat_page_fit(&p, &t, &w, 600, 0);
+    assert(!p.table[0].wide && p.table[0].width[5] == 100);
+}
+
+static void test_table_boundaries(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    int i;
+    memset(&w, 5, sizeof w);
+    chat_transcript_reset(&t);
+    chat_transcript_begin_answer(&t);
+    chat_transcript_feed(&t, "A | B\n---|oops\nA | B\n---|---|---\n"
+                             "```\nA | B\n---|---\n```\n");
+    chat_page_fit(&p, &t, &w, 200, 0);
+    for (i = 0; i < p.count; ++i) assert(p.style[i] != kChatTable);
+    chat_transcript_feed(&t, "A | B\n---");
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[8] == kChatBody);
+    chat_transcript_feed(&t, "|---\nX | Y");
+    chat_page_fit(&p, &t, &w, 200, p.count-1);
+    assert(p.style[8] == kChatTable && p.header[10] == 8);
+    assert(chat_page_damage_start(&p, &t, 10) == 8);
+    p.literal = 1;
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[8] == kChatBody && p.start[10] > p.start[9]);
 }
 
 static void test_typeset(void)
@@ -687,11 +882,105 @@ static void test_sidebar_damage(void)
     assert(chat_row_change(&row, &next) == kChatRowStructure);
 }
 
+static void test_provider_error(void)
+{
+    ChatHistoryRow rows[2];
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    char text[kChatCols];
+    memset(&w, 1, sizeof w);
+    assert(chat_parse_history("{\"rows\":["
+        "{\"kind\":\"note\",\"failed\":true,\"text\":\"Codex: Request \"},"
+        "{\"kind\":\"note\",\"failed\":true,\"continuation\":true,\"text\":\"rejected.\"}]}",
+        rows, 2, NULL) == 2);
+    assert(rows[0].kind == kChatLineFailure && rows[1].kind == kChatLineFailure);
+    chat_transcript_reset(&t);
+    chat_prepend_history(&t, rows, 2);
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(chat_page_text(&p, &t, &w, 0, text) == kChatFailure);
+    assert(!strcmp(text, "Codex: Request rejected."));
+    assert(!chat_step_command(&t, 0));
+}
+
+static void test_timeline(void)
+{
+    ChatTranscript t;
+    ChatPage p = {0};
+    ChatWidths w;
+    ChatHistoryRow rows[6];
+    char text[kChatCols];
+    memset(&w, 1, sizeof w);
+    chat_transcript_reset(&t);
+    assert(chat_parse_history("{\"rows\":["
+        "{\"kind\":\"tool\",\"text\":\"Read file\",\"action\":\"read\",\"call\":\"a\"},"
+        "{\"kind\":\"tool\",\"text\":\"Search\",\"action\":\"search\",\"call\":\"b\"},"
+        "{\"kind\":\"model\",\"text\":\"**Next**\"},"
+        "{\"kind\":\"tool\",\"text\":\"Edited app\",\"action\":\"edit\",\"call\":\"c\"},"
+        "{\"kind\":\"tool\",\"text\":\"Plan\",\"action\":\"plan\",\"call\":\"e\"},"
+        "{\"kind\":\"tool\",\"text\":\"Tests failed\",\"action\":\"run\",\"failed\":true,\"call\":\"d\"}]}",
+        rows, 6, NULL) == 6);
+    chat_prepend_history(&t, rows + 1, 5);
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(!p.group[0] && p.style[0] == kChatStep);
+    chat_group_toggle(&p, &t, 0);
+    assert(!strcmp(p.disclosure.open[0], "b"));
+    chat_prepend_history(&t, rows, 1);
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[0] == kChatStep && p.style[3] == kChatSteps);
+    assert(p.style[2] == kChatBody && p.style[5] == kChatFailure);
+    assert(chat_step_command(&t, 5) && !chat_step_command(&t, 3));
+    assert(chat_page_text(&p, &t, &w, 0, text) == kChatSteps);
+    assert(!strcmp(text, "2 steps  -  1 read, 1 search"));
+    chat_group_toggle(&p, &t, 3);
+    chat_group_toggle(&p, &t, 0);
+    strcpy(p.disclosure.selected, "d");
+    strcpy(p.disclosure.rows[0].text, "$ make");
+    p.disclosure.size = p.disclosure.more = 1;
+    chat_page_fit(&p, &t, &w, 200, 0);
+    assert(p.style[0] == kChatSteps && p.style[3] == kChatStep);
+    assert(chat_page_text(&p, &t, &w, p.start[5]+1, text) == kChatOutput);
+    assert(!strcmp(text, "$ make"));
+    assert(chat_page_text(&p, &t, &w, p.start[5]+2, text) == kChatOutputNav);
+}
+
+static void desktop_mode(void)
+{
+    const char *mode = chat_parse_desktop_mode("{\"desktopMode\":\"live\"}");
+    assert(mode && !strcmp(mode, "live"));
+    assert(!chat_parse_desktop_mode("{}"));
+    assert(!chat_parse_desktop_mode("{\"desktopMode\":\"unknown\"}"));
+    assert(!chat_parse_desktop_mode("{\"desktopMode\":true}"));
+}
+
+static void stream_after_refresh(void)
+{
+    static ChatTranscript displayed, replacement;
+    chat_transcript_reset(&replacement);
+    chat_transcript_add(&replacement, kChatLineModel, "", "History");
+    chat_transcript_copy(&displayed, &replacement);
+    chat_transcript_begin_answer(&displayed);
+    chat_transcript_feed(&displayed, "Live");
+    chat_transcript_end_answer(&displayed);
+    assert(displayed.count == 2 && !strcmp(displayed.lines[1], "Live"));
+    assert(replacement.count == 1);
+}
+
 int main(void)
 {
+    stream_after_refresh();
+    desktop_mode();
+    test_provider_error();
+    test_timeline();
     test_sidebar_damage();
     test_history_window();
     test_activity_group();
+    test_table_stream();
+    test_table_layout();
+    test_table_spare_width();
+    test_table_boundaries();
+    test_markdown();
+    test_markdown_reflow();
     test_typeset();
     test_history_seams();
     test_providers_fill_rows_whatever_their_state();

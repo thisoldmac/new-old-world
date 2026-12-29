@@ -9,6 +9,8 @@
 #include <stdio.h>
 
 #include "chat_layout.h"
+#include "chat_review.h"
+#include <string.h>
 
 static void no_overlap(const Rect *a, const Rect *b)
 {
@@ -42,6 +44,23 @@ static void check_lines(const Rect *body, int prompt_lines)
     ChatLayoutSpec spec = spec_of(prompt_lines, 1);
 
     chat_layout_compute(body, &spec, &r);
+    for (int expanded = 0; expanded < 2; ++expanded) {
+        ChatLayoutRects a = r;
+        ChatPanel p;
+        chat_layout_panel(&a, &p, expanded);
+        inside(&p.frame, body);
+        inside(&p.detail, &p.frame);
+        inside(&p.choices, &p.frame);
+        inside(&p.decline, &p.frame);
+        inside(&p.accept, &p.frame);
+        no_overlap(&p.frame, &a.transcript);
+        no_overlap(&p.frame, &a.input);
+        no_overlap(&p.detail, &p.choices);
+        no_overlap(&p.choices, &p.decline);
+        no_overlap(&p.decline, &p.accept);
+        assert(a.scrollbar.bottom == a.transcript.bottom);
+        assert(a.transcript.bottom - a.transcript.top >= 40);
+    }
     assert(r.input.bottom - r.input.top >= 28);
     assert(r.new_button.left == body->left + kChatMargin);
     assert(r.model_popup.top > r.input.bottom);
@@ -257,8 +276,53 @@ static void check(const Rect *body)
     assert(capped.input.top == one.input.top);
 }
 
+static void check_request(void)
+{
+    ChatReview r = {0};
+    unsigned char widths[256];
+    const char *permission = "{\"approval\":\"Run command {\\\"command\\\":\\\"make app\\\"}\","
+                             "\"allowRef\":\"a1\",\"denyRef\":\"d1\"}";
+    const char *question = "{\"questionIndex\":2,\"questionCount\":3,\"question\":\"Build?\",\"freeText\":false,"
+                           "\"allowRef\":\"q1\",\"denyRef\":\"d2\"}";
+    assert(!chat_review_read(&r, permission, 0));
+    assert(chat_review_read(&r, permission, 1));
+    assert(!r.question && !strcmp(r.title, "Run command"));
+    assert(!strcmp(r.summary, "make app"));
+    assert(!strcmp(r.text, "Run command {\"command\":\"make app\"}"));
+    assert(chat_review_read(&r,
+        "{\"approval\":\"Run command {\\\"command\\\":\\\"pwd\\\",\\\"cwd\\\":\\\"/work\\\"}\","
+        "\"allowRef\":\"a2\",\"denyRef\":\"d2\"}", 1));
+    assert(!strcmp(r.summary, "pwd\rIn  /work"));
+    assert(chat_review_read(&r, question, 0));
+    assert(!strcmp(r.title, "Question 2 of 3"));
+    assert(r.question && !r.free_text && !strcmp(r.text, "Build?"));
+    assert(!chat_review_read(&r, question, 1));
+    assert(!chat_review_read(&r, "{\"question\":\"Other\",\"allowRef\":\"q2\"}", 1));
+    assert(!strcmp(r.allow, "q1") && !strcmp(r.deny, "d2"));
+    memset(widths, 6, sizeof widths);
+    {
+        const char *first = "{\"reviewKind\":\"approval\",\"reviewPart\":\"Run command \","
+            "\"reviewIndex\":0,\"reviewCount\":2,\"allowRef\":\"a4\",\"denyRef\":\"d4\"}";
+        const char *last = "{\"reviewKind\":\"approval\",\"reviewPart\":\"make\","
+            "\"reviewIndex\":1,\"reviewCount\":2,\"allowRef\":\"a4\",\"denyRef\":\"d4\"}";
+        assert(!chat_review_read(&r, last, 1));
+        assert(!chat_review_read(&r, first, 1));
+        assert(!chat_review_read(&r, "{\"reviewKind\":\"approval\",\"reviewPart\":\"wrong\","
+            "\"reviewIndex\":1,\"reviewCount\":2,\"allowRef\":\"a5\",\"denyRef\":\"d5\"}", 1));
+        assert(!chat_review_read(&r, last, 1));
+        assert(!chat_review_read(&r, first, 1));
+        assert(chat_review_read(&r, last, 1));
+        assert(!strcmp(r.text, "Run command make") && !r.question);
+    }
+    assert(chat_review_line("abc def", 30, widths) == 4);
+    assert(chat_review_line("abcdef", 30, widths) == 5);
+    assert(chat_review_line("a\rb", 30, widths) == 2);
+    assert(chat_review_line("a", 1, widths) == 1);
+}
+
 int main(void)
 {
+    check_request();
     Rect body;
 
     /* The Workshop's body at the window minimum (620x430 content less

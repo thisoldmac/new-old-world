@@ -43,6 +43,7 @@ struct CodexTarget: Equatable, Sendable {
 
     static func workspaceArguments(servers: [String]) throws -> [String] {
         var args = ["app-server", "--stdio", "-c", "web_search=\"disabled\""]
+        args += ["--enable", "default_mode_request_user_input"]
         for feature in ["plugins", "apps", "hooks", "multi_agent", "browser_use",
                         "in_app_browser", "image_generation", "computer_use",
                         "skill_mcp_dependency_install", "skill_search"] {
@@ -52,13 +53,13 @@ struct CodexTarget: Equatable, Sendable {
         // servers enabled, independently of the shell's network sandbox.
         for name in servers {
             guard name.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression)
-                    != nil else { throw unavailable }
+                    != nil else { throw CodexDiagnostics.notSent("Unsupported MCP server name in Codex config.") }
             args += ["-c", "mcp_servers.\(name).enabled=false"]
         }
         return args
     }
 
-    static func recent(_ data: Data) throws -> [ChatTranscriptRow] {
+    static func recent(_ data: Data, activity: Bool = false) throws -> [ChatTranscriptRow] {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]]
         else { throw unavailable }
         var rows: [ChatTranscriptRow] = []
@@ -68,15 +69,30 @@ struct CodexTarget: Equatable, Sendable {
                 let text: String
                 if person {
                     let content = item["content"] as? [[String: Any]] ?? []
-                    text = content.compactMap {
+                    let raw = content.compactMap {
                         $0["type"] as? String == "text" ? $0["text"] as? String : nil
                     }.joined(separator: " ")
+                    text = CodexAsyncQuestion.Reply.parse(raw)?.map(\.answer).joined(separator: "\n") ?? raw
                 } else if item["type"] as? String == "agentMessage",
-                          item["phase"] as? String == "final_answer" {
+                          (item["phase"] as? String == "final_answer" ||
+                           (activity && (item["phase"] == nil || item["phase"] as? String == "commentary"))) {
                     text = item["text"] as? String ?? ""
-                } else { continue }
+                } else {
+                    if activity, let step = CodexStep.project(item) {
+                        if item["status"] as? String == "inProgress" {
+                            rows.append(ChatTranscriptRow(kind: "note", text: step.activeLabel))
+                        } else {
+                            rows.append(step.row)
+                        }
+                    } else if activity, let summary = WorkbenchHistory.activity(item) {
+                        rows += lines(summary, kind: "note")
+                    }
+                    continue
+                }
                 rows += lines(text, kind: person ? "person" : "model")
             }
+            rows += CodexTurnFailure.rows(turn)
+            if activity, let elapsed = ChatStep.elapsed(turn) { rows.append(elapsed.row) }
         }
         return rows
     }
@@ -102,13 +118,28 @@ struct CodexTarget: Equatable, Sendable {
         return rows
     }
 
+    @MainActor static func outputPage(_ rows: [ChatTranscriptRow], request: ChatHistory) -> ChatTranscript {
+        let offset = max(0, request.cursor ?? 0)
+        var page = ChatTranscript(id: request.id, rows: [], more: false)
+        for row in rows.dropFirst(offset).prefix(ChatWireService.historyRows) {
+            page.rows.append(row)
+            guard let bytes = try? ControlMessageCodec.encode(.chatTranscript(page)),
+                  bytes.count < ChatDeltaChunking.controlCap else {
+                page.rows.removeLast()
+                break
+            }
+        }
+        page.more = offset < rows.count - page.rows.count
+        return page
+    }
+
     @MainActor static func page(_ rows: [ChatTranscriptRow], request: ChatHistory) -> ChatTranscript {
         let end = rows.count - min(rows.count, max(0, request.cursor ?? 0))
         var page = ChatTranscript(id: request.id, rows: [], more: end > 0)
         for row in rows[..<end].suffix(ChatWireService.historyRows).reversed() {
             page.rows.insert(row, at: 0)
             guard let bytes = try? ControlMessageCodec.encode(.chatTranscript(page)),
-                  bytes.count < ChatDeltaChunking.controlCap else {
+                  bytes.count + (request.since == nil ? 0 : 160) < ChatDeltaChunking.controlCap else {
                 page.rows.removeFirst()
                 break
             }
@@ -153,14 +184,18 @@ extension CodexAppServerClient {
             "threadId": id, "includeTurns": false,
         ])
         guard let thread = try CodexJSON.object(data)["thread"] as? [String: Any],
-              thread["id"] as? String == id else { throw CodexTarget.unavailable }
+              thread["id"] as? String == id else {
+            throw CodexDiagnostics.failure("Codex thread/read returned a missing or different thread ID.")
+        }
         return thread
     }
 
     func lookup(_ id: String) async throws -> CodexTarget {
         let thread = try await metadata(id)
         guard let cwd = thread["cwd"] as? String,
-              cwd.hasPrefix("/"), cwd != "/" else { throw CodexTarget.unavailable }
+              cwd.hasPrefix("/"), cwd != "/" else {
+            throw CodexDiagnostics.failure("Codex thread/read returned no usable workspace folder.")
+        }
         return CodexTarget(id: id, cwd: cwd, title: CodexTarget.displayTitle(thread))
     }
 
@@ -185,27 +220,26 @@ extension CodexAppServerClient {
     private func configuration(_ cwd: String) async throws -> [String: Any] {
         let data = try await request(method: "config/read", params: ["cwd": cwd])
         guard let config = try CodexJSON.object(data)["config"] as? [String: Any]
-        else { throw CodexTarget.unavailable }
+        else { throw CodexDiagnostics.notSent("Codex config/read returned no configuration.") }
         return config
     }
 
     func prepareWorkspace(_ target: CodexTarget, selectedModel: String? = nil, effort: String? = nil,
                           tools: ChatToolSession? = nil) async throws -> CodexTarget {
         let config = try await configuration(target.cwd)
-        guard config["web_search"] as? String == "disabled",
-              let features = config["features"] as? [String: Any],
-              features["plugins"] as? Bool == false, features["hooks"] as? Bool == false,
-              features["apps"] as? Bool == false,
-              let servers = config["mcp_servers"] as? [String: [String: Any]],
-              servers.values.allSatisfy({ $0["enabled"] as? Bool == false })
-        else { throw CodexTarget.unavailable }
+        try CodexDiagnostics.validateConfig(config)
         let models = try CodexJSON.object(await request(method: "model/list", params: [:]))
         guard let rows = models["data"] as? [[String: Any]],
               let row = rows.first(where: { row in
                   if let selectedModel { return (row["model"] as? String ?? row["id"] as? String) == selectedModel }
                   return row["isDefault"] as? Bool == true
               }), let model = row["id"] as? String
-        else { throw CodexTarget.unavailable }
+        else {
+            if selectedModel == nil {
+                throw CodexDiagnostics.notSent("No default Codex model. Choose a model.")
+            }
+            throw CodexDiagnostics.notSent("Selected model unavailable. Refresh the Codex model list.")
+        }
         if let effort, !CodexJSON.efforts(row).contains(effort) {
             throw CodexNotSubmitted(reason: "Not sent. Choose a supported reasoning level.")
         }
@@ -224,25 +258,18 @@ extension CodexAppServerClient {
                 params["dynamicTools"] = try CodexDynamicTools.definitions(tools)
                 params["developerInstructions"] = "Use now_ tools for the requesting classic Mac. "
                     + "Use local shell and file tools for the modern host workspace. "
-                    + "Use chat_load_skill to consult NOW skills when available."
+                    + "Use chat_load_skill to consult NOW skills when available. "
+                    + "Use request_user_input for non-secret questions while working. "
+                    + "Request sandbox escalation through Codex for commands that need it."
             }
         } else {
             params["threadId"] = target.id
             params["excludeTurns"] = true
         }
+        CodexDiagnostics.trace(target.isDraft ? "create thread" : "resume thread")
         let data = try await request(method: target.isDraft ? "thread/start" : "thread/resume", params: params)
         let result = try CodexJSON.object(data)
-        guard let thread = result["thread"] as? [String: Any],
-              let id = thread["id"] as? String, !id.isEmpty,
-              target.isDraft ? thread["projectId"] as? String == target.newProject : id == target.id,
-              target.matchesDirectory(result["cwd"] as? String),
-              result["approvalPolicy"] as? String == mode.policy,
-              result["approvalsReviewer"] as? String == mode.reviewer,
-              let sandbox = result["sandbox"] as? [String: Any],
-              sandbox["type"] as? String == mode.sandbox,
-              mode == .bypass || (sandbox["networkAccess"] as? Bool == false &&
-                  sandbox["writableRoots"] as? [String] == [])
-        else { throw CodexTarget.unavailable }
+        let id = try CodexDiagnostics.validateWorkspace(result, target: target, mode: mode)
         return CodexTarget(id: id, cwd: target.cwd, title: target.title)
     }
 }

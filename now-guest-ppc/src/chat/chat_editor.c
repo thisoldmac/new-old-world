@@ -33,6 +33,26 @@ static void restore(TEHandle te, const Draft *d)
     TESetSelect(d->start, d->end, te);
 }
 
+/* An answer borrows the editor, never its draft or undo history. */
+void chat_editor_question(TEHandle te, Boolean begin)
+{
+    static Draft draft, saved_undo;
+    static Boolean can_undo;
+    if (begin) {
+        capture(te, &draft);
+        saved_undo = undo;
+        can_undo = recorded;
+        recorded = false;
+        TESetText("", 0, te);
+    } else {
+        restore(te, &draft);
+        recorded = can_undo;
+        undo = saved_undo;
+        memset(&draft, 0, sizeof draft);
+        memset(&saved_undo, 0, sizeof saved_undo);
+    }
+}
+
 Boolean chat_editor_has_draft(const char *ref)
 {
     int i;

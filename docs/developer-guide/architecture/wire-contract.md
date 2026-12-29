@@ -94,8 +94,8 @@ state, and publishes only when the generation set is coherent and current.
 
 <!-- derived-doc v1
 sources: contract/asyncapi.yaml now-host/Sources/Host/FrameCodec.swift now-host/Sources/Host/ContractMessages.swift now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c scripts/docs-source-group tools/docs-gate
-sources-sha1: e48535a0a589d8c008673c52307974641b9179f4
-derive contract-summary sha256=c72f83fbff53b4547f1f0dde9182356c967d12716363d554fb59da1d46742cb4 lines=6
+sources-sha1: f288d8555d464de5cc4a17f82c01de1438814985
+derive contract-summary sha256=d225a7fbd24cc7c2ce4e50d2761375354ff2fd80f8c2c847966d53cdae998760 lines=6
     scripts/docs-source-group contract
 rederived: pending
 rederived: 2026-08-09T16:22:14-0400 9034e3eb sources, contract-summary 6->6
@@ -358,5 +358,23 @@ rederived: 2026-12-25T15:51:08-0500 13a7315f sources
 rederived: 2026-12-25T15:57:02-0500 2b6c3172 sources
 rederived: 2026-12-25T16:57:03-0500 7c1c10e3 sources
 rederived: 2026-12-25T17:12:25-0500 fa3e6e59 sources
+rederived: 2026-12-25T19:21:55-0500 03463e67 sources
+rederived: 2026-12-25T19:32:49-0500 a5063968 sources
+rederived: 2026-12-25T20:01:43-0500 bd9b2008 sources
+rederived: 2026-12-25T22:06:22-0500 e5cf1f26 sources
+rederived: 2026-12-25T22:35:19-0500 7072d929 sources
+rederived: 2026-12-26T14:34:49-0500 3d2a46a8 sources
+rederived: 2026-12-26T14:41:32-0500 53c14663 sources
+rederived: 2026-12-26T15:01:08-0500 e4af2f0c sources
+rederived: 2026-12-26T15:49:19-0500 81ad2f33 sources
+rederived: 2026-12-27T14:29:38-0500 fce58ee1 sources
+rederived: 2026-12-27T15:50:42-0500 c6996e4b sources
+rederived: 2026-12-27T16:55:28-0500 ebf4562a sources
+rederived: 2026-12-27T20:40:40-0500 7aa3e148 sources
+rederived: 2026-12-27T23:36:26-0500 8c908407 sources, contract-summary 6->6
+rederived: 2026-12-27T23:40:43-0500 92ff529c sources
+rederived: 2026-12-28T00:33:37-0500 ac902b65 sources, contract-summary 6->6
 rederived: 2026-12-29T13:49:16-0500 e4209898 sources
+rederived: 2026-12-29T15:43:45-0500 9a8a95eb sources
+rederived: 2026-12-29T15:54:43-0500 8a8f3459 sources
 -->

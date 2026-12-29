@@ -161,6 +161,10 @@ if "g_want_skills = true" not in IDLE:
         "leaves the page and comes back."
     )
 
+# A page can miss the entire outage while another module owns idle.
+if "now_wire_chat_epoch()" not in IDLE or IDLE.index("now_wire_chat_epoch()") > IDLE.index("ask_when_free()"):
+    raise SystemExit("chat_idle: check the connection epoch before issuing an ask with saved refs")
+
 # --- 4. dispose forgets every control -------------------------------------
 for control in ("g_provider_popup", "g_model_popup", "g_mode_popup",
                 "g_project_popup", "g_skills_popup", "g_sidebar_toggle",
@@ -262,5 +266,23 @@ if "SetPort(saved_port);" not in dialog_body[dispose_at:]:
         "pointing at a port that no longer exists, and the next thing to "
         "draw without setting one of its own draws through it."
     )
+
+# A fresh connection needs its initial mode before any change is pushed.
+WIRE = uncommented((SRC / "core" / "wire.c").read_text())
+PAGED = function_body(WIRE, "static void chat_paged_answer(", "wire.c")
+if not re.search(r"g_chatask\.id.*?kind == kChatAnswerRoster.*?"
+                 r"chat_parse_desktop_mode\(reply\).*?chat_note\(", PAGED, re.S):
+    raise SystemExit("chat_paged_answer: capture Desktop mode from the matched "
+                     "roster before notifying Chat or the initial footer is stale.")
+
+# A click during a read takes priority over the next history page.
+OPEN = function_body(MODULE, "static void open_chat(int row)\n{", "chat_module.c")
+if ("strcpy(g_next_chat, g_chats[row].ref)" not in OPEN
+        or not 0 <= WHEN_FREE.find("pending_chat_row()") < WHEN_FREE.find("if (g_want_history)")):
+    raise SystemExit("open_chat: preserve the latest thread ref across a busy wire slot")
+
+REFRESH = function_body(MODULE, "static void receive_refresh(", "chat_module.c")
+if not 0 <= REFRESH.find("now_wire_chat_snapshot(") < REFRESH.find("reset_page()") < REFRESH.find("chat_transcript_copy("):
+    raise SystemExit("receive_refresh: retain the displayed conversation until paging finishes")
 
 print("chat_page_wire_source_test: all passed")

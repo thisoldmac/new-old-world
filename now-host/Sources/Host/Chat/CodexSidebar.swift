@@ -41,7 +41,7 @@ final class CodexSidebar {
         defer { loading = false }
         let start = max(0, ask.cursor ?? 0)
         if start == 0 {
-            let key = "Chat.expanded." + library.key.machine.slug
+            let key = "Chat.expanded." + library.key.storageID
             if let saved = defaults?.stringArray(forKey: key) { expanded = Set(saved) }
             if let token = ask.toggle, let group = groups[token] {
                 if token.hasPrefix("m") {
@@ -71,7 +71,7 @@ final class CodexSidebar {
         var answer = ChatRoster(id: ask.id, chats: [], more: false, navigator: "codex")
         for row in snapshot.dropFirst(start).prefix(ChatWireService.rosterRows) {
             answer.chats.append(row)
-            guard try ControlMessageCodec.encode(.chatRoster(answer)).count < ChatDeltaChunking.controlCap - 96
+            guard try ControlMessageCodec.encode(.chatRoster(answer)).count < ChatDeltaChunking.controlCap - 256
             else { answer.chats.removeLast(); break }
         }
         answer.more = start + answer.chats.count < snapshot.count

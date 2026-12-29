@@ -530,6 +530,11 @@ resource 'MENU' (147) {
     }
 };
 
+resource 'MENU' (149) {
+    149, textMenuProc, allEnabled, enabled, "Answers",
+    { "Choose...", noIcon, noKey, noMark, plain }
+};
+
 resource 'MENU' (148) {
     148, textMenuProc, allEnabled, enabled, "New Chat Project",
     {

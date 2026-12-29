@@ -38,9 +38,9 @@ or lab material, not user prerequisites.
 
 <!-- derived-doc v1
 sources: docs/naming.md now-guest-ppc/CMakeLists.txt now-guest-68k/CMakeLists.txt scripts/docs-source-group tools/docs-gate
-sources-sha1: 18dcd9c3d11d8d567a9f2c0ce8ce9bdc390846f4
+sources-sha1: 7d385a90ae128e4ba288db0abccf28421e159579
 
-sources-sha1: 18dcd9c3d11d8d567a9f2c0ce8ce9bdc390846f4
+sources-sha1: 7d385a90ae128e4ba288db0abccf28421e159579
 derive setup-targets sha256=7abfcb8135501ce74d37a77c83677d830f97650a2919791c6fa7c71706c54c99 lines=5
     scripts/docs-source-group setup
 rederived: pending
@@ -300,4 +300,10 @@ rederived: 2026-12-24T21:57:27-0500 68b3ba11 unchanged
 rederived: 2026-12-25T15:51:08-0500 13a7315f sources, sources
 rederived: 2026-12-25T16:57:04-0500 7c1c10e3 sources, sources
 rederived: 2026-12-25T17:12:25-0500 fa3e6e59 sources, sources
+rederived: 2026-12-25T19:21:55-0500 03463e67 sources, sources
+rederived: 2026-12-25T21:06:27-0500 720b9797 sources, sources
+rederived: 2026-12-25T21:46:20-0500 d33ac9d1 sources, sources
+rederived: 2026-12-25T22:35:20-0500 7072d929 sources, sources
+rederived: 2026-12-26T15:01:09-0500 e4af2f0c sources, sources
+rederived: 2026-12-28T00:33:38-0500 ac902b65 sources, sources
 -->

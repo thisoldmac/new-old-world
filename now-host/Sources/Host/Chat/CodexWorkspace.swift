@@ -8,10 +8,22 @@ enum CodexWorkspace {
         CodexAppServerClient, CodexTarget, AgentTurnInput, CodexMode, CodexReview
     ) async throws -> AgentTurnStream
 
+    static func validateDesktopAttachment(reader: CodexAppServerClient, target: CodexTarget,
+                                          review: CodexReview) async throws {
+        try Task.checkCancellation()
+        try await reader.validateWorkspace(target)
+        // The connection may have closed or been revoked during thread/read.
+        try Task.checkCancellation()
+        guard review.canAttachToDesktop else {
+            throw CodexNotSubmitted(reason: "Codex access changed. Reconnect before sending.")
+        }
+    }
+
     static func open(
         reader: CodexAppServerClient, target: CodexTarget, input: AgentTurnInput,
         mode: CodexMode, review: CodexReview
     ) async throws -> AgentTurnStream {
+        CodexDiagnostics.trace("check workspace")
         if !target.isDraft {
             try await reader.validateWorkspace(target)
         } else {
@@ -25,12 +37,14 @@ enum CodexWorkspace {
                 throw CodexNotSubmitted(reason: "Project folder unavailable")
             }
         }
+        CodexDiagnostics.trace("read workspace configuration")
         let client = try await reader.workspaceClient(target, mode: mode, review: review)
         do {
             try Task.checkCancellation()
+            CodexDiagnostics.trace("check isolated configuration and model")
             let ready = try await client.prepareWorkspace(target, selectedModel: input.model,
                                                           effort: input.effort, tools: input.tools)
-            review.resumedLocally()
+            CodexDiagnostics.trace("request turn")
             let stream = try await client.runWorkspaceTurn(ready, prompt: input.prompt,
                                                            effort: input.effort, tools: input.tools)
             return AgentTurnStream(events: stream, stop: { await client.stopServer() },
@@ -39,20 +53,59 @@ enum CodexWorkspace {
                                        try await client.steer(threadID: ready.id, text: text)
                                    })
         } catch is CodexWriterBusy {
+            CodexDiagnostics.trace("verify Desktop handoff")
             await client.stopServer()
-            guard await review.askDesktop() else {
-                throw CodexNotSubmitted()
+            try await validateDesktopAttachment(reader: reader, target: target, review: review)
+            if let desktop = review.desktopID {
+                guard let session = review.desktopSession, session.host == desktop, session.connected else {
+                    throw CodexNotSubmitted(reason: "Not sent. Reconnect Desktop in Connections on the host.")
+                }
+                let remote = CodexAppServerClient(transport: session.transport(), projectsEnabled: true,
+                                                  review: review, desktop: true)
+                return try await openDesktop(remote, target: target, prompt: input.prompt, review: review)
             }
-            try Task.checkCancellation()
-            try await reader.validateWorkspace(target)
-            return AgentTurnStream(events: await reader.ownerStream(target, prompt: input.prompt), stop: {},
-                                   followUp: AgentFollowUp(action: .queue) { text in
-                                       try await reader.validateWorkspace(target)
-                                       _ = try await reader.enqueue(target, prompt: text)
-                                   })
+            let events = await reader.ownerStream(target, prompt: input.prompt, review: review)
+            return AgentTurnStream(events: events, stop: {}, followUp: AgentFollowUp(action: .queue) { text in
+                try await validateDesktopAttachment(reader: reader, target: target, review: review)
+                _ = try await reader.enqueue(target, prompt: text)
+            })
         } catch {
             await client.stopServer()
             throw error
         }
+    }
+
+    static func openDesktop(_ remote: CodexAppServerClient, target: CodexTarget,
+                            prompt: String, review: CodexReview) async throws -> AgentTurnStream {
+        do {
+            try await validateDesktopAttachment(reader: remote, target: target, review: review)
+            try await remote.attachDesktop(target)
+            try Task.checkCancellation()
+            guard review.canAttachToDesktop else { throw CodexTarget.unavailable }
+        } catch {
+            await remote.stopServer()
+            throw CodexNotSubmitted(reason: "Not sent. Check Desktop is connected and the thread is idle.")
+        }
+        do {
+            let events = try await remote.runWorkspaceTurn(target, prompt: prompt, effort: nil, tools: nil)
+            return AgentTurnStream(events: events, stop: { await remote.stopServer() },
+                                   followUp: AgentFollowUp(action: .steer) { text in
+                try await remote.steer(threadID: target.id, text: text)
+            })
+        } catch {
+            await remote.stopServer()
+            throw error
+        }
+    }
+}
+
+extension CodexAppServerClient {
+    func attachDesktop(_ target: CodexTarget) async throws {
+        // Subscribe through the existing writer without changing its settings.
+        let data = try await request(method: "thread/resume", params: ["threadId": target.id, "excludeTurns": true])
+        guard let thread = try CodexJSON.object(data)["thread"] as? [String: Any],
+              thread["id"] as? String == target.id, target.matchesDirectory(thread["cwd"] as? String),
+              let status = thread["status"] as? [String: Any], status["type"] as? String == "idle"
+        else { throw CodexTarget.unavailable }
     }
 }

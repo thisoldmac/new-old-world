@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "chat_workbench.h"
+#include "chat_drafts.h"
 
 int main(void)
 {
@@ -14,6 +15,32 @@ int main(void)
     char queued[4097];
     int i;
 
+    ChatRosterRow row = {0};
+    assert(chat_restore_sidebar("restore", 0, "", &row, 0));
+    strcpy(row.ref, "access");
+    assert(chat_restore_sidebar("codex", 0, "", &row, 1));
+    strcpy(row.ref, "check");
+    assert(chat_restore_sidebar("codex", 0, "", &row, 1));
+    assert(!chat_restore_sidebar("codex", 1, "", &row, 1));
+    assert(!chat_restore_sidebar("codex", 0, "find", &row, 1));
+    assert(!chat_restore_sidebar("now", 0, "", &row, 1));
+    strcpy(row.ref, "thread");
+    assert(!chat_restore_sidebar("codex", 0, "", &row, 1));
+
+    ChatDrafts drafts = {0};
+    assert(!chat_draft_update(&drafts, "", "unbound"));
+    assert(chat_draft_update(&drafts, "a", "one"));
+    assert(chat_draft_update(&drafts, "b", "two"));
+    assert(!strcmp(chat_draft_read(&drafts, "a"), "one"));
+    assert(!chat_draft_update(&drafts, "a", "one"));
+    assert(chat_draft_update(&drafts, "a", ""));
+    assert(!*chat_draft_read(&drafts, "a"));
+    assert(!strcmp(chat_draft_read(&drafts, "b"), "two"));
+    for (i = 0; i < kChatDraftSlots; ++i) {
+        snprintf(line, sizeof line, "identity-%d", i);
+        assert(chat_draft_update(&drafts, line, "draft"));
+    }
+    assert(!*chat_draft_read(&drafts, "b"));
     assert(chat_show_stop(1, 0, 0));
     assert(!chat_show_stop(1, 0, 1));
     assert(!chat_show_stop(0, 0, 0));
@@ -70,7 +97,7 @@ int main(void)
     for (i = 0; i < 512; ++i) {
         memcpy(escaped + i * 6, "\\u0001", 6);
     }
-    escaped[sizeof escaped - 1] = '\0';
+    escaped[512 * 6] = '\0';
     snprintf(queued, sizeof queued,
              "{\"type\":\"chat.queued\",\"id\":10,\"pending\":{"
              "\"prompt\":\"%s\",\"mode\":\"chat\"}}", escaped);

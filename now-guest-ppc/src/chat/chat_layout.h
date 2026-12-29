@@ -92,6 +92,13 @@ typedef struct ChatLayoutRects {
 void chat_layout_compute(const Rect *body, const ChatLayoutSpec *spec,
                          ChatLayoutRects *out);
 
+typedef struct ChatPanel {
+    Rect frame, detail, choices, decline, accept;
+    int rows;
+} ChatPanel;
+
+void chat_layout_panel(ChatLayoutRects *r, ChatPanel *p, Boolean expanded);
+
 /* Which sidebar slot a point lands in, or -1. The click and the draw
    read one answer, so a row can never be highlighted and act as its
    neighbour. */

@@ -8,12 +8,12 @@ struct CodexNotSubmitted: Error {
 }
 
 extension CodexAppServerClient {
-    func ownerStream(_ target: CodexTarget, prompt: String,
+    func ownerStream(_ target: CodexTarget, prompt: String, review: CodexReview? = nil,
                      clientID: String = UUID().uuidString.lowercased()) -> AsyncThrowingStream<ChatStreamEvent, Error> {
         AsyncThrowingStream { sink in
             let task = Task {
                 do {
-                    try await self.submitToOwner(target, prompt: prompt, clientID: clientID, sink: sink)
+                    try await self.submitToOwner(target, prompt: prompt, clientID: clientID, review: review, sink: sink)
                     sink.yield(.finished(.endTurn))
                     sink.finish()
                 } catch {
@@ -37,16 +37,20 @@ extension CodexAppServerClient {
         }.value
         guard let queued = try CodexJSON.object(data)["queuedSubmission"] as? [String: Any],
               queued["clientUserMessageId"] as? String == clientID,
-              let submission = queued["id"] as? String else { throw CodexTarget.unavailable }
+              let submission = queued["id"] as? String, !submission.isEmpty else {
+            throw CodexDiagnostics.failure("Missing Desktop queue receipt. Check Codex before retrying.")
+        }
         return submission
     }
 
     private func submitToOwner(_ target: CodexTarget, prompt: String, clientID: String,
-                               sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
+                               review: CodexReview?, sink: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation) async throws {
+        CodexDiagnostics.trace("request Desktop queue receipt")
         let submission = try await enqueue(target, prompt: prompt, clientID: clientID)
         sink.yield(.activity("Queued in Codex. Approvals appear on the host."))
         var accepted = false
         var detailed = true
+        var nextStatus = ContinuousClock.now
         var progress = OwnerProgress()
         do {
             let deadline = ContinuousClock.now.advanced(by: .seconds(600))
@@ -55,7 +59,9 @@ extension CodexAppServerClient {
                 if !accepted {
                     let queue = try await request(method: "thread/queue/list", params: ["threadId": target.id])
                     let page = try CodexJSON.object(queue)
-                    guard let rows = page["data"] as? [[String: Any]] else { throw CodexTarget.unavailable }
+                    guard let rows = page["data"] as? [[String: Any]] else {
+                        throw CodexDiagnostics.failure("Desktop queue list unreadable. Check Codex before retrying.")
+                    }
                     if rows.contains(where: { $0["id"] as? String == submission }) || page["nextCursor"] is String {
                         try await Task.sleep(nanoseconds: 1_000_000_000)
                         continue
@@ -83,19 +89,26 @@ extension CodexAppServerClient {
                     if match.status == "completed" {
                         guard !match.text.isEmpty else { break }
                         sink.yield(.textDelta(match.text))
+                        if let elapsed = match.elapsed { sink.yield(.workSummary(elapsed)) }
                         return
                     }
-                    if match.status == "failed" { break }
+                    if let failure = match.failure {
+                        throw ChatFault.refuse(code: "provider-error", reason: failure)
+                    }
+                    if let review, ContinuousClock.now >= nextStatus {
+                        let state = await desktopWait(target.id)
+                        try Task.checkCancellation()
+                        await review.desktopWaiting(state)
+                        nextStatus = .now.advanced(by: .seconds(3))
+                    }
                     // Another app-server can report an unfinished rollout as
                     // interrupted until the owner persists its completion.
                 }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
-        } catch is CancellationError {
-            if !accepted { await withdraw(target.id, submission) }
-            throw CancellationError()
         } catch {
-            if !accepted { await withdraw(target.id, submission) }
+            // A dropped guest loses its monitor, not its queued work.
+            if !accepted, await review?.disconnected != true { await withdraw(target.id, submission) }
             throw error
         }
         if !accepted { await withdraw(target.id, submission) }
@@ -114,11 +127,13 @@ extension CodexAppServerClient {
         let status: String
         let text: String
         let items: [[String: Any]]
+        let elapsed: ChatStep?
+        let failure: String?
     }
 
     static func ownerTurn(_ data: Data, clientID: String) throws -> OwnerTurn? {
         guard let turns = try CodexJSON.object(data)["data"] as? [[String: Any]] else {
-            throw CodexTarget.unavailable
+            throw CodexDiagnostics.failure("Desktop turn history unreadable. Check Codex before retrying.")
         }
         for turn in turns {
             guard let items = turn["items"] as? [[String: Any]],
@@ -130,7 +145,8 @@ extension CodexAppServerClient {
                       item["phase"] as? String == "final_answer" else { return nil }
                 return item["text"] as? String
             }.joined(separator: "\n")
-            return OwnerTurn(status: status, text: text, items: items)
+            return OwnerTurn(status: status, text: text, items: items, elapsed: ChatStep.elapsed(turn),
+                             failure: CodexTurnFailure.message(turn))
         }
         return nil
     }
@@ -148,7 +164,7 @@ private struct OwnerProgress {
             guard let id = item["id"] as? String, !id.isEmpty, !finished.contains(id),
                   let type = item["type"] as? String else { continue }
             if item["status"] as? String == "inProgress" {
-                if started.insert(id).inserted { events.append(.activity("Running a tool...")) }
+                if started.insert(id).inserted { events.append(.activity(CodexStep.project(item)?.activeLabel ?? "Running a tool...")) }
                 continue
             }
             finished.insert(id)
@@ -160,14 +176,8 @@ private struct OwnerProgress {
                    let text = item["text"] as? String, !text.isEmpty {
                     events.append(.textDelta(text + "\n"))
                 }
-            case "dynamicToolCall", "mcpToolCall":
-                let name = ChatToolSession.toolLabel(item["tool"] as? String ?? "Tool")
-                let failed = item["status"] as? String == "failed" || item["success"] as? Bool == false
-                events.append(.workSummary(String(name.prefix(90)), failed: failed))
             default:
-                if let summary = CodexAppServerClient.workSummary(item) {
-                    events.append(.workSummary(summary.text, failed: summary.failed))
-                }
+                if let step = CodexStep.project(item) { events.append(.workSummary(step)) }
             }
         }
         return events

@@ -1,87 +1,15 @@
 import Foundation
 
-/// Who a machine is, and what it may be called — the host's own book.
-///
-/// **Where the id comes from, and why here.** Nothing on the wire carries a
-/// stable machine identity, and nothing on these machines can be made to.
-/// Gestalt has no serial number: `gestaltMachineType` is the MODEL (two
-/// PowerBook 1400cs answer the same thing), and `gestaltSerialAttr` — which
-/// is what a search for "serial" finds — describes the machine's serial
-/// PORTS, not a serial number. Do not go looking again. The remaining
-/// candidates each fail on this desk: the boot volume's creation date is
-/// duplicated by a cloned disk; a self-assigned id in the guest's own
-/// preferences is minted afresh whenever a side build deploys under another
-/// name, because preferences key off the binary's name (AGENTS.md,
-/// "Deploying to the PowerBook"); PRAM is wiped every power cycle on the
-/// 180c, whose battery is dead; and the Ethernet address belongs to a
-/// SCSI-Ethernet dongle that moves between machines.
-///
-/// So the id is assigned HERE, by the host, and persisted here. That is a
-/// deliberate smaller shape than the real fix, which is a new optional
-/// `hello` field carrying a guest-minted stable id — a contract change and
-/// both guests, written up as the next slice in docs/open-issues.md and
-/// NOT half-implemented here.
-///
-/// **The anchor is the observed address plus a fingerprint.** The address
-/// is the one fact a guest cannot misreport. The fingerprint is the hello's
-/// os and its name WITH THE VERSION STRIPPED, so a redeploy does not look
-/// like a new machine, and so a stranger that inherits an old DHCP lease
-/// does not silently inherit the name of the Mac that used to hold it.
-///
-/// **The rules, in one place because they must not drift apart:**
-///
-/// 1. A first-sight machine is addressable with zero configuration: it is
-///    assigned the next ordinal, `guest-1`, `guest-2`. Auto-assigned, and
-///    the roster says so.
-/// 2. Two machines never collapse onto one id. Ordinals are unique by
-///    construction, and a rename onto an id another machine holds is
-///    REFUSED with a reason rather than unbinding the other silently.
-/// 3. An id never silently rebinds. Adoption requires the address AND the
-///    fingerprint to match. A machine that redials from a new address is a
-///    new record and costs the human one rename; that is the deliberate
-///    trade, because the alternative — adopting on address alone — hands
-///    `pb1400c` to whoever picks up the lease next.
-/// 4. Where the address cannot tell machines apart (loopback, and so every
-///    emulated guest and every test), the anchor is completed by the
-///    machine's own PORT, and then by a SLOT. A person who gives each Mac
-///    its own port has stated the distinction the address cannot carry, and
-///    it holds whatever order they dial in. Without one, the first live
-///    connection with that anchor takes slot 0 and a concurrent second
-///    takes slot 1 — a guess, labelled one: `idIsAnchored` stays false for
-///    the whole life of such a session either way, because the host is
-///    trusting configuration rather than observing a difference.
+/// A saved UUID follows the guest across network and application changes.
+/// The short id is a human-editable address. Legacy peers still use the
+/// observed address, fingerprint, loopback port and simultaneous dial slot.
 @MainActor
 final class GuestRegistry {
     /// One machine, as the host remembers it.
     struct Record: Codable, Equatable {
-        /// The registry's exact identity for one record. Machine ids are
-        /// human-editable and legacy data may contain duplicates; the anchor
-        /// tuple is what `identify` already uses to distinguish records.
-        struct Key: Hashable, Sendable {
-            let address: String
-            let fingerprint: String
-            /// The host port this machine dials — **and only where the
-            /// address cannot tell machines apart.**
-            ///
-            /// This is rule 4 again, with a better instrument. Behind an
-            /// emulator every guest arrives from the loopback address
-            /// wearing the same fingerprint, and the anchor was completed
-            /// by `slot` alone: assigned in the order they dialled, so the
-            /// machines swapped identities whenever they came up in the
-            /// other order. A port a person configured is a fact about the
-            /// machine, and it does not reorder itself.
-            ///
-            /// At a routable address it is deliberately NOT part of the
-            /// anchor. There, address and fingerprint already identify one
-            /// Mac; folding the port in would mean a machine repointed at a
-            /// new port arrived as a stranger and lost its name, which is a
-            /// person's ordinary reconfiguration turned into data loss.
-            ///
-            /// Nil therefore means either "this address distinguishes" or
-            /// "written before ports scoped a profile" — the second is
-            /// adopted rather than duplicated, see `identify`.
-            let listenPort: UInt16?
-            let slot: Int
+        enum Key: Hashable, Sendable {
+            case persistent(UUID)
+            case legacy(address: String, fingerprint: String, listenPort: UInt16?, slot: Int)
         }
 
         /// The port as the ANCHOR sees it: nil wherever the address is
@@ -119,8 +47,13 @@ final class GuestRegistry {
         /// is why an existing single-guest desk needs no migration.
         var listenPort: UInt16? = nil
 
+        var machineUUID: UUID? = nil
+
+        var storageID: String { machineUUID.map(GuestKey.identityString) ?? id.slug }
+
         var key: Key {
-            Key(address: address, fingerprint: fingerprint,
+            if let machineUUID { return .persistent(machineUUID) }
+            return .legacy(address: address, fingerprint: fingerprint,
                 listenPort: Self.anchorPort(address: address,
                                             listenPort: listenPort),
                 slot: slot)
@@ -192,6 +125,7 @@ final class GuestRegistry {
                   operatingSystem: String?,
                   occupiedSlots: Set<Int>,
                   listenPort: UInt16? = nil,
+                  machineUUID: UUID? = nil,
                   now: Date = Date()) -> Record {
         let print = Self.fingerprint(name: name, operatingSystem: operatingSystem)
         var slot = 0
@@ -208,13 +142,14 @@ final class GuestRegistry {
         /* The port completes the anchor only where the address cannot.
            At a routable address a Mac that moves ports is the same Mac. */
         let anchored = !address.distinguishesMachines
-        let exact = records.firstIndex {
-            $0.address == address.text && $0.fingerprint == print
-                && $0.slot == slot
-                && (!anchored || $0.listenPort == listenPort)
+        let exact = records.firstIndex { record in
+            if let machineUUID { return record.machineUUID == machineUUID }
+            return record.machineUUID == nil && record.address == address.text && record.fingerprint == print
+                && record.slot == slot
+                && (!anchored || record.listenPort == listenPort)
         }
-        let legacy = (exact == nil && anchored) ? records.firstIndex {
-            $0.address == address.text && $0.fingerprint == print
+        let legacy = (machineUUID == nil && exact == nil && anchored) ? records.firstIndex {
+            $0.machineUUID == nil && $0.address == address.text && $0.fingerprint == print
                 && $0.listenPort == nil && $0.slot == slot
         } : nil
 
@@ -223,6 +158,8 @@ final class GuestRegistry {
                 records[index].displayName = nextDisplayName(
                     basedOn: name, excluding: index)
             }
+            records[index].address = address.text
+            records[index].fingerprint = print
             records[index].lastSeen = now
             records[index].lastName = name ?? Session.unnamedGuest
             if let listenPort { records[index].listenPort = listenPort }
@@ -235,13 +172,27 @@ final class GuestRegistry {
             id: nextOrdinal(), address: address.text, fingerprint: print,
             slot: slot, autoAssigned: true, lastSeen: now,
             lastName: name ?? Session.unnamedGuest,
-            displayName: displayName, listenPort: listenPort)
+            displayName: displayName, listenPort: listenPort, machineUUID: machineUUID)
         records.append(record)
         save()
         return record
     }
 
-    /// Names a machine. The one operation that makes an id durable.
+    /// Only an explicit owner choice can replace a saved profile's binding.
+    /// Retain the new dial's endpoint and UUID, and the saved machine's names.
+    func restoreProfile(_ saved: Record, onto current: Record) -> Bool {
+        guard current.machineUUID != nil, current.key != saved.key,
+              let source = records.firstIndex(of: saved),
+              let destination = records.firstIndex(of: current) else { return false }
+        records[destination].id = saved.id
+        records[destination].displayName = saved.displayName
+        records[destination].autoAssigned = saved.autoAssigned
+        records.remove(at: source)
+        save()
+        return true
+    }
+
+    /// Change the public selector without changing a persistent UUID.
     @discardableResult
     func rename(_ current: GuestID, to proposed: String)
         -> Result<GuestID, RenameFailure> {

@@ -54,9 +54,9 @@ final class HostDefaultsIsolationTests: XCTestCase {
                 /* Only a defaults STORE, which is what a shared write goes
                    through. `ModuleRegistry.standard` and a `.standard`
                    date format are different words that happen to match, so
-                   `UserDefaults` must be on the line too. */
-                guard line.contains("UserDefaults"),
-                      line.contains(".standard") else { continue }
+                   recognise the typed Chat permission argument too. */
+                let store = line.contains("UserDefaults") || line.contains("permissions: .standard")
+                guard store, line.contains(".standard") else { continue }
                 // The one place allowed to name it: the accessor whose
                 // whole job is to decide between it and a suffixed suite.
                 if url.lastPathComponent == "ProductIdentity.swift" {

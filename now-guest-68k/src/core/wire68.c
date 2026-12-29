@@ -114,6 +114,7 @@
  * is no headroom to borrow, and the next feature of this size needs the
  * budget looked at rather than assumed.
  */
+#include "machine_identity.h"
 #include "wire68.h"
 #include "continuity_udp.h"
 #include "commands68.h"
@@ -1182,6 +1183,16 @@ static void handle_host_hello(const char *json, long len)
     }
     bounded_strcpy(g_peer_name, (long)sizeof g_peer_name, name);
 
+    {
+        char offer[64], receipt[kMachineReceiptCap];
+        if (read_string_field(json, (size_t)len, "machineUUID", offer, sizeof offer)) {
+            now_machine_receipt(offer, receipt);
+            if (!enqueue_control_send(receipt, (long)strlen(receipt))) {
+                teardown_and_retry("wire: machine receipt failed", "protocol-error");
+                return;
+            }
+        }
+    }
     g_state = kWireLive;
     g_last_rtt_ms = -1;
     g_last_rx_tick = TickCount();
@@ -2949,6 +2960,7 @@ static void queue_hello(void)
                             NOW68K_APP_VERSION,
                             sysver, now68k_machine_type(), model);
 
+    if (n > 0) n = now_machine_hello(payload, sizeof payload) ? (long)strlen(payload) : 0;
     if (n <= 0) {
         set_status_str("Internal error building hello");
         /* TCP is up (we are only called from kWireGreeting) even though
