@@ -636,6 +636,7 @@ to exist:
 | `host.shown` | message | ppc | deliberate | The host's answer to a guest-initiated `host.show` — the PPC guest's dispatch RECEIVES it as the asker, which is what the Served column's derivation sees; no guest serves one. The host-surface family runs guest-to-host by definition — its subject is a WINDOW on the modern machine, which no classic Mac has — so no guest will ever serve one and there is nothing here for a projection to ask a guest for ([command-parity.md](command-parity.md), and the `guestAsksHostSurface` / `hostServesHostSurface` operations in the contract). The agent-facing reading of the same act is `now_semantic_ui_start`, which is a projection over the HOST rather than over a guest. |
 | `mirror.invalidate` | message | none | deliberate | An unsolicited generation hint emitted by the PowerPC guest and consumed by the host's Mirror scheduler, not a request either guest serves or a state answer a caller asks it to produce. The caller-facing surface reads the resulting authoritative state engine through `now_semantic_ui_status`, `snapshot`, `wait`, and `metrics`; exposing the raw hint would create a second, weaker route whose sampled or gap quality is explicitly not evidence that state changed. The ownership and fallback rule are [mirror-drive-loop.md](mirror-drive-loop.md) rule 2o and [plan 029](plans/2026-08-09-029-fix-mirror-interaction-latency-and-coherent-state-plan.md) U4. |
 | `chat.catalog` | message | ppc | deliberate | The host's answer to a guest-initiated `chat.models` — the PPC guest's dispatch RECEIVES it as the asker, which is what the Served column's derivation sees; no guest serves one. The chat family runs guest-to-host by definition — its subject is the host's own model harness, which no classic Mac has — so no guest will ever serve one and there is nothing here for a projection to ask a guest for; the MCP is a client of guests, not of the host's own services ([command-parity.md](command-parity.md), and the `guestAsksChat` / `hostServesChat` operations in the contract). The agent-facing reading of the same harness is the chat face itself, not a projection. |
+| `chat.desktop` | message | ppc | deliberate | The host pushes Desktop connection changes to the PowerPC sidebar after the guest opts in. Only the host knows the state of that connection. See [contract coverage](contract-coverage.md). |
 | `chat.delta` | message | ppc | deliberate | The streamed half of the host's answer to `chat.send` — same definitional direction as `chat.catalog`, same citation ([command-parity.md](command-parity.md)). |
 | `chat.result` | message | ppc | deliberate | The terminal half of the same turn, same reason ([command-parity.md](command-parity.md)). |
 | `chat.projectroster` | message | ppc | deliberate | Reached by `now_chats` (`projects`) since 2026-08-19. The argument, and the correction that produced it, are in the [guest chat sessions plan](plans/2026-08-18-038-feat-guest-chat-sessions-plan.md) (W6). |
@@ -1226,14 +1227,14 @@ first, and the gate names the difference.
 
 <!-- derived-doc v1
 sources: contract/asyncapi.yaml now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift
-sources-sha1: c7e5ef35d4936260fbb90b0605566e0ff5865cb1
+sources-sha1: c4aa0a0a3d129c582ef6f234f3c67ad376dccdd7
 derive ppc-inbound-types sha256=2d58090bc32692c9250d1cbdeed39c3fb26cda8f4eea1b619d1b4f90338993ec lines=64 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
 derive 68k-inbound-types sha256=53d664d7837eb250945e6c2d46f0aaeedd8a8c65aca5154477236991be70825b lines=25 published
     grep -o 'strcmp(type, "[a-z.]*")' now-guest-68k/src/core/wire68.c \
       | sed 's/.*"\(.*\)".*/\1/' | sort -u
-derive disposition-census sha256=47a68e37656997c84a5b1394eb1248dba698434bbd02320c66487fcd3f6dad48 lines=3
+derive disposition-census sha256=527e2374fe09785d15fea47df59ad51d9173d2586d73554091f99c82069359f9 lines=3
     awk -F'|' '/^\| *`[a-z0-9._]+` *\|/ {s=$5; gsub(/ /,"",s); \
         if (s ~ /^(deliberate|planned|unnoticed)$/) print s}' \
         docs/mcp-coverage.md | sort | uniq -c | awk '{print $1, $2}'
@@ -1549,4 +1550,5 @@ rederived: 2026-12-27T23:40:43-0500 92ff529c sources
 rederived: 2026-12-28T00:33:37-0500 ac902b65 sources
 rederived: 2026-12-29T13:49:17-0500 e4209898 sources
 rederived: 2026-12-29T15:43:46-0500 9a8a95eb sources
+rederived: 2026-12-29T15:54:43-0500 8a8f3459 sources, disposition-census 3->3
 -->

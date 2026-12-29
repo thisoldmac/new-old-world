@@ -421,7 +421,7 @@ channels:
 
 operations:
   guestConfirmsMachineIdentity:
-    action: receive
+    action: send
     channel: { $ref: "#/channels/control" }
     messages:
       - $ref: "#/channels/control/messages/machineSaved"

@@ -22,7 +22,7 @@ This reference is projected from [`contract/asyncapi.yaml`](../developer-guide/a
 
 | Operation | Direction | Channel | Messages |
 |---|---|---|---|
-| `guestConfirmsMachineIdentity` | `receive` | `control` | `machineSaved` |
+| `guestConfirmsMachineIdentity` | `send` | `control` | `machineSaved` |
 | `hostPublishesUpdates` | `send` | `control` | `updateOffer` |
 | `guestRequestsUpdate` | `send` | `control` | `updateRequest`, `updateResult` |
 | `hostExecutesLine` | `receive` | `control` | `execRequest`, `execCancel`, `execInput` |

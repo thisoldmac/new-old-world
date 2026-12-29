@@ -1386,7 +1386,7 @@ moved; the hash is the receipt, not the point.
 
 <!-- derived-doc v1
 sources: now-guest-ppc/src/core/wire.c now-guest-68k/src/core/wire68.c contract/asyncapi.yaml now-guest-ppc/src/commands/commands.c now-guest-68k/src/commands/commands68.c
-sources-sha1: d5256702448df6128258f31b5cd57df9394969e8
+sources-sha1: 22993d1847b4039db30c88470e5cd4c7a75dd1cc
 derive ppc-inbound-types sha256=2d58090bc32692c9250d1cbdeed39c3fb26cda8f4eea1b619d1b4f90338993ec lines=64 published
     grep -oE 'json_type_is\([a-z_]+, *"[a-z.]+"\)' now-guest-ppc/src/core/wire.c \
       | grep -oE '"[a-z.]+"' | tr -d '"' | sort -u
@@ -1721,4 +1721,5 @@ rederived: 2026-12-27T23:40:42-0500 92ff529c sources
 rederived: 2026-12-28T00:33:37-0500 ac902b65 sources
 rederived: 2026-12-29T13:49:10-0500 e4209898 sources
 rederived: 2026-12-29T15:43:45-0500 9a8a95eb sources
+rederived: 2026-12-29T15:54:42-0500 8a8f3459 sources
 -->
