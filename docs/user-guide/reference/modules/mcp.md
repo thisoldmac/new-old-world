@@ -147,9 +147,9 @@ and [MCP coverage](../../../mcp-coverage.md).
 
 <!-- derived-doc v1
 sources: now-host/Sources/NOWAgentIntegration/Projection/HostProjectionCatalog.swift now-host/Sources/Host/AgentCompanionModel.swift docs/mcp-coverage.md scripts/docs-source-group tools/docs-gate
-sources-sha1: 6ff81a741bc0efdba1c359d92964c8d4a53f6870
+sources-sha1: 052972f9f7a791140e712a23d24e0bbde69b0bf4
 
-sources-sha1: 6ff81a741bc0efdba1c359d92964c8d4a53f6870
+sources-sha1: 052972f9f7a791140e712a23d24e0bbde69b0bf4
 derive mcp-catalog sha256=1bdf44d465d6e81f40ee7866565e0dd5199c7d9a932c5b2591a2474a861cbc9f lines=3
     scripts/docs-source-group mcp
 rederived: pending
@@ -422,4 +422,6 @@ rederived: 2026-12-27T20:40:41-0500 7aa3e148 sources, sources
 rederived: 2026-12-27T23:36:27-0500 8c908407 sources, sources
 rederived: 2026-12-27T23:40:43-0500 92ff529c sources, sources
 rederived: 2026-12-28T00:33:38-0500 ac902b65 sources, sources
+rederived: 2026-12-29T13:49:23-0500 e4209898 sources, sources
+rederived: 2026-12-29T15:43:46-0500 9a8a95eb sources, sources
 -->

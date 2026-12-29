@@ -1116,51 +1116,82 @@ static void gather_ata(long cursor, CensusPage *page)
     }
 }
 
-/* --- pccard: Card Services' own view ($AAF0, Mixed Mode) ----------------- *
- * The PB1400c has PC Card sockets behind the 68K-trap-only PC Card Manager.
- * CSGetCardServicesInfo (selector 7) reads Card Services' version and socket
- * count - it touches no socket and no card, so it is the SAFE discovery the
- * machine's CIS-freeze history demands (corpus pb1400-pccard-trap-only): a
- * card's own identity, which lives in its CIS, stays out of the census until
- * a gated design exists. Metal-proven: CS 2.01, 4 sockets, Apple vendor. */
+/* --- pccard: manager information only, never a socket or CIS read ------- */
+
+typedef OSStatus (*CardServicesInfo)(ItemCount *, UInt32 *, UInt32 *);
+
+static CardServicesInfo resolve_card_info(void)
+{
+    static CardServicesInfo info;
+    static int tried;
+    CFragConnectionID conn = 0;
+    Ptr mainAddr = NULL;
+    Str255 err, pname;
+
+    if (!tried) {
+        tried = 1;
+        /* PCCard3Lib is the import archive. The CFM fragment is PCCard. */
+        CopyCStringToPascal("PCCard", pname);
+        if (GetSharedLibrary(pname, kPowerPCCFragArch, kReferenceCFrag,
+                             &conn, &mainAddr, err) == noErr) {
+            info = (CardServicesInfo)resolve_one(conn, "PCCardGetCardServicesInfo");
+        }
+    }
+    return info;
+}
 
 static void gather_pccard(long cursor, CensusPage *page)
 {
-    unsigned char sig[2];
-    unsigned char vendor[64];
-    unsigned short count = 0, revision = 0, level = 0;
-    SInt16 err;
+    CardServicesInfo info = resolve_card_info();
+    ItemCount count = 0;
+    UInt32 level = 0, version = 0;
+    unsigned char vendor[64] = {0};
     char raw[kCensusRowRawCap];
     char meaning[kCensusRowMeaningCap];
 
     (void)cursor;
-    if (!census_trap_ready()) {
-        page->outcome = kCensusRefused;
-        snprintf(page->note, sizeof page->note,
-                 "the PC Card Manager cannot be reached (no Mixed Mode)");
-        return;
-    }
-    if (!trap_present(0xAAF0, "PC Card Manager", page)) {
-        return;
-    }
-    sig[0] = sig[1] = 0;
-    memset(vendor, 0, sizeof vendor);
-    err = census_cs_info(sig, &count, &revision, &level, vendor,
-                         (unsigned short)sizeof vendor);
-    if (err != noErr) {
-        page->outcome = kCensusAbsent;
-        snprintf(page->note, sizeof page->note,
-                 "no Card Services on this machine (err %d)", (int)err);
-        return;
+    if (info != NULL) {
+        OSStatus status = info(&count, &level, &version);
+        if (status != noErr) {
+            page->outcome = kCensusFailed;
+            snprintf(page->note, sizeof page->note,
+                     "PCCardGetCardServicesInfo failed (err %ld)", (long)status);
+            return;
+        }
+    } else {
+        /* The 1400c has only the Mixed Mode interface with 16-bit fields. */
+        unsigned char sig[2] = {0};
+        unsigned short sockets = 0, revision = 0, compliance = 0;
+        SInt16 err;
+
+        if (!census_trap_ready()) {
+            page->outcome = kCensusRefused;
+            snprintf(page->note, sizeof page->note,
+                     "the PC Card Manager cannot be reached (no Mixed Mode)");
+            return;
+        }
+        if (!trap_present(0xAAF0, "PC Card Manager", page)) {
+            return;
+        }
+        err = census_cs_info(sig, &sockets, &revision, &compliance, vendor,
+                             (unsigned short)sizeof vendor);
+        if (err != noErr) {
+            page->outcome = kCensusAbsent;
+            snprintf(page->note, sizeof page->note,
+                     "no Card Services on this machine (err %d)", (int)err);
+            return;
+        }
+        count = sockets;
+        level = compliance;
     }
     /* Card Services level is BCD: $0201 reads as 2.01. */
-    snprintf(raw, sizeof raw, "$%04X", level);
+    snprintf(raw, sizeof raw, "$%04lX", (unsigned long)level);
     snprintf(meaning, sizeof meaning, "Card Services %X.%02X",
-             (level >> 8) & 0xFF, level & 0xFF);
+             (unsigned)(level >> 8) & 0xFF, (unsigned)level & 0xFF);
     set_row(&page->rows[page->count++], "Version", raw, meaning);
 
-    snprintf(raw, sizeof raw, "%u", count);
-    snprintf(meaning, sizeof meaning, "%u PC Card socket%s", count,
+    snprintf(raw, sizeof raw, "%lu", (unsigned long)count);
+    snprintf(meaning, sizeof meaning, "%lu PC Card socket%s", (unsigned long)count,
              count == 1 ? "" : "s");
     set_row(&page->rows[page->count++], "Sockets", raw, meaning);
 
@@ -1226,13 +1257,15 @@ typedef OSStatus (*RegIterCreate)(RegEntryIter *);
 typedef OSStatus (*RegIterProc)(RegEntryIter *, RegEntryIterationOp,
                                 RegEntryID *, Boolean *);
 typedef OSStatus (*RegIterDispose)(RegEntryIter *);
-typedef OSStatus (*RegToName)(const RegEntryID *, RegEntryID *,
-                              RegCStrEntryName *, Boolean *);
+typedef OSStatus (*RegRelease)(RegEntryID *);
+typedef OSStatus (*RegGetProperty)(const RegEntryID *, const RegPropertyName *,
+                                   void *, RegPropertyValueSize *);
 
 static RegIterCreate g_reg_create;
 static RegIterProc g_reg_iter;
 static RegIterDispose g_reg_dispose;
-static RegToName g_reg_toname;
+static RegGetProperty g_reg_property;
+static RegRelease g_reg_release;
 static int g_reg_resolved;
 
 static void resolve_nr(void)
@@ -1240,9 +1273,6 @@ static void resolve_nr(void)
     CFragConnectionID conn = 0;
     Ptr mainAddr = NULL;
     Str255 err, pname;
-    Ptr addr;
-    CFragSymbolClass cls;
-
     if (g_reg_resolved != 0) {
         return;
     }
@@ -1252,18 +1282,13 @@ static void resolve_nr(void)
                          &conn, &mainAddr, err) != noErr) {
         return;
     }
-    CopyCStringToPascal("RegistryEntryIterateCreate", pname);
-    if (FindSymbol(conn, pname, &addr, &cls) != noErr) return;
-    g_reg_create = (RegIterCreate)addr;
-    CopyCStringToPascal("RegistryEntryIterate", pname);
-    if (FindSymbol(conn, pname, &addr, &cls) != noErr) return;
-    g_reg_iter = (RegIterProc)addr;
-    CopyCStringToPascal("RegistryEntryIterateDispose", pname);
-    if (FindSymbol(conn, pname, &addr, &cls) != noErr) return;
-    g_reg_dispose = (RegIterDispose)addr;
-    CopyCStringToPascal("RegistryCStrEntryToName", pname);
-    if (FindSymbol(conn, pname, &addr, &cls) != noErr) return;
-    g_reg_toname = (RegToName)addr;
+    g_reg_create = (RegIterCreate)resolve_one(conn, "RegistryEntryIterateCreate");
+    g_reg_iter = (RegIterProc)resolve_one(conn, "RegistryEntryIterate");
+    g_reg_dispose = (RegIterDispose)resolve_one(conn, "RegistryEntryIterateDispose");
+    g_reg_property = (RegGetProperty)resolve_one(conn, "RegistryPropertyGet");
+    g_reg_release = (RegRelease)resolve_one(conn, "RegistryEntryIDDispose");
+    if (!g_reg_create || !g_reg_iter || !g_reg_dispose ||
+        !g_reg_property || !g_reg_release) return;
     g_reg_resolved = 1;
 }
 
@@ -1273,8 +1298,9 @@ static void gather_pci(long cursor, CensusPage *page)
     RegEntryIter iter;
     RegEntryID entry;
     Boolean done = false;
+    long ordinal = 0;
+    OSStatus err;
 
-    (void)cursor;
     if (Gestalt(gestaltNameRegistryVersion, &ver) != noErr) {
         page->outcome = kCensusAbsent;
         snprintf(page->note, sizeof page->note,
@@ -1293,23 +1319,45 @@ static void gather_pci(long cursor, CensusPage *page)
         snprintf(page->note, sizeof page->note, "could not open the registry");
         return;
     }
-    while (page->count < kCensusPageMax
-           && g_reg_iter(&iter, kRegIterDescendants, &entry, &done) == noErr
-           && !done) {
-        RegCStrEntryName name[64];
-        Boolean d2;
+    /* Reopen per request so independent callers never share an iterator.
+       One extra ID distinguishes a full final page from a continuation. */
+    for (;;) {
+        char name[64] = {0};
+        RegPropertyValueSize size = sizeof name - 1;
+        OSStatus named;
+        char clean[kCensusRowNameCap];
 
-        if (g_reg_toname(&entry, NULL, name, &d2) == noErr) {
-            char label[kCensusRowNameCap];
-            char clean[kCensusRowNameCap];
-
-            snprintf(label, sizeof label, "%.28s", (char *)name);
-            sanitize(label, clean, sizeof clean);
-            set_row(&page->rows[page->count++], clean, "", "device-tree node");
+        err = g_reg_iter(&iter, ordinal ? kRegIterContinue : kRegIterDescendants,
+                         &entry, &done);
+        if (err != noErr || done) break;
+        if (page->count == kCensusPageMax) {
+            g_reg_release(&entry);
+            page->more = 1;
+            page->next_cursor = ordinal;
+            break;
         }
+        if (ordinal++ < cursor) {
+            g_reg_release(&entry);
+            continue;
+        }
+        named = g_reg_property(&entry, "name", name, &size);
+        g_reg_release(&entry);
+        if (named != noErr || !name[0]) {
+            page->outcome = kCensusPartial;
+            snprintf(page->note, sizeof page->note,
+                     "one or more nodes have no readable name");
+            snprintf(clean, sizeof clean, "(unnamed node %ld)", ordinal);
+        } else {
+            sanitize(name, clean, sizeof clean);
+        }
+        set_row(&page->rows[page->count++], clean, "", "device-tree node");
     }
     g_reg_dispose(&iter);
-    if (page->count == 0) {
+    if (err != noErr) {
+        page->outcome = page->count ? kCensusPartial : kCensusFailed;
+        snprintf(page->note, sizeof page->note,
+                 "Name Registry read failed (err %ld)", (long)err);
+    } else if (ordinal == 0) {
         page->outcome = kCensusAbsent;
         snprintf(page->note, sizeof page->note, "empty device tree");
     }

@@ -7,6 +7,13 @@ search:
 
 # Open issues
 
+## PowerPC expansion census (2026-12-29)
+
+**Hardware verification pending.** On a Wallstreet, compare every page of
+`pci` and the `pccard` socket count against an independent Name Registry
+walk and the native Card Services query on the same boot. Also recheck the
+1400c legacy trap fallback. Host fixtures exercise both paths without a card.
+
 ## Machine identity (2026-12-28)
 
 PowerPC and 68K guests in QEMU enrolled with distinct UUIDs and preserved
