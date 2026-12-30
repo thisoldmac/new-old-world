@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import XCTest
 @testable import Host
@@ -30,10 +31,22 @@ final class MetalOutboundFlowTests: XCTestCase {
         try MetalMachineGuard.preflight(port: port)
         let listener = GuestListener(identity: .init(version: "flow", name: "NOW Transfer QA"), maxGuests: 1)
         defer { listener.stop() }
-        let logs = listener.$log.sink { entries in
-            guard let line = entries.last?.text,
+        let inject = env["NOW_FLOW_DELAY"] == "1"
+        var delays = 0
+        var injecting = false
+        var recovered = false
+        let logs = listener.$log.compactMap { $0.last }.removeDuplicates().sink { entry in
+            let line = entry.text
+            guard
                   line.contains("send id=") || line.contains("after drain") else { return }
             print("FLOW", line)
+            // Test-only main queue pauses make two adjacent guest ACKs
+            // arrive late without changing the hardware or product sender.
+            if injecting && line.contains("send id=") && delays < 2 {
+                delays += 1
+                usleep(550_000)
+            }
+            if injecting && line.contains("after drain") { recovered = true }
         }
         defer { logs.cancel() }
         listener.start(port: port)
@@ -47,7 +60,8 @@ final class MetalOutboundFlowTests: XCTestCase {
             return XCTFail("wrong machine or build")
         }
         print("NOWBASE", guest.name, build, port, "socket", guest.address.port ?? 0)
-        for i in 1...6 {
+        for i in 1...(inject ? 2 : 6) {
+            injecting = inject && i == 2
             guard listener.activeKey == guest.key else { return XCTFail("session changed") }
             let name = "Flow-" + UUID().uuidString.prefix(12)
             let path = folder + ":" + name
@@ -81,6 +95,10 @@ final class MetalOutboundFlowTests: XCTestCase {
                 XCTAssertGreaterThan(receipt.acceptedOffset, 0)
                 let rate = Double(payload.count - receipt.acceptedOffset) * 1000 / Double(receipt.elapsedMs)
                 XCTAssertEqual(Double(receipt.averageBytesPerSecond), rate, accuracy: rate * 0.01)
+            }
+            if injecting {
+                XCTAssertEqual(delays, 2)
+                XCTAssertTrue(recovered, "the sender did not drain after the delayed reports")
             }
             print("FLOW PUT", i, receipt.elapsedMs, receipt.acceptedOffset,
                   receipt.averageBytesPerSecond, receipt.maximumProgressGapMs ?? -1)

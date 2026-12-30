@@ -7,6 +7,25 @@ search:
 
 # Open issues
 
+## Intermittent Ethernet upload slowdown (2026-12-30)
+
+**Open on the regular host.** On PowerPC Mac OS 9.2.2, four 4 MiB
+uploads completed in 18–21 seconds each. During the fifth, guest progress
+advanced 192 KiB in about 50 seconds. Disk writes took 59 ms in that
+interval. The host socket had queued bytes and its retransmission
+counter grew. These observations do not locate the source of loss.
+
+The sender now pauses at a complete frame after two slow progress
+reports, then restarts with longer gaps between writes. This leaves the
+existing receiver window in force. [Transfer diagnostics](large-transfers.md)
+explains the test. The updated test host completed six Ethernet round
+trips without a spontaneous collapse and two more with a controlled
+delay during the last upload. Both interrupted first uploads resumed
+and all eight readbacks matched. The controlled delay verified drain,
+restart and return to normal pacing on the same connection. Recovery
+during spontaneous retransmissions in the full application remains
+unverified.
+
 ## Drag observer process lifetime (2026-12-30)
 
 **Emulator verified for repeated launches.** Two short-lived PowerPC
