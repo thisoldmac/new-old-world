@@ -7,6 +7,13 @@ search:
 
 # Open issues
 
+## Agent software launch deadline (2026-12-29)
+
+**Hardware verification pending.** On a guest with a large application
+catalog, check that a slow lookup expires before the client disconnects,
+that a fresh lookup can start immediately and that a late page never
+launches an application. Measure a successful full sweep on the same Mac.
+
 ## PowerPC expansion census (2026-12-29)
 
 **Hardware verification pending.** On a Wallstreet, compare every page of
