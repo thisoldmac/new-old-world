@@ -1303,6 +1303,28 @@
         "ext/src/now_ext_dragobs.h"
       ],
       "reason": "Private QEMU bake 35dc186d3099 passed live census and clean shutdown. Keep the shared image unchanged until promotion before landing."
+    },
+    {
+      "at": "2026-12-30T12:44:21-0500",
+      "baseImage": "~/Lab/Assets/os91-qemu/now-mirror-stage.qcow2",
+      "branch": "fix/drag-process-lifetime",
+      "commit": "922f202b6abd39ec9b1084039b85ecc7f718a419",
+      "extBuildFingerprint": "35dc186d309930b5b4ff0a3d8f92247400824c79",
+      "extDigest": "be64d23cf003c7e25de824a9ca821d0fd995aa9c",
+      "image": "~/Lab/Assets/os91-qemu/now-mirror-stage.qcow2",
+      "imageBytes": 666435584,
+      "imageName": "fix-drag-process-lifetime",
+      "imageSha256": "86b434f3cd5cd6cc715b18ffd532ab45ebf34f5771003083fd0505225ed75567",
+      "kind": "bake",
+      "previousImage": "now-mirror-stage.qcow2.bak-20261230",
+      "qemuImgCheck": "clean",
+      "residentCapabilities": 1023,
+      "residentLifecycle": "active",
+      "scope": "shared",
+      "shutdown": "guest-clean",
+      "shutdownPath": "finder-menuact-then-applet",
+      "sourceManifest": "8932b1d5958c307cc0c385bd99e1b8aa6a4d836d",
+      "volumeClean": "clean"
     }
   ]
 }

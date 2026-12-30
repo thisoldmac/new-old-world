@@ -26,6 +26,14 @@ restart and return to normal pacing on the same connection. Recovery
 during spontaneous retransmissions in the full application remains
 unverified.
 
+The full Release host with Mirror active completed twelve 4 MiB round
+trips with byte comparisons and a 24 MiB upload with a guest CRC check.
+Two file requests initially returned busy and the harness retried them.
+All 35 upload progress gaps above 400 ms within the scheduler sample
+overlapped a Finder complement request. No retransmissions appeared on
+the sampled connection. This correlation warrants a separate scheduling
+test. It does not explain the earlier sustained slowdown.
+
 ## Drag observer process lifetime (2026-12-30)
 
 **Emulator verified for repeated launches.** Two short-lived PowerPC
