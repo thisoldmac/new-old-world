@@ -1287,6 +1287,22 @@
         "now-guest-shared/src/now_act_guard.h"
       ],
       "reason": "Private QEMU bake 610801cd366c passed live census and clean shutdown. Preserve the shared oracle until promotion before landing."
+    },
+    {
+      "at": "2026-12-30T11:53:23-0500",
+      "branch": "fix/drag-process-lifetime",
+      "extDigest": "be64d23cf003c7e25de824a9ca821d0fd995aa9c",
+      "kind": "deferral",
+      "paths": [
+        "contract/content_table.h",
+        "contract/peek_table.h",
+        "ext/src/now_content.c",
+        "ext/src/now_content_logic.c",
+        "ext/src/now_ext.c",
+        "ext/src/now_ext_dragobs.c",
+        "ext/src/now_ext_dragobs.h"
+      ],
+      "reason": "Private QEMU bake 35dc186d3099 passed live census and clean shutdown. Keep the shared image unchanged until promotion before landing."
     }
   ]
 }

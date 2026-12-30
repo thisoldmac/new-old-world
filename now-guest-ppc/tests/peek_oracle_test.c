@@ -132,7 +132,7 @@ static NowPeekAnchorVerdict match_named(const NowPeekTable *t,
                                         const unsigned char *name,
                                         NowPeekAnchorMatch *m)
 {
-    return now_peek_anchor_match(t, kLoc, kSize, name, 1000, 0, m);
+    return now_peek_anchor_match(t, kLoc, kSize, name, 1, 42, 1000, 0, m);
 }
 
 /* No name supplied: the answer a caller that cannot name the process
@@ -186,13 +186,13 @@ int main(void)
           "a stack base AT the top of the partition is in bounds");
 
     /* ---- Stale: reported, not refused ---- */
-    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL, 1000, 100, &m),
+    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL, 1, 42, 1000, 100, &m),
                   kNowPeekAnchorStale, "an aged match past the gate is stale");
     check(m.slot == 5 && m.window_list == (NowPeekU32)(kLoc + 0x800),
           "stale still carries the fields - it is a labelled Ok");
-    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL, 1000, 300, &m),
+    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL, 1, 42, 1000, 300, &m),
                   kNowPeekAnchorOk, "inside the gate it is plain Ok");
-    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL, 1000, 0, &m),
+    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL, 1, 42, 1000, 0, &m),
                   kNowPeekAnchorOk, "max_age 0 disables the gate entirely");
 
     /* TickCount wraps roughly every 2.2 years of uptime. Unsigned
@@ -201,7 +201,7 @@ int main(void)
        mark a live app permanently stale. */
     table_init(&t, kNowPeekAnchorFormatV2);
     slot_set(&t, 0, kLoc + 0x400, kLoc + 0x800, kTop, 0xFFFFFFF0UL);
-    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL,
+    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, NULL, 1, 42,
                                         0x00000010UL, 100, &m),
                   kNowPeekAnchorOk, "age survives a TickCount wrap");
     check(m.age_ticks == 32, "wrapped age is the true elapsed count");
@@ -366,14 +366,32 @@ int main(void)
 
     check(m.slot == -1 && m.name[0] == 0, "ambiguous still fills nothing");
 
+    table_init(&t, kNowPeekAnchorFormatV4);
+    slot_set(&t, 0, kLoc + 0x400, kLoc + 0x800, kTop, 999);
+    slot_name(&t, 0, kFinder);
+    t.anchors[0].psn_high = 1;
+    t.anchors[0].psn_low = 42;
+    check_verdict(match_named(&t, kFinder, &m), kNowPeekAnchorOk, "same PSN");
+    t.anchors[0].psn_low++;
+    check_verdict(match_named(&t, kFinder, &m), kNowPeekAnchorMismatch,
+                  "same name and partition, replaced low PSN");
+    check(m.window_list == 0 && m.menu_list == 0, "no stale roots");
+    t.anchors[0].psn_low--;
+    t.anchors[0].psn_high++;
+    check_verdict(match_named(&t, kFinder, &m), kNowPeekAnchorMismatch,
+                  "same name and partition, replaced high PSN");
+    t.anchors[0].psn_high = t.anchors[0].psn_low = 0;
+    check_verdict(now_peek_anchor_match(&t, kLoc, kSize, kFinder, 0, 0, 1000, 0, &m),
+                  kNowPeekAnchorMismatch, "missing PSNs cannot match");
+
     /* ---- Degenerate inputs fail closed ---- */
-    check_verdict(now_peek_anchor_match(NULL, kLoc, kSize, NULL, 1000, 0, &m),
+    check_verdict(now_peek_anchor_match(NULL, kLoc, kSize, NULL, 1, 42, 1000, 0, &m),
                   kNowPeekAnchorNotFound, "no table finds nothing");
-    check_verdict(now_peek_anchor_match(&t, kLoc, 0, NULL, 1000, 0, &m),
+    check_verdict(now_peek_anchor_match(&t, kLoc, 0, NULL, 1, 42, 1000, 0, &m),
                   kNowPeekAnchorNotFound, "a zero-size partition matches "
                                           "nothing");
     check_verdict(now_peek_anchor_match(&t, 0xFFFFF000UL, 0x00010000UL,
-                                        NULL, 1000, 0, &m),
+                                        NULL, 1, 42, 1000, 0, &m),
                   kNowPeekAnchorNotFound, "a partition that wraps the address "
                                           "space matches nothing");
 

@@ -215,9 +215,10 @@ arm_pass = body(OBS, "void now_ext_dragobs_gne(NowPeekTable *table,",
                 "/* ---- reading a drag")
 # Match the actual disarm guard. A handler belongs to the current process,
 # regardless of which process is front or previously had its address.
-check("if (GetCurrentProcess(&current) != noErr)" in arm_pass
-      and "psn.high = current.highLongOfPSN;" in arm_pass
-      and "psn.low = current.lowLongOfPSN;" in arm_pass,
+check("if (GetCurrentProcess(&current) == noErr)" in CORE
+      and "if (!psn.high && !psn.low)" in arm_pass
+      and "psn.high = current.highLongOfPSN;" in CORE
+      and "psn.low = current.lowLongOfPSN;" in CORE,
       "the observer lost current process identity")
 check("""    index = drag_owner(owners, psn, obs, &available);
     if (!armed) {
@@ -290,7 +291,7 @@ gne = body(OBS, "void now_ext_dragobs_gne(NowPeekTable *table,",
 check("dragobs_install(&cell->drag_observe);" in gne
       and "static int" not in gne and "installed" not in gne,
       "the drag shim install became one-shot again")
-check("now_ext_dragobs_gne(table, request);" in CORE,
+check("now_ext_dragobs_gne(table, request, psn);" in CORE,
       "the core stopped running the observer's armed pass")
 install = body(OBS, "static void dragobs_install(",
                "void now_ext_dragobs_gne(")

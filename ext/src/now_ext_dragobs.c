@@ -578,11 +578,9 @@ static void dragobs_selftest(NowPeekDragObserve *block)
  * The charter property is unchanged either way: a machine that never
  * opens the mirror and never sends an act arms neither, and its trap
  * table is untouched. */
-void now_ext_dragobs_gne(NowPeekTable *table, NowPeekU32 request)
+void now_ext_dragobs_gne(NowPeekTable *table, NowPeekU32 request, NowProcessID psn)
 {
     NowPeekContinuityCell *cell = dragobs_cell(table);
-    ProcessSerialNumber current;
-    NowDragPSN psn;
     NowDragOwners *owners;
     NowPeekDragObserve *obs;
     NowPeekU32 a5;
@@ -594,12 +592,10 @@ void now_ext_dragobs_gne(NowPeekTable *table, NowPeekU32 request)
     obs = &cell->drag_observe;
     /* This is the task-time event pump, never the interrupt hook or the
        drag callback. A background process can pump while another is front. */
-    if (GetCurrentProcess(&current) != noErr) {
+    if (!psn.high && !psn.low) {
         owners->identity_failures++;
         return;
     }
-    psn.high = current.highLongOfPSN;
-    psn.low = current.lowLongOfPSN;
     a5 = (NowPeekU32)LMGetCurrentA5();
     armed = (request & kNowPeekTableCapAct) ||
         (cell->enabled && (cell->state == kNowPeekContinuityStateArmed ||

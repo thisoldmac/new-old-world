@@ -76,6 +76,7 @@ enum {
     kNowPeekAnchorFormatV1 = 1,   /* a5, window_list, menu_list */
     kNowPeekAnchorFormatV2 = 2,   /* + stack_base */
     kNowPeekAnchorFormatV3 = 3,   /* + cur_ap_name */
+    kNowPeekAnchorFormatV4 = 4,   /* existing PSN words identify the owner */
 
     /* Low memory's CurApName is a Str31 - one length byte plus up to 31
        characters - so 32 bytes holds it whole, with no truncation rule

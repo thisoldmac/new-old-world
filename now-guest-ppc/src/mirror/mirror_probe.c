@@ -88,7 +88,7 @@ static int plane_format_compatible(const NowPeekTable *table,
     switch (plane) {
     case kMirrorPlaneStructure:
         return format >= kNowPeekAnchorFormatV1
-            && format <= kNowPeekAnchorFormatV3;
+            && format <= kNowPeekAnchorFormatV4;
     case kMirrorPlaneSemantics:
         return format == kNowPeekSemanticFormatV2;
     case kMirrorPlaneContent:

@@ -863,6 +863,8 @@ static void test_arm_commit_end_state(void)
     req.arm_expiry = g_block.arm_expiry;
     req.mode = g_block.mode;
     req.arm_window = g_block.arm_window;
+    req.current.high = 0;
+    req.current.low = 1;
     req.arm_psn_hi = g_block.arm_psn_hi;
     req.arm_psn_lo = g_block.arm_psn_lo;
     req.arm_generation = g_block.arm_generation;
@@ -883,6 +885,7 @@ static void test_arm_commit_end_state(void)
     check_eq(now_content_arm_verdict(&req, 0x1000u, 1100u),
              kNowContentVerdictIdle, "and disarm really disarms");
     check_eq((long)g_block.arm_a5, 0, "leaving no stale target behind");
+    check_eq((long)g_block.arm_generation, 7, "stop preserves the generation for rearm");
 }
 
 int main(void)

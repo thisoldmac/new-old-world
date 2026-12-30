@@ -204,13 +204,12 @@ typedef struct {
     unsigned char ring[kNowContentRingCap];
 
     /* --- v2 exact-window request and correlation --------------------
-       Appended: every v1 offset above remains fixed. The PSN is echoed
-       correlation, never resident safety authority. Only arm_a5 plus an
-       exact current WindowList membership permits a port dereference. */
+       Appended: every v1 offset above remains fixed. At task time the
+       resident checks the PSN and A5 before looking for a live window. */
     NowContentU32 arm_window;
     NowContentU32 arm_psn_hi;
     NowContentU32 arm_psn_lo;
-    NowContentU32 arm_generation;
+    NowContentU32 arm_generation; /* serial survives disarm, only commit authorizes */
 
     NowContentU32 active_window;
     NowContentU32 active_psn_hi;
@@ -455,7 +454,7 @@ typedef struct {
     NowContentU32 port;   /* CGrafPtr - the window identity key           */
     NowContentU32 ticks;  /* TickCount at capture                         */
     NowContentU32 a5;     /* exact resident safety target                 */
-    NowContentU32 psn_hi; /* echoed correlation, not resident authority  */
+    NowContentU32 psn_hi; /* process serial number at dispatch  */
     NowContentU32 psn_lo;
     NowContentU32 display_epoch;
     NowContentU32 generation;
@@ -617,7 +616,8 @@ typedef struct {
     NowContentU32 arm_window;
     NowContentU32 arm_psn_hi;
     NowContentU32 arm_psn_lo;
-    NowContentU32 arm_generation;
+    NowContentU32 arm_generation; /* serial survives disarm, only commit authorizes */
+    NowProcessID current; /* local task-time sample, never part of the shared block */
 } NowContentRequest;
 
 /* Pure owning-context lifecycle decision. A stored port may be inspected

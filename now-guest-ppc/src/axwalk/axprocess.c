@@ -120,7 +120,8 @@ NowPeekReadStatus now_ax_bind_process(const ProcessSerialNumber *psn,
     /* No age gate (0), per the header: stale is reported, never
        refused. */
     out->verdict = now_peek_anchor_match(table, out->partition_lo,
-                                         out->partition_size, name, 0, 0,
+                                         out->partition_size, name,
+                                         psn->highLongOfPSN, psn->lowLongOfPSN, 0, 0,
                                          &match);
     st = verdict_status(out->verdict);
     if (st != kNowPeekReadOk) {

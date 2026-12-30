@@ -596,5 +596,6 @@ void now_qdtrace_disarm(NowContentBlock *block)
     b->arm_window = 0;
     b->arm_psn_hi = 0;
     b->arm_psn_lo = 0;
-    b->arm_generation = 0;
+    /* Retain the serial across stops. A stop and restart may both land
+       before the target pumps, so even the same window needs a new ID. */
 }

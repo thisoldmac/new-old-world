@@ -55,14 +55,37 @@ longer input. That run cannot isolate the cause of the hang. The original
 Wallstreet faults, deferred mouse-up after a real target exit, and hardware
 interrupt behavior remain unverified.
 
-**Related paths to qualify.** These are code-review findings.
+### Stale anchors and graphics restoration (2026-12-30)
 
-- Anchor capture indexes by A5. The application checks partition bounds and
-  name, but the AX process reader supplies no age limit. Reopen the same
-  application and verify an old window list cannot survive the new process.
-- Content restoration checks live window membership and hook ownership.
-  Exercise offscreen port reuse separately. Semantic requests and event
-  traces have deadlines but still select a process by A5 within that window.
+A private Mac OS 9 guest with resident fingerprint `35dc186d3099` ran six
+graphics capture cycles. The test application read the live pointers on
+its own window and offscreen GWorld and the extension's committed table.
+It also ran the production anchor matcher on the table before pumping.
+
+- The same executable restarted with identical A5 and window addresses.
+  The old serial was still in the slot. The matcher returned mismatch
+  and no window list. After pumping, the slot held the new serial and the
+  matcher returned the correct window. The abandoned capture retired and
+  its saved port disappeared without a restore into the successor.
+- Record mode touched only the window. Diagnostic probe mode hooked the
+  window and GWorld. Stop restored the original null pointers. When the
+  application installed its own grafProcs over both, stop preserved both.
+- Disposing and allocating a GWorld returned the same address. The new
+  allocation got a fresh installation with one offscreen record. The
+  final stop left no hooked ports.
+- The first run exposed a repeat-start defect. Resetting the request
+  generation on stop suppressed the next offscreen census. Preserving the
+  serial across stops produced six distinct generations. Permission still
+  clears first. The first fixture also delayed Finder shutdown and its
+  disposable volume was dirty. The revised fixture exited before shutdown
+  and the final guest unmounted cleanly.
+
+**Still unverified.** V1 through V3 anchor readers lack the V4 owner
+check. Deploy the matching application and extension together. A dead
+process whose A5 is never reused may still consume a saved port slot.
+These checks do not identify the original hardware exception. Semantic
+requests and event traces still select by A5 within their deadlines.
+
 - Continuity keyboard delivery additionally checks the front process serial
   number. Liveness does not keep a per-application registration table.
 

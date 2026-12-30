@@ -201,6 +201,7 @@ NowActStatus now_act_open(const ProcessSerialNumber *psn, NowActTarget *out)
     }
     if (now_peek_anchor_match(table, (unsigned long)info.processLocation,
                               (unsigned long)info.processSize, out->name,
+                              want.highLongOfPSN, want.lowLongOfPSN,
                               (NowPeekU32)TickCount(), 0, &match)
         != kNowPeekAnchorOk) {
         return kNowActNoAnchor;

@@ -6,11 +6,10 @@
 /* Which anchor slot belongs to a given process - and, when the honest
    answer is "I cannot tell", saying so instead of picking one.
 
-   The extension publishes anchors keyed by A5 and never fills PSN (it
-   runs at interrupt-ish time in a foreign context and may not call the
-   Process Manager). Correlating an anchor to a process is therefore the
-   application's job, and it is done by CONTAINMENT: the slot whose A5
-   lies inside the process's partition is that process's slot.
+   V4 publishes both words of the process serial number inside the stamp
+   pair. The target must match the slot before its window or menu roots
+   can be returned. A same-name relaunch can reuse every address.
+   Pre-V4 tables retain their historical containment and name checks.
 
    Containment is not proof. A partition is megabytes wide and A5 is one
    32-bit value, so a recycled slot left behind by a dead process whose
@@ -123,6 +122,7 @@ NowPeekAnchorVerdict now_peek_anchor_match(const NowPeekTable *table,
                                            unsigned long loc,
                                            unsigned long size,
                                            const unsigned char *want_name,
+                                           NowPeekU32 psn_high, NowPeekU32 psn_low,
                                            NowPeekU32 now_ticks,
                                            NowPeekU32 max_age_ticks,
                                            NowPeekAnchorMatch *out);

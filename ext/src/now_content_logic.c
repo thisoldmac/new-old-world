@@ -88,7 +88,8 @@ int now_content_arm_verdict(const NowContentRequest *req,
 
     /* current_a5 == 0 is a context with no A5 world; it can never be the
        named target, and arm_a5 is already known nonzero. */
-    if (req->arm_a5 != current_a5) {
+    if (req->arm_a5 != current_a5 || (!req->current.high && !req->current.low)
+        || req->arm_psn_hi != req->current.high || req->arm_psn_lo != req->current.low) {
         return kNowContentVerdictOtherContext;
     }
     return kNowContentVerdictArmed;
