@@ -76,12 +76,14 @@ int now_act_plane_state(const NowPeekTable *table);
  * every one of them chain through instead. */
 NowPeekActCell *now_act_armed_cell(NowPeekTable *table);
 
-/* Validate and echo the V2 correlation before the V1 effect decision. PSN is
- * carried and echoed, never used as resident authority; the exact A5/object
- * checks remain the safety gate. Returns 1 when V1 may proceed, 0 when this
+/* Unknown process identity is never a match. */
+int now_act_same_process(NowProcessID owner, NowProcessID current);
+int now_act_patch_matches(const NowPeekTable *table, NowProcessID current);
+
+/* Validate the current process before the V1 effect decision. Returns 1 when V1 may proceed, 0 when this
  * is not the target's pass, and -1 after publishing a refusal. */
 int now_act_v2_begin(NowPeekTable *table, unsigned long current_a5,
-                     unsigned long ticks);
+                     unsigned long ticks, NowProcessID current);
 
 /* Advance the matching correlation from accepted to armed/fired/refused.
  * A stage never moves backwards within a generation, and each transition's

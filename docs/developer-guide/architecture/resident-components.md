@@ -46,7 +46,7 @@ deferral may permit a branch checkpoint but never the landing.
 
 <!-- derived-doc v1
 sources: contract/peek_table.h ext/src/now_ext.c now-guest-ppc/src/peek/peek.c docs/resident-components.md scripts/docs-source-group tools/docs-gate
-sources-sha1: 76831408718de5f0d0007e3adfcde4f361427bdd
+sources-sha1: 0ca06b8d6d5d7675caa13b1d8107793224d2066c
 derive resident-contract sha256=94aa1ceb2d2998a0973bc7f381405e008f6bcfcd416bac1a70e2b26d14ef97f8 lines=12
     scripts/docs-source-group resident
 rederived: pending
@@ -303,4 +303,5 @@ rederived: 2026-12-24T21:20:56-0500 833884a3 unchanged
 rederived: 2026-12-24T21:56:13-0500 68b3ba11 unchanged
 rederived: 2026-12-24T21:57:26-0500 68b3ba11 unchanged
 rederived: 2026-12-30T11:05:13-0500 14c9fb68 sources
+rederived: 2026-12-30T11:21:19-0500 5e3b20a6 sources
 -->

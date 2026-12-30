@@ -27,14 +27,36 @@ a new registration. Removal errors keep the slot occupied and count as
 failures. Install the matching application and extension together for exit
 reconciliation. An older application cannot issue acknowledgements.
 
-**Related paths to qualify.** These are code-review findings. None reproduced
-the hardware exception.
+### Pending actions and live drag callbacks (2026-12-30)
 
-- Pending actions deserve the next test. The client supplies a target PSN,
-  but the resident action guard compares A5, request identity and deadline
-  without independently checking the current PSN. Drag mouse-up settlement
-  also uses A5. Test shutdown between submission and dispatch, then launch
-  a successor in the same partition before expiry.
+A second private Mac OS 9 run used two Toolbox applications, each with a
+window, real Drag Manager TEXT item, scripted input UPP and receive handler.
+All 43 calls to `TrackDrag` returned noErr with one receive apiece. The 29
+armed launches recorded 32,704 tracking messages, one enter and leave per
+drag, matching A5 and live DragRef, and no reentries. The 14 disarmed
+launches recorded none. All 34 installations were accounted for by five
+removals and 29 confirmed exits.
+
+The PowerPC probes also passed a private pending request between launches,
+running the shared guard against each new process. Forty reused the same A5
+and refused the previous PSN before expiry. Two changed A5 and skipped the
+request. All 43 current identities passed. This isolated replay did not
+replace the live writer or force a process exit inside a resident dispatch.
+
+Live NOW actions moved a test window from (80, 90) to (165, 160) and closed
+it through the probe's event loop. The window bounds and process exit were
+verified separately. Immediate settlement reported
+`dispatched-but-unconfirmed` for both. Follow up on settlement timing.
+
+An earlier fixture without Toolbox initialization recorded no tracking
+callbacks and the guest stopped answering after a window probe. It required
+a forced shutdown. The corrected fixture also added a receive handler and
+longer input. That run cannot isolate the cause of the hang. The original
+Wallstreet faults, deferred mouse-up after a real target exit, and hardware
+interrupt behavior remain unverified.
+
+**Related paths to qualify.** These are code-review findings.
+
 - Anchor capture indexes by A5. The application checks partition bounds and
   name, but the AX process reader supplies no age limit. Reopen the same
   application and verify an old window list cannot survive the new process.

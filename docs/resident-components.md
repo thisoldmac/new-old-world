@@ -368,9 +368,16 @@ gets at least one deliberate boot before "verified" is claimed.
   correlations, joins a fired request to a later scene and an exact
   postcondition, and preserves a timeout when the effect appears later. The
   host may display success only for that application-owned `confirmed` state;
-  a trap firing or command reply is never promoted on its own. PSN remains an
-  echoed correlation field. Resident safety still comes from the canonical
-  writer epoch, target A5, deadline, and operation-specific object guard.
+  a trap firing or command reply is never promoted on its own.
+
+  *Amended 2026-12-30.* P4 checks both words of the current process serial
+  number at dispatch and again before a matching armed trap can fire.
+  This supplements the writer epoch, A5, deadline and object checks. A
+  lookup failure or missing PSN cannot authorize an action. P7 saves the
+  process identity independently when posting a drag press. Only that
+  process can receive its deferred mouse-up, even after P4 disarms.
+  These checks run at task time. The interrupt hook still releases the
+  button independently. The shared layout and wire messages are unchanged.
 
   **Attend the first metal boot, and more so than for P1.** This is the
   first plane that can *write* into another process rather than only

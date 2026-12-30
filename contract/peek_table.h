@@ -2212,9 +2212,8 @@ typedef struct {
    by the one application writer and published by request_generation LAST.
    The resident echoes the entire tuple before advancing resident_stage.
 
-   PSN is correlation, not resident authority. The resident safety boundary
-   remains target_a5 plus the operation-specific object guards in the V1
-   cell; Process Manager calls are not introduced into foreign context. */
+   At task time, require the current process serial number in addition to
+   A5 and the operation-specific V1 guards. A5 can outlive its process. */
 typedef struct {
     NowPeekU32 request_generation;
     NowPeekU32 correlation_hi;
@@ -2257,7 +2256,8 @@ typedef struct {
 enum { kNowDragOwnersV1 = 1 };
 typedef struct {
     NowPeekU32 high, low;
-} NowDragPSN;
+} NowProcessID;
+typedef NowProcessID NowDragPSN;
 typedef struct {
     NowDragPSN psn;
     NowPeekU32 a5, generation, exited_generation;
