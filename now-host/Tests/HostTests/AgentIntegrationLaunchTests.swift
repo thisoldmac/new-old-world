@@ -392,6 +392,133 @@ final class AgentIntegrationLaunchTests: XCTestCase {
         XCTAssertEqual(target.value, "HD:Target:0")
     }
 
+    func testSlowCatalogSharesOneDeadlineAndLatePageCannotLaunch() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer {
+            guest.connection.cancel()
+            listener.stop()
+        }
+        let pages = Counter()
+        let commands = Counter()
+        let target = Box<String?>(nil)
+        let app = entry("SimpleText", path: "HD:Apps:SimpleText")
+        guest.onMessage = { message in
+            switch message {
+            case .softwareList(let request):
+                pages.value += 1
+                let first = pages.value == 1
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(200))
+                    try? guest.send(.softwareListing(.init(
+                        id: request.id, domain: "apps",
+                        entries: first ? [app] : [],
+                        more: first, cursor: first ? 2 : nil, note: nil)))
+                }
+            case .commandRequest(let request):
+                commands.value += 1
+                try? guest.send(.commandResult(.init(id: request.id, ok: true)))
+            default:
+                break
+            }
+        }
+        let adapter = AgentIntegrationHostAdapter(
+            listener: listener, launchCommandTimeout: 0.3)
+        let result = await adapter.launchSoftware(.name(app.name))
+        guard case .unavailable(let timeout) = result else {
+            return XCTFail("a second page must not renew the launch deadline")
+        }
+        XCTAssertEqual(timeout.code, "now-software-list-timeout")
+        XCTAssertEqual(pages.value, 2)
+        XCTAssertEqual(listener.workScheduler.depth, 0)
+        XCTAssertEqual(commands.value, 0)
+
+        installResponder(on: guest, entries: { [app] },
+                         commandCount: commands, launchedTarget: target)
+        guard case .launched = await adapter.launchSoftware(.name(app.name)) else {
+            return XCTFail("a read timeout must release the launch slot")
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(commands.value, 1)
+        XCTAssertEqual(target.value, app.path)
+    }
+
+    func testQueuedCatalogExpiresWithoutStartingAfterLaneReopens() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer {
+            guest.connection.cancel()
+            listener.stop()
+        }
+        let pages = Counter()
+        guest.onMessage = { message in
+            if case .softwareList = message { pages.value += 1 }
+        }
+        var release: (@MainActor () -> Void)?
+        listener.workScheduler.submitCallback(.scene, as: .ambient) { _, finish in
+            release = finish
+        }
+        // A lost queue timeout must fail the test rather than strand the suite.
+        let fallback = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { release?() }
+        }
+        defer { fallback.cancel() }
+        let adapter = AgentIntegrationHostAdapter(
+            listener: listener, launchCommandTimeout: 0.1)
+        let result = await adapter.launchSoftware(.name("SimpleText"))
+        XCTAssertEqual(listener.workScheduler.depth, 1, "only the original owner remains")
+        release?()
+        guard case .unavailable(let timeout) = result else {
+            return XCTFail("a queued catalog must expire")
+        }
+        XCTAssertEqual(timeout.code, "now-software-list-timeout")
+        XCTAssertEqual(listener.workScheduler.depth, 0)
+        XCTAssertEqual(pages.value, 0)
+    }
+
+    func testQueuedLaunchExpiresWithoutSendingOrBlockingRetry() async throws {
+        let (listener, guest) = try await connectedListener()
+        defer {
+            guest.connection.cancel()
+            listener.stop()
+        }
+        let commands = Counter()
+        let target = Box<String?>(nil)
+        let app = entry("SimpleText", path: "HD:Apps:SimpleText")
+        var release: (@MainActor () -> Void)?
+        guest.onMessage = { message in
+            switch message {
+            case .softwareList(let request):
+                // Occupy the lane as soon as the catalog page completes.
+                listener.workScheduler.submitCallback(.scene, as: .ambient) { _, finish in
+                    release = finish
+                }
+                try? guest.send(.softwareListing(.init(
+                    id: request.id, domain: "apps", entries: [app],
+                    more: false, cursor: nil, note: nil)))
+            case .commandRequest:
+                commands.value += 1
+            default:
+                break
+            }
+        }
+        let adapter = AgentIntegrationHostAdapter(
+            listener: listener, launchCommandTimeout: 0.2)
+        let result = await adapter.launchSoftware(.name(app.name))
+        XCTAssertNotNil(release)
+        XCTAssertEqual(listener.workScheduler.depth, 1)
+        release?()
+        guard case .unavailable(let timeout) = result else {
+            return XCTFail("expiry before dispatch must be definite")
+        }
+        XCTAssertEqual(timeout.code, "now-launch-not-sent")
+        installResponder(on: guest, entries: { [app] },
+                         commandCount: commands, launchedTarget: target)
+        guard case .launched = await adapter.launchSoftware(.name(app.name)) else {
+            return XCTFail("a queued command never reached the guest")
+        }
+        XCTAssertEqual(commands.value, 1)
+    }
+
     func testCommandDeadlineReturnsOutcomeUnknownAndBlocksRetry()
         async throws {
         let (listener, guest) = try await connectedListener()

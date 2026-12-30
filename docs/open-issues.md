@@ -7,6 +7,122 @@ search:
 
 # Open issues
 
+## Intermittent Ethernet upload slowdown (2026-12-30)
+
+**Open on the regular host.** On PowerPC Mac OS 9.2.2, four 4 MiB
+uploads completed in 18–21 seconds each. During the fifth, guest progress
+advanced 192 KiB in about 50 seconds. Disk writes took 59 ms in that
+interval. The host socket had queued bytes and its retransmission
+counter grew. These observations do not locate the source of loss.
+
+The sender now pauses at a complete frame after two slow progress
+reports, then restarts with longer gaps between writes. This leaves the
+existing receiver window in force. [Transfer diagnostics](large-transfers.md)
+explains the test. The updated test host completed six Ethernet round
+trips without a spontaneous collapse and two more with a controlled
+delay during the last upload. Both interrupted first uploads resumed
+and all eight readbacks matched. The controlled delay verified drain,
+restart and return to normal pacing on the same connection. Recovery
+during spontaneous retransmissions in the full application remains
+unverified.
+
+The full Release host with Mirror active completed twelve 4 MiB round
+trips with byte comparisons and a 24 MiB upload with a guest CRC check.
+Two file requests initially returned busy and the harness retried them.
+All 35 upload progress gaps above 400 ms within the scheduler sample
+overlapped a Finder complement request. No retransmissions appeared on
+the sampled connection. This correlation warrants a separate scheduling
+test. It does not explain the earlier sustained slowdown.
+
+## Drag observer process lifetime (2026-12-30)
+
+**Emulator verified for repeated launches.** Two short-lived PowerPC
+applications made 43 launches in a private Mac OS 9 clone. The old observer
+missed 24 of 29 armed registrations and attributed 21 samples to the wrong
+application. The revised run had 43 distinct process serial numbers across
+two A5 addresses, 29 distinct armed registration generations, correct names
+on every launch and zero contexts remaining. The final account across all
+applications was 34 installations, five successful removals and 29 confirmed
+process exits. No drag callback fired during this experiment. The Wallstreet
+exceptions remain unexplained.
+
+The registration belongs to a process serial number. The resident reads
+the current process only in the drag observer's event-loop pass. The PPC
+application checks for exited processes at task time and reports the
+generation whose owner disappeared. A late acknowledgement cannot remove
+a new registration. Removal errors keep the slot occupied and count as
+failures. Install the matching application and extension together for exit
+reconciliation. An older application cannot issue acknowledgements.
+
+### Pending actions and live drag callbacks (2026-12-30)
+
+A second private Mac OS 9 run used two Toolbox applications, each with a
+window, real Drag Manager TEXT item, scripted input UPP and receive handler.
+All 43 calls to `TrackDrag` returned noErr with one receive apiece. The 29
+armed launches recorded 32,704 tracking messages, one enter and leave per
+drag, matching A5 and live DragRef, and no reentries. The 14 disarmed
+launches recorded none. All 34 installations were accounted for by five
+removals and 29 confirmed exits.
+
+The PowerPC probes also passed a private pending request between launches,
+running the shared guard against each new process. Forty reused the same A5
+and refused the previous PSN before expiry. Two changed A5 and skipped the
+request. All 43 current identities passed. This isolated replay did not
+replace the live writer or force a process exit inside a resident dispatch.
+
+Live NOW actions moved a test window from (80, 90) to (165, 160) and closed
+it through the probe's event loop. The window bounds and process exit were
+verified separately. Immediate settlement reported
+`dispatched-but-unconfirmed` for both. Follow up on settlement timing.
+
+An earlier fixture without Toolbox initialization recorded no tracking
+callbacks and the guest stopped answering after a window probe. It required
+a forced shutdown. The corrected fixture also added a receive handler and
+longer input. That run cannot isolate the cause of the hang. The original
+Wallstreet faults, deferred mouse-up after a real target exit, and hardware
+interrupt behavior remain unverified.
+
+### Stale anchors and graphics restoration (2026-12-30)
+
+A private Mac OS 9 guest with resident fingerprint `35dc186d3099` ran six
+graphics capture cycles. The test application read the live pointers on
+its own window and offscreen GWorld and the extension's committed table.
+It also ran the production anchor matcher on the table before pumping.
+
+- The same executable restarted with identical A5 and window addresses.
+  The old serial was still in the slot. The matcher returned mismatch
+  and no window list. After pumping, the slot held the new serial and the
+  matcher returned the correct window. The abandoned capture retired and
+  its saved port disappeared without a restore into the successor.
+- Record mode touched only the window. Diagnostic probe mode hooked the
+  window and GWorld. Stop restored the original null pointers. When the
+  application installed its own grafProcs over both, stop preserved both.
+- Disposing and allocating a GWorld returned the same address. The new
+  allocation got a fresh installation with one offscreen record. The
+  final stop left no hooked ports.
+- The first run exposed a repeat-start defect. Resetting the request
+  generation on stop suppressed the next offscreen census. Preserving the
+  serial across stops produced six distinct generations. Permission still
+  clears first. The first fixture also delayed Finder shutdown and its
+  disposable volume was dirty. The revised fixture exited before shutdown
+  and the final guest unmounted cleanly.
+
+**Still unverified.** V1 through V3 anchor readers lack the V4 owner
+check. Deploy the matching application and extension together. A dead
+process whose A5 is never reused may still consume a saved port slot.
+These checks do not identify the original hardware exception. Semantic
+requests and event traces still select by A5 within their deadlines.
+
+- Continuity keyboard delivery additionally checks the front process serial
+  number. Liveness does not keep a per-application registration table.
+
+## Agent software launch deadline (2026-12-29)
+
+**Hardware verification pending.** On a guest with a large application
+catalog, check that a slow lookup expires before the client disconnects,
+that a fresh lookup can start immediately and that a late page never
+launches an application. Measure a successful full sweep on the same Mac.
+
 ## PowerPC expansion census (2026-12-29)
 
 **Hardware verification pending.** On a Wallstreet, compare every page of

@@ -476,10 +476,14 @@ copy its URL and applicable access recipe there; its default port is 5254.
 There is no companion product to build, install, version or keep running. NOW
 must be running, and a guest must already be paired for every tool except
 host/session health. A cold application catalog sweep on the PowerBook has
-previously taken about four seconds. The host therefore settles an
-unacknowledged launch as `now-launch-outcome-unknown` after 32 seconds, while
-keeping the action gate closed until a late result or disconnect; the local
-action response window is 35 seconds and read-only calls retain two seconds.
+previously taken about four seconds. The host allows 32 seconds total for
+catalog pages, scheduler waits and the launch acknowledgement. The local
+action response window is 35 seconds. If the catalog times out
+(`now-software-list-timeout`) or the command expires in the queue
+(`now-launch-not-sent`), no command was sent and a fresh lookup can start.
+Once sent, an unacknowledged launch returns `now-launch-outcome-unknown`
+and blocks retries until the outstanding command settles or the guest
+disconnects.
 Quit references expire after 30 seconds and the existing process-drive watchdog
 settles after 15 seconds. A quit receipt distinguishes snapshot, revalidation,
 and acknowledgement times and says only `requestSent`; process exit still

@@ -102,7 +102,9 @@ def main() -> None:
                          "stores; source order alone is not machine order")
 
     d_commit = store_index(disarm, "arm_commit")
-    disarm_stores = [store_index(disarm, field) for field in request_fields]
+    # The serial survives a stop. All target fields must still be cleared.
+    disarm_stores = [store_index(disarm, field) for field in request_fields
+                     if field != "arm_generation"]
 
     if not all(d_commit < index for index in disarm_stores):
         raise SystemExit(

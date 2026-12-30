@@ -253,6 +253,38 @@ void now_peek_idle(void)
     (void)now_peek_table();
 }
 
+/* Process enumeration belongs on the application side. A failed query
+   other than procNotFound is inconclusive. The resident owns slot reuse. */
+void now_peek_reconcile_drag(void)
+{
+    static UInt32 last;
+    UInt32 now = TickCount();
+    NowPeekTable *table;
+    volatile NowDragOwners *owners;
+    int i;
+    if (now - last < 15) return;
+    last = now;
+    table = raw_table();
+    if (!table || table->length < offsetof(NowPeekTable, drag_owners) + sizeof(*owners)
+        || table->drag_owners.format != kNowDragOwnersV1
+        || !table->continuity.drag_observe.handler_contexts
+        || !maintain_writer(table, now)) return;
+    owners = &table->drag_owners;
+    for (i = 0; i < kNowPeekDragObsContextCapacity; ++i) {
+        volatile NowDragOwner *slot = &owners->slots[i];
+        NowPeekU32 generation = slot->generation;
+        ProcessSerialNumber psn;
+        ProcessInfoRec info = {0};
+        if (!generation || generation == slot->exited_generation) continue;
+        psn.highLongOfPSN = slot->psn.high;
+        psn.lowLongOfPSN = slot->psn.low;
+        info.processInfoLength = sizeof(info);
+        if (GetProcessInformation(&psn, &info) == procNotFound &&
+            slot->generation == generation)
+            slot->exited_generation = generation;
+    }
+}
+
 const NowPeekTable *now_peek_table(void)
 {
     NowPeekTable *table = raw_table();

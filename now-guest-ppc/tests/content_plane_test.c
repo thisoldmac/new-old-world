@@ -63,6 +63,8 @@ static NowContentRequest good_request(void)
     r.arm_window = 0x00ABCDEFu;
     r.arm_psn_hi = 0;
     r.arm_psn_lo = 42;
+    r.current.high = 0;
+    r.current.low = 42;
     r.arm_generation = 7;
     return r;
 }
@@ -161,6 +163,17 @@ static void test_arm_happy_path(void)
 
     check_eq(now_content_arm_verdict(&r, 0x00123456u, 4999u),
              kNowContentVerdictArmed, "named target inside deadline arms");
+    r.current.high++;
+    check_eq(now_content_arm_verdict(&r, 0x00123456u, 1u),
+             kNowContentVerdictOtherContext, "different high PSN refuses recycled A5");
+    r.current.high--;
+    r.current.low++;
+    check_eq(now_content_arm_verdict(&r, 0x00123456u, 1u),
+             kNowContentVerdictOtherContext, "different low PSN refuses recycled A5");
+    r.current.low = r.arm_psn_lo = 0;
+    check_eq(now_content_arm_verdict(&r, 0x00123456u, 1u),
+             kNowContentVerdictOtherContext, "missing identities never authorize a port");
+    r = good_request();
     r.mode = (NowContentU32)kNowContentModeCount;
     check_eq(now_content_arm_verdict(&r, 0x00123456u, 1u),
              kNowContentVerdictArmed, "count mode arms too");

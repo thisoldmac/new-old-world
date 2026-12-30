@@ -125,6 +125,7 @@ NowPeekAnchorVerdict now_peek_anchor_match(const NowPeekTable *table,
                                            unsigned long loc,
                                            unsigned long size,
                                            const unsigned char *want_name,
+                                           NowPeekU32 psn_high, NowPeekU32 psn_low,
                                            NowPeekU32 now_ticks,
                                            NowPeekU32 max_age_ticks,
                                            NowPeekAnchorMatch *out)
@@ -155,6 +156,7 @@ NowPeekAnchorVerdict now_peek_anchor_match(const NowPeekTable *table,
         NowPeekU32 wl;
         NowPeekU32 ml;
         NowPeekU32 sb;
+        NowPeekU32 owner_high, owner_low;
         NowPeekU32 s2;
         unsigned char nm[kNowPeekAnchorNameSize];
 
@@ -165,6 +167,8 @@ NowPeekAnchorVerdict now_peek_anchor_match(const NowPeekTable *table,
            before it writes and sets it after, so an unequal pair means
            the slot changed under us and every field we just read may be
            a mix of two captures. */
+        owner_high = slot->psn_high;
+        owner_low = slot->psn_low;
         a5 = slot->a5;
         wl = slot->window_list;
         ml = slot->menu_list;
@@ -185,6 +189,13 @@ NowPeekAnchorVerdict now_peek_anchor_match(const NowPeekTable *table,
         }
         if (!now_peek_range_in_partition(a5, 4, loc, size)) {
             continue;                 /* not this process's A5 world */
+        }
+        /* A5, stack, name and even the window pointer can all recur. */
+        if (table->anchor_format >= kNowPeekAnchorFormatV4
+            && ((!psn_high && !psn_low) || psn_high != owner_high
+                || psn_low != owner_low)) {
+            ++rejected;
+            continue;
         }
         if (has_stack && !stack_base_in_partition(sb, loc, size)) {
             /* The two roots disagree. Remembered rather than returned

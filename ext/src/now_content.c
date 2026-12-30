@@ -26,13 +26,8 @@
  * THREE THINGS THIS PORT DOES DIFFERENTLY, each because NOW's conventions
  * differ rather than because upstream was wrong:
  *
- *   1. IDENTITY IS A5, NOT A PSN. Upstream keyed ownership on a
- *      ProcessSerialNumber and called the Process Manager from the filter
- *      to age rows out. NOW's resident code reads low memory and nothing
- *      else (the anchor plane's rule, docs/resident-components.md), and
- *      LMGetCurrentA5 is one low-memory read from any context. The arm
- *      request names an A5 world for the same reason. The cost is stated
- *      below where it bites.
+ *   1. The event pump binds A5 to the current process serial number.
+ *      Drawing callbacks never call the Process Manager.
  *   2. ARMING NAMES ITS TARGET. Upstream's command block asked for a mode
  *      and a process; this one refuses a request that names no target
  *      rather than reading it as "all", and refuses one that names a
@@ -48,6 +43,7 @@
 #include <MacMemory.h>
 #include <MacWindows.h>
 #include <OSUtils.h>
+#include <Processes.h>
 #include <QuickDraw.h>
 /* Microseconds(), for the census's own cost. LMGetTicks is 1/60 s and
    the whole question about a heap sweep on a cooperative machine is
@@ -124,9 +120,9 @@ static Boolean content_probe_addr_ok(NowPeekU32 addr, unsigned long size);
    counting only; the runtime gate now matters because the patch, once present,
    cannot safely be removed.
 
-   Bounded and allocation-free by construction - two reads and an
-   increment - because this runs inside whatever process called
-   NewGWorld, at whatever moment it chose to. */
+   A new application can call NewGWorld before its first event pass.
+   Check ownership for the two task-time allocation/disposal selectors.
+   Ordinary drawing and interrupt paths never call the Process Manager. */
 void now_content_qdext_note(long selector)
 {
     gNowContentQDExtDispatchAllowed = 0;
@@ -145,7 +141,16 @@ void now_content_qdext_note(long selector)
     if (!now_content_mode_allows_offscreen(gArmedMode)) {
         return;
     }
-    gNowContentQDExtDispatchAllowed = 1;
+    if ((selector & 0xFFFFL) == 0 || (selector & 0xFFFFL) == 4) {
+        ProcessSerialNumber current;
+        if (GetCurrentProcess(&current) != noErr
+            || current.highLongOfPSN != gBlock->active_psn_hi
+            || current.lowLongOfPSN != gBlock->active_psn_lo) {
+            gBlock->qdext_foreign++;
+            return;
+        }
+        gNowContentQDExtDispatchAllowed = 1;
+    }
     gBlock->qdext_calls++;
     gBlock->qdext_last_selector = (NowPeekU32)selector;
     /* NewGWorld is selector 0 on this dispatch; the high word is the
@@ -170,6 +175,7 @@ static CQDProcs gHooks;
 static struct {
     GrafPtr port;
     CQDProcsPtr prev;
+    NowProcessID owner;
     NowPeekU32 a5;
     NowPeekU32 generation;
     short redraw_requested;
@@ -990,6 +996,8 @@ static void content_install_port(GrafPtr port, NowPeekU32 a5,
     }
     gPorts[gPortCount].port = port;
     gPorts[gPortCount].prev = prev;
+    gPorts[gPortCount].owner.high = gBlock->active_psn_hi;
+    gPorts[gPortCount].owner.low = gBlock->active_psn_lo;
     gPorts[gPortCount].a5 = a5;
     gPorts[gPortCount].generation = generation;
     gPorts[gPortCount].redraw_requested = 0;
@@ -1030,6 +1038,15 @@ void now_content_qdext_born(GrafPtr port)
        in skipped_ports - the same rules the chase obeys, and for the
        same reasons. A GWorld is always a colour port; the check stays
        because the argument came off a stack we did not build. */
+    /* A new allocation at a remembered address replaces the old row.
+       Never use the previous PixMap or procs to initialize this world. */
+    slot = content_slot_for(port, gArmedA5);
+    if (slot >= 0) {
+        if (gPorts[slot].offscreen && gBlock->probe_offscreen_ports)
+            --gBlock->probe_offscreen_ports;
+        content_forget_slot(slot);
+        gBlock->hooked_ports = (NowPeekU32)gPortCount;
+    }
     content_install_port(port, gArmedA5, gBlock->active_generation);
     slot = content_slot_for(port, gArmedA5);
     if (slot < 0) {
@@ -1076,8 +1093,9 @@ void now_content_qdext_died(GrafPtr port)
        DisposeGWorld frees it either way, but leaving our own pointer in
        a block about to be recycled is the kind of tidiness this class
        of code does not get to skip. */
-    if (content_port_is_color(gPorts[slot].port)
-        && ((CGrafPtr)gPorts[slot].port)->grafProcs == &gHooks) {
+    if (gPorts[slot].offscreen && content_port_is_color(port)
+        && gPorts[slot].pixmap == (NowPeekU32)((CGrafPtr)port)->portPixMap
+        && ((CGrafPtr)port)->grafProcs == &gHooks) {
         ((CGrafPtr)gPorts[slot].port)->grafProcs = gPorts[slot].prev;
     }
     if (gPorts[slot].offscreen && gBlock->probe_offscreen_ports > 0) {
@@ -1386,12 +1404,8 @@ static void content_request_redraw(NowPeekU32 a5, NowPeekU32 window,
  * leaks its rows until they are forgotten by value below. A leaked row
  * costs a table slot; a wrong restore costs the machine.
  */
-/* An offscreen row's port is on no WindowList, so its liveness has to be
-   re-earned by shape before every dereference: still a colour port, and
-   its portPixMap still the exact handle that identified it. A disposed
-   GWorld fails one of the two - reading freed heap to CHECK is safe on
-   this machine (the zone stays mapped), writing into it is not, which is
-   why a failed check drops the row without a restore. */
+/* GWorld ports have no WindowList. After owner validation, require the
+   original colour port and PixMap handle before checking hook ownership. */
 static Boolean content_probe_row_valid(short i)
 {
     GrafPtr port = gPorts[i].port;
@@ -1400,11 +1414,7 @@ static Boolean content_probe_row_valid(short i)
        and this function is the choke point both walks reach through — the
        repair pass and content_uninstall_context.
 
-       Callers guard with `gPorts[i].a5 == a5`, which fails open when both
-       are 0, and rows carrying a5 0 are ordinary: the plane spends real
-       time disarmed with ports still hooked, and the probe and window
-       walks install with a local a5. So this function is reached with rows
-       whose port may belong to a process that is gone.
+       The event pass has already excluded unknown and recycled owners.
 
        It is also reached for rows that ARE ours and have moved:
        `LockPixels` relocates the PixMap RECORD, which is the very thing
@@ -1436,6 +1446,26 @@ static void content_probe_forget_row(short i)
         gBlock->probe_offscreen_ports--;
     }
     content_forget_slot(i);
+}
+
+/* An A5 can recur before a disarm or a repair. Evict by value before
+   either walk inspects a saved pointer, even when its bytes still look live. */
+static void content_prune_reused_context(NowPeekU32 a5, NowProcessID psn)
+{
+    short i = 0;
+    while (i < gPortCount) {
+        if (gPorts[i].a5 != a5 || (gPorts[i].owner.high == psn.high
+                                  && gPorts[i].owner.low == psn.low)) {
+            ++i;
+            continue;
+        }
+        if (gPorts[i].offscreen) {
+            gBlock->probe_stale_rows++;
+            content_probe_forget_row(i);
+        } else {
+            content_forget_slot(i);
+        }
+    }
 }
 
 static void content_uninstall_context(NowPeekU32 a5)
@@ -1506,14 +1536,17 @@ static void content_repair(NowPeekU32 a5, NowPeekU32 window,
         if (gPorts[i].a5 == a5 && gPorts[i].offscreen) {
             /* Not on any WindowList by construction; its staleness test
                is identity, not membership. */
-            if (!content_probe_row_valid(i)) {
+            if (!content_probe_row_valid(i)
+                || ((CGrafPtr)gPorts[i].port)->grafProcs != &gHooks) {
                 gBlock->probe_stale_rows++;
                 content_probe_forget_row(i);
             } else {
                 i++;
             }
         } else if (gPorts[i].a5 == a5
-                   && !content_port_is_live(gPorts[i].port, head)) {
+                   && (!content_port_is_live(gPorts[i].port, head)
+                       || !content_port_is_color(gPorts[i].port)
+                       || ((CGrafPtr)gPorts[i].port)->grafProcs != &gHooks)) {
             content_forget_slot(i);
         } else {
             i++;
@@ -1880,7 +1913,7 @@ static void content_qdext_install(void)
     gBlock->qdext_installed = (NowPeekU32)old;
 }
 
-void now_content_gne(NowPeekTable *table)
+void now_content_gne(NowPeekTable *table, NowProcessID psn)
 {
     NowContentRequest req;
     NowPeekU32 a5;
@@ -1900,6 +1933,7 @@ void now_content_gne(NowPeekTable *table)
                              == table->writer.owner_epoch)
                          ? table->arm_request
                          : 0;
+    req.current = psn;
     req.arm_commit = gBlock->arm_commit;
     req.arm_a5 = gBlock->arm_a5;
     req.arm_expiry = gBlock->arm_expiry;
@@ -1908,7 +1942,15 @@ void now_content_gne(NowPeekTable *table)
     req.arm_psn_hi = gBlock->arm_psn_hi;
     req.arm_psn_lo = gBlock->arm_psn_lo;
     req.arm_generation = gBlock->arm_generation;
+    if (!a5 || (!psn.high && !psn.low)) return;
+    content_prune_reused_context(a5, psn);
     verdict = now_content_arm_verdict(&req, a5, ticks);
+    if (verdict == kNowContentVerdictOtherContext && req.arm_a5 == a5) {
+        /* The addressed process is gone. Its successor cannot own the lease. */
+        gBlock->arm_commit = 0;
+        gBlock->counters.retires++;
+        verdict = kNowContentVerdictNoTarget;
+    }
 
     switch (verdict) {
     case kNowContentVerdictArmed:

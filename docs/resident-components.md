@@ -275,7 +275,11 @@ gets at least one deliberate boot before "verified" is claimed.
   heartbeat. Exists to run the ladder end to end and to flip
   `peek.h` to "active" for the first time.
 - **P1 — anchors**: per-process `CurrentA5`, `WindowList`, `MenuList`,
-  ticks stamp. First payoff: front-window bounds, cropped captures.
+  stack base, name and tick stamp. V4 commits both words of the current
+  PSN with these roots. A new owner forces publication even when A5 and
+  the window head repeat within the normal sampling interval. The
+  application checks the PSN before returning a root. Earlier formats
+  retain their historical checks and cannot distinguish every relaunch.
 - **P2 — semantic assist**: whatever tree-walking needs beyond
   anchors; may be empty (tbt's Worker built full trees from anchors
   alone).
@@ -284,6 +288,14 @@ gets at least one deliberate boot before "verified" is claimed.
   needs interiors better than pixel fill, **armed per-target and
   per-port within it**, separate failure domain in everything but the
   file.
+
+  *Amended 2026-12-30.* The task-time event pass samples one process
+  serial number for anchors, drag observation and port ownership. On A5
+  reuse P3 drops the previous process's saved port records by value before
+  a repair or restoration can read their pointers. An armed request for
+  the previous process retires. Restoration still requires a live window
+  or matching offscreen PixMap and NOW's own grafProcs. A replacement
+  hook remains the application's property.
 
   *Wired 2026-07-31.* It is in the extension now — `now_content_boot`
   between `anchor_count` and `magic`, so no reader can see a valid table
@@ -368,9 +380,16 @@ gets at least one deliberate boot before "verified" is claimed.
   correlations, joins a fired request to a later scene and an exact
   postcondition, and preserves a timeout when the effect appears later. The
   host may display success only for that application-owned `confirmed` state;
-  a trap firing or command reply is never promoted on its own. PSN remains an
-  echoed correlation field. Resident safety still comes from the canonical
-  writer epoch, target A5, deadline, and operation-specific object guard.
+  a trap firing or command reply is never promoted on its own.
+
+  *Amended 2026-12-30.* P4 checks both words of the current process serial
+  number at dispatch and again before a matching armed trap can fire.
+  This supplements the writer epoch, A5, deadline and object checks. A
+  lookup failure or missing PSN cannot authorize an action. P7 saves the
+  process identity independently when posting a drag press. Only that
+  process can receive its deferred mouse-up, even after P4 disarms.
+  These checks run at task time. The interrupt hook still releases the
+  button independently. The shared layout and wire messages are unchanged.
 
   **Attend the first metal boot, and more so than for P1.** This is the
   first plane that can *write* into another process rather than only

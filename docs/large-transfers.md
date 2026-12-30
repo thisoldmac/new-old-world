@@ -490,3 +490,47 @@ each transfer. That is correct while partials are worthless debris and
 fatal the moment they are the resume data. Resume requires the temp name
 to encode the resume token rather than a tick count, and the sweep to
 spare anything recent enough to still be resumable.
+
+## Measuring intermittent upload slowdown on PowerPC
+
+The host now watches the rate between successive increasing
+`file.progress` counts. Two consecutive intervals longer than 250 ms
+and below 24 KiB/s trigger a hold after the current frame. The host
+waits for the outstanding count to reach zero or seven seconds to
+pass, then requires 250 ms of quiet. The seven-second limit applies to
+the extra hold only. The ordinary receiver window still applies and
+peers that never send progress retain their existing behavior.
+
+On restart the gap between pieces doubles. Each 256 KiB of healthy
+progress reduces the multiplier by half a step until it reaches one.
+These are initial PowerPC tuning choices. The sender's outstanding
+count includes bytes scheduled locally. The kernel send queue is a
+separate measurement. The upload receipt uses only bytes transferred
+after the accepted resume offset when calculating average speed.
+Integrity and the completion count still cover the whole file.
+
+### Reproducing the measurement
+
+Use the metal harness port from `tools/lane-ports`. Set
+`NOW_METAL_MACHINE` to the guest IPv4 address, `NOW_METAL_PORT` to that
+port, and `NOW_FLOW_BUILD` to the complete expected guest build. Set
+`NOW_FLOW_FILE` to an absolute path to a disposable 4 MiB payload and
+`NOW_FLOW_FOLDER` to an existing test directory relative to the guest
+share. Use a dedicated directory with no prior partial transfers.
+Disconnect the guest from other hosts before starting the test.
+
+Run `scripts/sample-transfer-queue 300` in a separate terminal with
+the same machine and port. Keep the output private because it includes
+network addresses. Run the HostTests filter `MetalOutboundFlowTests`
+with `NOW_METAL=1` and `NOW_SEND_TRACE=1`. Connect the guest once the
+listener starts. Use the remote socket port from `NOWBASE` to identify
+the data connection. Compare changes in the retransmission counter,
+send queue, and cumulative guest progress over the same intervals.
+The queue samples can miss brief bursts.
+
+The test interrupts the first transfer, checks its resume rate, and
+compares all six readbacks with the source before moving each test
+file to the guest Trash. For a separate two-round run set
+`NOW_FLOW_DELAY=1`. This pauses the test host twice during the second
+upload and requires a recovery event. This is a scheduling test.
+Do not report it as a reproduction of packet loss.

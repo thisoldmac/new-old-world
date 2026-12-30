@@ -701,10 +701,11 @@ static void test_v2_identity(void)
 {
     NowPeekTable table;
 
+    NowProcessID process = {4, 9};
     /* Positive control first: a no-hijack result is meaningless until the
        legitimate tuple has been proved capable of passing the same gate. */
     v2_menu_request(&table);
-    check_long(now_act_v2_begin(&table, kTargetA5, 100), 1,
+    check_long(now_act_v2_begin(&table, kTargetA5, 100, process), 1,
                "the exact correlation and target are accepted");
     check_long((long)table.act_v2.resident_stage,
                kNowPeekActStageAccepted, "resident stage advances");
@@ -720,14 +721,34 @@ static void test_v2_identity(void)
                "the first armed timestamp is retained");
 
     v2_menu_request(&table);
-    check_long(now_act_v2_begin(&table, kOtherA5, 100), 0,
+    check_long(now_act_v2_begin(&table, kOtherA5, 100, process), 0,
                "another A5 cannot claim the request");
     check_long((long)table.act_v2.resident_stage, kNowPeekActStageNone,
                "a wrong target leaves no false evidence");
 
+    NowProcessID others[] = {{5,9}, {4,10}, {0,0}};
+    for (int i = 0; i < 3; ++i) {
+        v2_menu_request(&table);
+        check_long(now_act_v2_begin(&table, kTargetA5, 100, others[i]), -1,
+                   "reused A5 cannot accept another process or missing PSN");
+        check_long(table.act.error, kNowPeekActErrIdentity, "PSN refusal");
+        v2_menu_request(&table);
+        now_act_v2_begin(&table, kTargetA5, 100, process);
+        check(now_act_patch_matches(&table, process), "original process can fire");
+        check(!now_act_patch_matches(&table, others[i]), "trap rejects PSN change");
+        table.writer.resident_owner_epoch++;
+        check(!now_act_patch_matches(&table, process), "trap rejects replacement writer");
+        table.writer.resident_owner_epoch--;
+        table.act.target_a5 = kOtherA5;
+        check(!now_act_patch_matches(&table, process), "trap rejects replaced A5");
+        table.act.target_a5 = kTargetA5;
+        table.act_v2.request_generation++;
+        check(!now_act_patch_matches(&table, process), "trap rejects new generation");
+    }
+    check(!now_act_same_process(others[2], others[2]), "two missing PSNs never match");
     v2_menu_request(&table);
     table.act_v2.operation_object++;
-    check_long(now_act_v2_begin(&table, kTargetA5, 100), -1,
+    check_long(now_act_v2_begin(&table, kTargetA5, 100, process), -1,
                "a stale operation identity is refused");
     check_long((long)table.act.error, kNowPeekActErrIdentity,
                "the identity refusal names itself");
@@ -736,13 +757,13 @@ static void test_v2_identity(void)
 
     v2_menu_request(&table);
     table.writer.resident_owner_epoch = 8;
-    check_long(now_act_v2_begin(&table, kTargetA5, 100), -1,
+    check_long(now_act_v2_begin(&table, kTargetA5, 100, process), -1,
                "a replacement writer refuses the old request");
     check_long((long)table.act.error, kNowPeekActErrSessionChanged,
                "session replacement is not rounded to stale target");
 
     v2_menu_request(&table);
-    check_long(now_act_v2_begin(&table, kTargetA5, 501), -1,
+    check_long(now_act_v2_begin(&table, kTargetA5, 501, process), -1,
                "an expired request cannot arm");
     check_long((long)table.act_v2.resident_stage, kNowPeekActStageExpired,
                "expiry is durable resident evidence");

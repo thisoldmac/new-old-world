@@ -10,9 +10,8 @@
  * / MenuList / CurStackBase / CurApName into the shared table while
  * that process's context is current - the only place its per-process
  * Toolbox state is visible (finding observe-process-local-ui). It
- * reads low memory ONLY: no
- * Process Manager call, no allocation, nothing that moves memory. The
- * app correlates A5 to PSN and follows the pointers; foreign-MEMORY
+ * shares the event pump's current PSN with drag and graphics ownership.
+ * The application follows the pointers. Foreign memory
  * reads never happen here (docs/resident-components.md).
  *
  * The table layout is the shared contract compiled by all three sides
@@ -33,6 +32,7 @@
 #include <LowMem.h>
 #include <MacMemory.h>
 #include <OSUtils.h>
+#include <Processes.h>
 #include <Resources.h>
 #include <Retro68Runtime.h>
 #include <Traps.h>
@@ -84,7 +84,7 @@ extern void now_ext_continuity_observe_event(EventRecord *event,
    reason every plane above is: the core knows one entry point and
    nothing about how a drag is watched. */
 extern void now_ext_dragobs_gne(NowPeekTable *table,
-                                NowPeekU32 request);
+                                NowPeekU32 request, NowProcessID psn);
 
 /* The content plane (now_content.c), P3. Two entry points rather than
    P4's one, and the split is the plane's own: boot allocates and
@@ -94,7 +94,7 @@ extern void now_ext_dragobs_gne(NowPeekTable *table,
    and never to each other. */
 extern int now_content_boot(NowPeekTable *table);
 extern void now_content_rollback(NowPeekTable *table);
-extern void now_content_gne(NowPeekTable *table);
+extern void now_content_gne(NowPeekTable *table, NowProcessID psn);
 /* P6: the liveness channel's Time Manager task (now_liveness.c), and the
    transport reachability probe. Two entry points for the same reason P3
    has two: one may only happen at INIT time, and the other may only
@@ -213,7 +213,7 @@ static void capture_cur_ap_name(unsigned char *dst)
    double-samples the stamp can tell a torn cross-update read from a
    stable one (peek_table.h documents the discipline). A5-aligned
    32-bit stores are atomic on the 68020+/PPC this ships to. */
-static void capture_anchor(NowPeekU32 ticks)
+static void capture_anchor(NowPeekU32 ticks, NowProcessID psn)
 {
     NowPeekU32 a5 = (NowPeekU32)LMGetCurrentA5();
     NowPeekU32 window_list;
@@ -237,6 +237,9 @@ static void capture_anchor(NowPeekU32 ticks)
     decision = now_ext_anchor_decide(ticks, slot->stamp_ticks,
                                      a5, window_list,
                                      slot->a5, slot->window_list);
+    /* A relaunch can reuse both addresses inside one cadence interval. */
+    if (slot->psn_high != psn.high || slot->psn_low != psn.low)
+        decision = kNowExtAnchorChanged;
     if (decision == kNowExtAnchorSkip) {
         return;
     }
@@ -260,8 +263,8 @@ static void capture_anchor(NowPeekU32 ticks)
        one captured value that is not an address, which is exactly why it
        can refute a slot that both addresses accept. */
     capture_cur_ap_name(slot->cur_ap_name);
-    slot->psn_high = 0;               /* the extension never fills PSN; */
-    slot->psn_low = 0;                /* the app correlates A5 to PSN */
+    slot->psn_high = psn.high;
+    slot->psn_low = psn.low;
     slot->stamp_ticks = ticks;                     /* commit last */
     gNowExtTable->anchor_full_publishes++;
     if (decision == kNowExtAnchorChanged) {
@@ -284,6 +287,8 @@ void now_ext_gne_apply(EventRecord *event)
     NowPeekTable *table = gNowExtTable;
     NowPeekU32 ticks;
     NowPeekU32 request;
+    ProcessSerialNumber current;
+    NowProcessID psn = {0, 0};
 
     if (table == NULL) {
         return;
@@ -323,9 +328,14 @@ void now_ext_gne_apply(EventRecord *event)
         table->writer.resident_owner_epoch = 0;
         request = 0;
     }
+    /* Resolve once per task-time pass, including background applications. */
+    if (GetCurrentProcess(&current) == noErr) {
+        psn.high = current.highLongOfPSN;
+        psn.low = current.lowLongOfPSN;
+    }
     if (request & kNowPeekTableCapAnchors) {
         table->anchor_event_passes++;
-        capture_anchor(ticks);
+        if (psn.high || psn.low) capture_anchor(ticks, psn);
         table->arm_active |= kNowPeekTableCapAnchors;
     } else if (table->arm_active & kNowPeekTableCapAnchors) {
         table->arm_active &= ~(NowPeekU32)kNowPeekTableCapAnchors;
@@ -389,8 +399,8 @@ void now_ext_gne_apply(EventRecord *event)
        address, for the reason the act plane records - an install that
        happens once lands in NOW's context and no foreign application
        ever calls it. */
-    now_ext_dragobs_gne(table, request);
-    now_content_gne(table);
+    now_ext_dragobs_gne(table, request, psn);
+    now_content_gne(table, psn);
     /* P5. Its own arm verdict, like P3's, because it also names an A5
        world. Disarmed it is a load, a null check and a return. */
     now_event_pass(table, ticks, (NowPeekU32)LMGetCurrentA5(),
@@ -427,6 +437,7 @@ static NowPeekTable *install_make_table(void *opaque)
     if (table == NULL) return NULL;
     table->ext_major = kNowPeekExtMajor;
     table->ext_minor = kNowPeekExtMinor;
+    table->drag_owners.format = kNowDragOwnersV1;
     /* The anchor region is real, backed memory now (P1), so length
        covers the whole table; the app still trusts an individual slot
        only when the plane is armed and the slot's stamp is fresh. */
@@ -449,7 +460,7 @@ static NowPeekTable *install_make_table(void *opaque)
     table->rest_format = kNowPeekRestFormatV1;
     table->rest_state = 0;
     table->gne_passes = 0;
-    table->anchor_format = kNowPeekAnchorFormatV3;
+    table->anchor_format = kNowPeekAnchorFormatV4;
     table->anchor_count = 0;
     table->act_format = kNowPeekActFormatV2;
     table->act_text_max = (NowPeekU16)kNowPeekActTextMax;

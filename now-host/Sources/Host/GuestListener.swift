@@ -1171,23 +1171,36 @@ final class GuestListener: ObservableObject {
     /// Scheduled command entry for product work that is not already inside
     /// an admitted slice. Act dispatch uses the direct method above because
     /// NOWMirrorSource has already admitted that exact gesture.
+    @discardableResult
     func runScheduledCommand(
         _ name: String, typed args: [String: CommandArg]?,
         line: String? = nil,
         purpose: GuestWorkPurpose, workClass: GuestWorkClass,
         coalescingKey: String? = nil,
         watchdogSeconds: TimeInterval? = nil,
+        admitBefore: ContinuousClock.Instant? = nil,
         completion: @escaping (CommandResult) -> Void
-    ) {
-        workScheduler.submitCallback(
+    ) -> GuestWorkToken {
+        let expired = CommandResult(id: 0, ok: false, error: .init(
+            code: "expired", message: "Command expired before dispatch"))
+        return workScheduler.submitCallback(
             purpose, as: workClass, coalescingKey: coalescingKey,
             onCancel: {
+                if let admitBefore, .now >= admitBefore {
+                    completion(expired)
+                    return
+                }
                 completion(.init(
                     id: 0, ok: false,
                     error: .init(code: "session-changed",
                                  message: "The Mac changed before the command was sent")))
             }) { [weak self] _, finish in
                 guard let self else { finish(); return }
+                if let admitBefore, .now >= admitBefore {
+                    completion(expired)
+                    finish()
+                    return
+                }
                 self.runCommand(name, typed: args, line: line,
                                 watchdogSeconds: watchdogSeconds) { result in
                     completion(result)
@@ -1941,32 +1954,56 @@ final class GuestListener: ObservableObject {
     /// inventory — for "apps" that is a whole-volume sweep, ~4 s on the
     /// real machine, so the watchdog here is generous.
     func listSoftware(domain: String, cursor: Int? = nil,
+                      deadline: ContinuousClock.Instant? = nil,
                       completion: @escaping (Result<SoftwareListing,
                                                     FileFailure>) -> Void) {
-        workScheduler.submitCallback(
+        var requestID: Int?
+        var timer: Task<Void, Never>?
+        let token = workScheduler.submitCallback(
             .software, as: .bulk,
             onCancel: {
+                timer?.cancel()
                 completion(.failure(.init(
                     code: "session-changed",
                     message: "The Mac changed before the software page was sent")))
             }) { [weak self] _, finish in
                 guard let self else { finish(); return }
-                self.listSoftwareAdmitted(domain: domain, cursor: cursor) {
+                if let deadline, .now >= deadline {
+                    completion(.failure(.init(code: "timeout", message: "Catalog deadline expired")))
+                    finish()
+                    return
+                }
+                requestID = self.listSoftwareAdmitted(domain: domain, cursor: cursor) {
                     result in
+                    timer?.cancel()
                     completion(result)
                     finish()
                 }
             }
+        guard let deadline else { return }
+        // The normal inactivity watchdog can be renewed by unrelated traffic.
+        // A launch deadline covers both scheduler wait and the admitted read.
+        timer = Task { @MainActor [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            catch { return }
+            guard let self else { return }
+            if self.workScheduler.cancelQueued(token) { return }
+            guard let id = requestID,
+                  let waiting = self.pendingSoftwareListings.removeValue(forKey: id)
+            else { return }
+            self.clearWatchdog(id)
+            waiting(.failure(.init(code: "timeout", message: "Catalog deadline expired")))
+        }
     }
 
     private func listSoftwareAdmitted(
         domain: String, cursor: Int?,
         completion: @escaping (Result<SoftwareListing, FileFailure>) -> Void
-    ) {
+    ) -> Int? {
         guard let session, case .connected = state else {
             completion(.failure(.init(code: "disconnected",
                                       message: "No \(MachineNaming.commonNoun) is connected")))
-            return
+            return nil
         }
         let id = nextCommandId
         nextCommandId += 1
@@ -1977,6 +2014,7 @@ final class GuestListener: ObservableObject {
                 .failure(.init(code: "timeout", message: reason)))
         }
         session.sendSoftwareList(id: id, domain: domain, cursor: cursor)
+        return id
     }
 
     /// The two drive verbs, one host->guest arrow: bring a process to the
@@ -3864,8 +3902,9 @@ final class GuestListener: ObservableObject {
                         receiverConfirmedBytes: received,
                         acceptedOffset: self.putAccepted?.have ?? 0,
                         elapsedMs: Int((elapsed * 1_000).rounded()),
-                        averageBytesPerSecond: elapsed > 0
-                            ? Int(Double(received) / elapsed) : received,
+                        averageBytesPerSecond: OutboundFlow.rate(
+                            received: received, offset: self.putAccepted?.have ?? 0,
+                            seconds: elapsed),
                         progressEvidence: self.putGuestReports
                             ? "guest-progress" : "file-done-only",
                         maximumProgressGapMs:

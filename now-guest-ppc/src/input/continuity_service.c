@@ -759,6 +759,23 @@ void now_continuity_drag_observe_idle(void)
             || table->continuity_format
                 != (NowPeekU32)NOW_CONTINUITY_FORMAT_CURRENT)
         return;
+    now_peek_reconcile_drag();
+    if (table->length >= offsetof(NowPeekTable, drag_owners) + sizeof(NowDragOwners)
+            && table->drag_owners.format == kNowDragOwnersV1) {
+        static NowPeekU32 exits, failures, identities;
+        const NowDragOwners *owners = &table->drag_owners;
+        if (owners->exits != exits || owners->remove_failures != failures ||
+                owners->identity_failures != identities) {
+            exits = owners->exits;
+            failures = owners->remove_failures;
+            identities = owners->identity_failures;
+            now_log(kLogInfo, "mirror",
+                    "drag exits=%lu removal failures=%lu last=%ld identity failures=%lu ctx=%lu",
+                    (unsigned long)exits, (unsigned long)failures,
+                    (long)owners->last_remove_error, (unsigned long)identities,
+                    (unsigned long)table->continuity.drag_observe.handler_contexts);
+        }
+    }
     drain_drag_observe(&table->continuity);
 }
 

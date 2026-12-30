@@ -89,11 +89,13 @@ static int in_readable(const ReadableZones *z, unsigned long addr,
    the age beside it. Stale is therefore unreachable from here by
    construction, and the caller sees Ok with an old stamp. */
 static NowPeekReadStatus anchor_status(const NowPeekTable *table,
+                                       const ProcessSerialNumber *psn,
                                        unsigned long loc, unsigned long size,
                                        const unsigned char *name,
                                        NowPeekAnchorMatch *match)
 {
-    switch (now_peek_anchor_match(table, loc, size, name, 0, 0, match)) {
+    switch (now_peek_anchor_match(table, loc, size, name, psn->highLongOfPSN,
+                                  psn->lowLongOfPSN, 0, 0, match)) {
     case kNowPeekAnchorOk:
     case kNowPeekAnchorStale:
         return kNowPeekReadOk;
@@ -150,7 +152,7 @@ static NowPeekReadStatus resolve(const ProcessSerialNumber *psn,
     z->sys_lo = (unsigned long)sys;
     z->sys_hi = (sys != NULL) ? read_be32(z->sys_lo) : 0;
 
-    st = anchor_status(table, z->loc, z->size, name, &match);
+    st = anchor_status(table, psn, z->loc, z->size, name, &match);
     if (st != kNowPeekReadOk) {
         return st;                    /* NoAnchor / Ambiguous / Mismatch */
     }

@@ -303,12 +303,11 @@ int main(void)
               == offsetof(NowPeekTable, drag_send_last_seq)
                    + sizeof(NowPeekU32),
           "the wedge counters follow the drag-send sequence");
-    /* U16: the channel's wedge account. Six words, and the LAST of them
-       is the tail. Stated as the size so a seventh added without moving
-       this check cannot go unnoticed. */
     check(offsetof(NowPeekTable, channel_wedge_ticks)
-              + sizeof(NowPeekU32) == sizeof(NowPeekTable),
-          "the wedge gauge is the tail, so shorter means absent");
+              + sizeof(NowPeekU32) == offsetof(NowPeekTable, drag_owners),
+          "drag owners follow the wedge gauge");
+    check(offsetof(NowPeekTable, drag_owners) + sizeof(NowDragOwners)
+              == sizeof(NowPeekTable), "drag owners are the tail");
     /* The op values are the resident's own kInFlight* constants under
        another name, and a reader that mistook a stuck send for a stuck
        open would name the wrong defect. */

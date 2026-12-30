@@ -190,8 +190,25 @@ void now_act_v2_note(NowPeekTable *table, unsigned long stage,
     v2->resident_generation++;
 }
 
+int now_act_same_process(NowProcessID owner, NowProcessID current)
+{
+    return (owner.high || owner.low) && owner.high == current.high
+        && owner.low == current.low;
+}
+
+int now_act_patch_matches(const NowPeekTable *table, NowProcessID current)
+{
+    const NowPeekActV2Cell *v2 = &table->act_v2;
+    NowProcessID owner = {v2->resident_target_psn_high, v2->resident_target_psn_low};
+    return v2->resident_request_generation != 0
+        && v2->resident_request_generation == v2->request_generation
+        && v2->resident_writer_epoch == table->writer.resident_owner_epoch
+        && v2->resident_target_a5 == table->act.target_a5
+        && now_act_same_process(owner, current);
+}
+
 int now_act_v2_begin(NowPeekTable *table, unsigned long current_a5,
-                     unsigned long ticks)
+                     unsigned long ticks, NowProcessID current)
 {
     NowPeekActCell *cell;
     NowPeekActV2Cell *v2;
@@ -211,7 +228,8 @@ int now_act_v2_begin(NowPeekTable *table, unsigned long current_a5,
         now_act_v2_note(table, kNowPeekActStageExpired, ticks);
         return -1;
     }
-    if (!v2_identity_matches(table)) {
+    NowProcessID owner = {v2->target_psn_high, v2->target_psn_low};
+    if (!now_act_same_process(owner, current) || !v2_identity_matches(table)) {
         cell->error = (v2->writer_epoch != table->writer.resident_owner_epoch)
                     ? kNowPeekActErrSessionChanged : kNowPeekActErrIdentity;
         now_act_v2_note(table, kNowPeekActStageRefused, ticks);

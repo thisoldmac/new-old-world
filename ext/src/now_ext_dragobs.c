@@ -52,6 +52,8 @@
  */
 #include <MacTypes.h>
 #include <Drag.h>
+#include <Processes.h>
+#include "now_drag_owners.h"
 #include <MixedMode.h>
 #include <Events.h>
 #include <Files.h>
@@ -248,11 +250,8 @@ static void dragobs_install(NowPeekDragObserve *block)
    leaked patch, because the Drag Manager will go on calling into a
    plane that has been told to stand down.
 
-   So the plane keeps the A5 of every context it registered in, and
-   removes the registration when it is next inside that context and the
-   arm is gone. `handler_installs` and `handler_removes` are published
-   so the pairing is a number a reader can check rather than a claim
-   this comment makes. */
+   A5 can be reused immediately. The process serial number owns the
+   registration. A confirmed exit retires only that generation. */
 
 /* The handler. Runs in the DRAGGING APPLICATION's context, called by the
    Drag Manager through Mixed Mode, at task time. Deliberately small: it
@@ -265,11 +264,7 @@ static pascal OSErr now_dragobs_tracking(DragTrackingMessage message,
 
 static RoutineDescriptor gTrackDesc;
 static Boolean gTrackDescReady;
-/* The A5 worlds currently holding one of our registrations. This is what
-   un-registration is driven from: a registration we have forgotten is
-   one we can never remove. */
-static NowPeekU32 gTrackContexts[kNowPeekDragObsContextCapacity];
-static int gTrackContextCount;
+static NowPeekU32 gNextPump;
 
 static DragTrackingHandlerUPP track_upp(void)
 {
@@ -285,23 +280,6 @@ static DragTrackingHandlerUPP track_upp(void)
     return (DragTrackingHandlerUPP)&gTrackDesc;
 }
 
-static int track_context_index(NowPeekU32 a5)
-{
-    int i;
-
-    for (i = 0; i < gTrackContextCount; ++i) {
-        if (gTrackContexts[i] == a5)
-            return i;
-    }
-    return -1;
-}
-
-/* Register in THIS context if we have not already. `theWindow` is NULL,
-   which the Drag Manager reads as "every window this application owns" -
-   the Finder's icons live on the desktop window and in folder windows
-   and we have no business enumerating either. */
-/* V16. One attempt, named, with its outcome. See the contract for why
-   this is a row per ATTEMPT rather than a counter of successes. */
 static void track_note(NowPeekDragObserve *block, NowPeekU32 a5, NowPeekI32 err)
 {
     if (block->reg_count < (NowPeekU32)kNowPeekDragObsRegCapacity) {
@@ -337,60 +315,40 @@ static void track_note(NowPeekDragObserve *block, NowPeekU32 a5, NowPeekI32 err)
 /* V17. Count this pass against whatever application is pumping, BEFORE
    any gate. See the contract: the attempt rows cannot tell "never pumped"
    from "pumped while the predicate was false", and this can. */
-static void pump_note(NowPeekDragObserve *block, NowPeekU32 a5, int armed)
+static void pump_note(NowPeekDragObserve *block, NowDragOwners *owners,
+                      NowDragPSN psn, NowPeekU32 a5, int armed)
 {
     NowPeekU32 i;
-    NowPeekDragObsPump *row = (NowPeekDragObsPump *)0;
-
-    for (i = 0; i < block->pump_count
-                && i < (NowPeekU32)kNowPeekDragObsPumpCapacity; ++i) {
-        if (block->pumps[i].a5 == a5) {
-            row = &block->pumps[i];
-            break;
-        }
+    NowPeekDragObsPump *row;
+    for (i = 0; i < block->pump_count; ++i)
+        if (block->pumps[i].a5 == a5) break;
+    if (i == block->pump_count) {
+        if (i < kNowPeekDragObsPumpCapacity) block->pump_count++;
+        else i = gNextPump++ % kNowPeekDragObsPumpCapacity;
     }
-    if (row == (NowPeekDragObsPump *)0) {
-        if (block->pump_count >= (NowPeekU32)kNowPeekDragObsPumpCapacity) {
-            block->pump_count++;      /* uncapped, so overflow is visible */
-            return;
-        }
-        row = &block->pumps[block->pump_count];
-        {
-            /* Through a volatile: low memory is the SYSTEM's storage, not
-               an array the compiler declared. */
-            volatile unsigned long opaque = (unsigned long)LMGetCurApName();
-            const unsigned char *src = (const unsigned char *)opaque;
-            short len = 0;
-            short j;
-
-            row->a5 = a5;
-            row->passes = 0;
-            row->armed_passes = 0;
-            for (j = 0; j < 32; ++j)
-                row->name[j] = 0;
-            if (src != NULL) {
-                len = (short)src[0];
-                if (len > 30)
-                    len = 30;
-                for (j = 0; j <= len; ++j)
-                    row->name[j] = src[j];
-                row->name[0] = (unsigned char)len;
-            }
-        }
-        block->pump_count++;
+    row = &block->pumps[i];
+    if (row->a5 != a5 || !drag_same_process(owners->pumps[i], psn)) {
+        owners->pumps[i] = psn;
+        volatile unsigned long opaque = (unsigned long)LMGetCurApName();
+        const unsigned char *src = (const unsigned char *)opaque;
+        int len = src ? src[0] : 0;
+        int j;
+        if (len > 30) len = 30;
+        row->a5 = a5;
+        row->passes = row->armed_passes = 0;
+        row->name[0] = (unsigned char)len;
+        for (j = 1; j < 32; ++j) row->name[j] = j <= len ? src[j] : 0;
     }
     row->passes++;
     if (armed)
         row->armed_passes++;
 }
 
-static void track_install(NowPeekDragObserve *block, NowPeekU32 a5)
+static void track_install(NowPeekDragObserve *block, NowDragOwners *owners,
+                          NowDragPSN psn, NowPeekU32 a5, int index)
 {
     OSErr err;
-
-    if (track_context_index(a5) >= 0)
-        return;
-    if (gTrackContextCount >= kNowPeekDragObsContextCapacity) {
+    if (index < 0) {
         block->handler_state = (NowPeekU32)kNowPeekDragObsHandlerNoRoom;
         return;
     }
@@ -407,28 +365,9 @@ static void track_install(NowPeekDragObserve *block, NowPeekU32 a5)
         block->handler_err = (NowPeekI32)err;
         return;
     }
-    gTrackContexts[gTrackContextCount++] = a5;
-    block->handler_installs++;
-    block->handler_contexts = (NowPeekU32)gTrackContextCount;
-    block->handler_state = (NowPeekU32)kNowPeekDragObsHandlerInstalled;
-}
-
-/* Give it back, and only from the context that took it. */
-static void track_remove(NowPeekDragObserve *block, NowPeekU32 a5)
-{
-    int index = track_context_index(a5);
-    int i;
-
-    if (index < 0)
-        return;
-    gInside = 1;
-    (void)RemoveTrackingHandler(track_upp(), NULL);
-    gInside = 0;
-    for (i = index; i + 1 < gTrackContextCount; ++i)
-        gTrackContexts[i] = gTrackContexts[i + 1];
-    gTrackContextCount--;
-    block->handler_removes++;
-    block->handler_contexts = (NowPeekU32)gTrackContextCount;
+    drag_registered(owners, index, psn, a5, block);
+    block->handler_state = kNowPeekDragObsHandlerInstalled;
+    block->handler_err = noErr;
 }
 
 static void track_row(NowPeekDragObserve *block, NowPeekU32 message,
@@ -639,35 +578,39 @@ static void dragobs_selftest(NowPeekDragObserve *block)
  * The charter property is unchanged either way: a machine that never
  * opens the mirror and never sends an act arms neither, and its trap
  * table is untouched. */
-void now_ext_dragobs_gne(NowPeekTable *table, NowPeekU32 request)
+void now_ext_dragobs_gne(NowPeekTable *table, NowPeekU32 request, NowProcessID psn)
 {
     NowPeekContinuityCell *cell = dragobs_cell(table);
-    int continuity_armed;
+    NowDragOwners *owners;
+    NowPeekDragObserve *obs;
+    NowPeekU32 a5;
+    int armed, index, available;
 
-    if (cell == NULL)
+    if (!cell || gInside || table->length < sizeof(*table))
         return;
-    continuity_armed = cell->enabled
-        && (cell->state == (NowPeekU32)kNowPeekContinuityStateArmed
-            || cell->state == (NowPeekU32)kNowPeekContinuityStateActive);
-    /* V17, and it is BEFORE the gate on purpose - that is the whole
-       instrument. Counted for every application that reaches here,
-       whether or not anything is armed. */
-    pump_note(&cell->drag_observe, (NowPeekU32)LMGetCurrentA5(),
-              continuity_armed
-                  || (request & (NowPeekU32)kNowPeekTableCapAct) != 0);
-    if (!continuity_armed
-            && !(request & (NowPeekU32)kNowPeekTableCapAct)) {
-        /* THE DISARM HALF, and it is the reason this function does not
-           simply return when it has nothing to do. A registration is
-           per-application, so it can only be given back from the
-           application that took it - and this pass is the only time we
-           are ever inside that application again. A handler left behind
-           after the arm ends is worse than a leaked trap patch: the Drag
-           Manager would go on calling into a plane that has been told to
-           stand down. */
-        if (gTrackContextCount != 0)
-            track_remove(&cell->drag_observe,
-                         (NowPeekU32)LMGetCurrentA5());
+    owners = &table->drag_owners;
+    obs = &cell->drag_observe;
+    /* This is the task-time event pump, never the interrupt hook or the
+       drag callback. A background process can pump while another is front. */
+    if (!psn.high && !psn.low) {
+        owners->identity_failures++;
+        return;
+    }
+    a5 = (NowPeekU32)LMGetCurrentA5();
+    armed = (request & kNowPeekTableCapAct) ||
+        (cell->enabled && (cell->state == kNowPeekContinuityStateArmed ||
+                           cell->state == kNowPeekContinuityStateActive));
+    pump_note(obs, owners, psn, a5, armed);
+    if (!armed && !obs->handler_contexts) return;
+    index = drag_owner(owners, psn, obs, &available);
+    if (!armed) {
+        if (index >= 0) {
+            OSErr err;
+            gInside = 1;
+            err = RemoveTrackingHandler(track_upp(), NULL);
+            gInside = 0;
+            drag_removed(owners, index, obs, err);
+        }
         return;
     }
     gTable = table;
@@ -675,7 +618,7 @@ void now_ext_dragobs_gne(NowPeekTable *table, NowPeekU32 request)
     dragobs_selftest(&cell->drag_observe);
     /* The registration route, in whatever application is pumping. The
        Finder registers itself the first time it pumps while armed. */
-    track_install(&cell->drag_observe, (NowPeekU32)LMGetCurrentA5());
+    if (index < 0) track_install(obs, owners, psn, a5, available);
 }
 
 /* ---- reading a drag ---------------------------------------------------

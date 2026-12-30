@@ -191,6 +191,19 @@ final class GuestWorkScheduler {
         return token
     }
 
+    /// An expired request must not start when the current owner releases
+    /// the lane. Only the transport can settle an already admitted request.
+    @discardableResult
+    func cancelQueued(_ token: GuestWorkToken) -> Bool {
+        guard let index = queue.firstIndex(where: { $0.token == token }) else {
+            return false
+        }
+        let entry = queue.remove(at: index)
+        entry.cancel?()
+        didChange?()
+        return true
+    }
+
     /// Ends queued work at a session boundary. The active closure may be in a
     /// non-cancellable callback; generation identity prevents its late return
     /// from admitting work or changing the replacement session.

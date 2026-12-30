@@ -516,6 +516,41 @@ final class FileWireTests: XCTestCase {
         }
     }
 
+    func testRepeatedSlowProgressDrainsAndRestartsOnTheSameWire() async throws {
+        let guest = try await connectedGuest()
+        let frame = Session.outboundFrameBytes
+        let bytes = Data(repeating: 87, count: frame * 12)
+        listener.putFile(name: "Drain", into: "", container: "data",
+                         bytes: bytes) { _ in }
+        var offerID: Int?
+        try await waitUntil("offer") {
+            for case .fileOffer(let offer) in guest.received { offerID = offer.id }
+            return offerID != nil
+        }
+        let id = try XCTUnwrap(offerID)
+        try guest.send(.fileAccept(FileAccept(id: id)))
+        try await waitUntil("first frame") { guest.bulkReceived.count >= frame }
+        try guest.send(.fileProgress(FileProgress(id: id, received: frame)))
+        for count in 2...3 {
+            try await waitUntil("window filled") {
+                guest.bulkReceived.count >= frame * (count - 1) + Session.outboundWindowBytes
+            }
+            try await Task.sleep(nanoseconds: 500_000_000)
+            try guest.send(.fileProgress(FileProgress(id: id, received: count * frame)))
+        }
+        let held = guest.bulkReceived.count
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(guest.bulkReceived.count, held, "a slow ACK must not refill the queue")
+        try guest.send(.fileProgress(FileProgress(id: id, received: held)))
+        try await waitUntil("restart after drain") { guest.bulkReceived.count > held }
+        XCTAssertTrue(self.listener.log.contains { $0.text.contains("after drain") })
+        for expected in stride(from: held + frame, through: bytes.count, by: frame) {
+            try await waitUntil("next frame") { guest.bulkReceived.count >= expected }
+            try guest.send(.fileProgress(FileProgress(id: id, received: expected)))
+        }
+        XCTAssertEqual(guest.bulkReceived, bytes)
+    }
+
     func testProgressFollowsTheGuestNotOurOwnSendCounter() async throws {
         // The defect this replaces: progress came from the local send
         // completing, which only means macOS accepted the bytes. Over a

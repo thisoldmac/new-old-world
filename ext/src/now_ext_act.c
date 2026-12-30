@@ -59,6 +59,7 @@
 #include <MacMemory.h>
 #include <MacWindows.h>
 #include <Menus.h>
+#include <Processes.h>
 #include <Quickdraw.h>
 #include <TextEdit.h>
 #include <Traps.h>
@@ -789,6 +790,31 @@ static int act_post_drag_mousedown(NowPeekActCell *cell)
     return 1;
 }
 
+/* Task-time only. A failed lookup cannot authorize a request or trap. */
+static NowProcessID act_current_process(void)
+{
+    ProcessSerialNumber psn;
+    NowProcessID current = {0, 0};
+    if (GetCurrentProcess(&psn) == noErr) {
+        current.high = psn.highLongOfPSN;
+        current.low = psn.lowLongOfPSN;
+    }
+    return current;
+}
+
+static NowPeekActCell *act_patch_cell(void)
+{
+    NowPeekActCell *cell = now_act_armed_cell(gNowActTable);
+    if (cell && cell->armed != kNowPeekActArmNone
+        && cell->target_a5 == (NowPeekU32)LMGetCurrentA5()
+        && !now_act_patch_matches(gNowActTable, act_current_process()))
+        return NULL;
+    return cell;
+}
+
+/* The single drag vehicle can outlive both the request and its writer. */
+static NowProcessID gDragOwner;
+
 /* Settle the mouseUp the drag vehicle could not queue.
  *
  * The button itself went up at interrupt time, in now_ext_drag_tick,
@@ -819,6 +845,7 @@ static void act_settle_drag_mouseup(NowPeekTable *table, unsigned long a5)
         return;
     }
     drag->pending_mouseup = 0;
+    if (!now_act_same_process(gDragOwner, act_current_process())) return;
     pt.h = (short)drag->at_h;
     pt.v = (short)drag->at_v;
     if (PPostEvent(mouseUp, 0, &up) == noErr && up != NULL) {
@@ -878,6 +905,7 @@ void now_ext_act_apply(NowPeekTable *table)
     unsigned long   ticks;
     int             verdict;
     int             identity;
+    NowProcessID current;
 
     /* Before the armed-cell gate, and deliberately. A mouseUp owed by a
        drag that has ALREADY ended is not a request: there may be no act
@@ -896,7 +924,10 @@ void now_ext_act_apply(NowPeekTable *table)
 
     a5 = (unsigned long)LMGetCurrentA5();
     ticks = (unsigned long)LMGetTicks();
-    identity = now_act_v2_begin(table, a5, ticks);
+    if (cell->status != kNowPeekActStatusPending || cell->target_a5 != a5)
+        return;
+    current = act_current_process();
+    identity = now_act_v2_begin(table, a5, ticks, current);
     if (identity == 0) {
         return;
     }
@@ -1010,6 +1041,7 @@ void now_ext_act_apply(NowPeekTable *table)
             now_ext_drag_abandon(table);
             error = kNowPeekActErrPostFailed;
         } else {
+            gDragOwner = current;
             cell->fired = 1;
             now_act_v2_note(table, kNowPeekActStageFired,
                             (unsigned long)LMGetTicks());
@@ -1066,7 +1098,7 @@ short now_act_patch_trackgoaway(void *window, unsigned long point);
 
 long now_act_patch_menuselect(long start_pt)
 {
-    NowPeekActCell *cell = now_act_armed_cell(gNowActTable);
+    NowPeekActCell *cell = act_patch_cell();
     long answer;
 
     answer = now_act_menu_answer(cell, (unsigned long)LMGetCurrentA5(),
@@ -1080,7 +1112,7 @@ long now_act_patch_menuselect(long start_pt)
 
 short now_act_patch_trackcontrol(void *control, void *action_proc)
 {
-    NowPeekActCell  *cell = now_act_armed_cell(gNowActTable);
+    NowPeekActCell  *cell = act_patch_cell();
     unsigned long    call = 0;
     short            part;
 
@@ -1113,7 +1145,7 @@ short now_act_patch_trackcontrol(void *control, void *action_proc)
 
 short now_act_patch_findwindow(unsigned long point, void **out_window)
 {
-    NowPeekActCell *cell = now_act_armed_cell(gNowActTable);
+    NowPeekActCell *cell = act_patch_cell();
     unsigned long   a5 = (unsigned long)LMGetCurrentA5();
     unsigned long   window = 0;
     short           part;
@@ -1134,7 +1166,7 @@ short now_act_patch_findwindow(unsigned long point, void **out_window)
 
 long now_act_patch_growwindow(void *window, unsigned long point)
 {
-    NowPeekActCell *cell = now_act_armed_cell(gNowActTable);
+    NowPeekActCell *cell = act_patch_cell();
     unsigned long   a5 = (unsigned long)LMGetCurrentA5();
 
     (void)point;                        /* the request already names the
@@ -1154,7 +1186,7 @@ long now_act_patch_growwindow(void *window, unsigned long point)
 
 short now_act_patch_trackbox(void *window, long part)
 {
-    NowPeekActCell *cell = now_act_armed_cell(gNowActTable);
+    NowPeekActCell *cell = act_patch_cell();
     unsigned long   a5 = (unsigned long)LMGetCurrentA5();
 
     now_act_trap_hit(cell, 2, a5);
@@ -1172,7 +1204,7 @@ short now_act_patch_trackbox(void *window, long part)
 
 short now_act_patch_trackgoaway(void *window, unsigned long point)
 {
-    NowPeekActCell *cell = now_act_armed_cell(gNowActTable);
+    NowPeekActCell *cell = act_patch_cell();
     unsigned long   a5 = (unsigned long)LMGetCurrentA5();
 
     (void)point;

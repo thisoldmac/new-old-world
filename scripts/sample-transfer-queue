@@ -1,0 +1,24 @@
+#!/bin/sh
+# macOS companion to MetalOutboundFlowTests. Keep only the pinned
+# machine's rows. Use the NOWBASE remote port to exclude liveness.
+set -eu
+: "${NOW_METAL_PORT:?set the metal harness port}"
+: "${NOW_METAL_MACHINE:?set the guest IPv4 address}"
+case "$NOW_METAL_PORT" in *[!0-9]*) exit 64;; esac
+case "$NOW_METAL_MACHINE" in *[!0-9.]*) exit 64;; esac
+seconds=${1:-300}
+case "$seconds" in ''|*[!0-9]*) exit 64;; esac
+end=$(($(date +%s) + seconds))
+while [ "$(date +%s)" -lt "$end" ]; do
+    stamp=$(date +%T)
+    netstat -anv -p tcp | awk -v port="$NOW_METAL_PORT" -v addr="$NOW_METAL_MACHINE" -v t="$stamp" '
+        $6=="ESTABLISHED" && $4 ~ ("[.]" port "$") && index($5,addr ".")==1 {
+            print t, "queue", $5, "sendBytes=" $3
+        }'
+    nettop -n -m tcp -L 1 | awk -F, -v key=":$NOW_METAL_PORT<->$NOW_METAL_MACHINE:" '
+        $1=="time" { for (i=1;i<=NF;i++) col[$i]=i }
+        index($2,key) && col["re-tx"] && col["bytes_out"] {
+            print $1, "tcp", $2, "out=" $(col["bytes_out"]), "retransmitted=" $(col["re-tx"])
+        }'
+    sleep 1
+done
