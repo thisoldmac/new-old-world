@@ -3902,8 +3902,9 @@ final class GuestListener: ObservableObject {
                         receiverConfirmedBytes: received,
                         acceptedOffset: self.putAccepted?.have ?? 0,
                         elapsedMs: Int((elapsed * 1_000).rounded()),
-                        averageBytesPerSecond: elapsed > 0
-                            ? Int(Double(received) / elapsed) : received,
+                        averageBytesPerSecond: OutboundFlow.rate(
+                            received: received, offset: self.putAccepted?.have ?? 0,
+                            seconds: elapsed),
                         progressEvidence: self.putGuestReports
                             ? "guest-progress" : "file-done-only",
                         maximumProgressGapMs:

@@ -1073,6 +1073,8 @@ final class Session {
         var acking: Bool = false
         /// True while a frame is being withheld for want of window.
         var parked: Bool = false
+        var waitingForDrain = false
+        var flow = OutboundFlow()
         /// Prevents an ACK callback from scheduling a second file read while
         /// the dedicated staging executor is servicing the current chunk.
         var reading: Bool = false
@@ -1334,8 +1336,16 @@ final class Session {
     /// sender if it was parked.
     private func noteOutboundAck(_ progress: FileProgress) {
         guard var out = outbound, out.id == progress.id else { return }
+        guard progress.received > out.acked, progress.received <= out.sent else { return }
         out.acking = true
-        out.acked = max(out.acked, progress.received)
+        let now = ProcessInfo.processInfo.systemUptime
+        if pacing.bytes > 0 && Self.outboundWindowBytes > 0 {
+            out.flow.progress(bytes: progress.received - out.acked, now: now)
+        }
+        out.acked = progress.received
+        if GuestListener.Pacing.traceEnabled {
+            onLog("send id=\(out.id) t=\(now) sent=\(out.sent) received=\(out.acked) outstanding=\(out.sent - out.acked) drain=\(out.waitingForDrain) pace=\(out.flow.gapMultiplier)", "wire", .info)
+        }
         let wasParked = out.parked
         out.parked = false
         outbound = out
@@ -1424,6 +1434,26 @@ final class Session {
             startDeferredOutboundIfNeeded()
             return
         }
+        // Only a complete frame can be held back. A delayed wake belongs
+        // to this transfer alone, even if cancellation started another one.
+        guard !out.waitingForDrain else { return }
+        let priorRecoveries = out.flow.recoveries
+        if let delay = out.flow.pause(now: ProcessInfo.processInfo.systemUptime,
+                                      outstanding: out.sent - out.acked) {
+            out.waitingForDrain = true
+            outbound = out
+            Task { @MainActor [weak self, transfer = out.transfer, id = out.id] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self, !self.closed, self.outbound?.transfer == transfer,
+                      self.outbound?.id == id else { return }
+                self.outbound?.waitingForDrain = false
+                self.sendNextOutboundChunk()
+            }
+            return
+        }
+        if out.flow.recoveries != priorRecoveries {
+            onLog("Resuming paced transfer \(out.id) after drain at \(out.acked) bytes, \(out.sent - out.acked) outstanding", "wire", .info)
+        }
         // Wait for the receiver to catch up rather than piling bytes into
         // a send buffer it cannot drain. Parking here is what a progress
         // report un-parks; if progress stops altogether the transfer is
@@ -1472,7 +1502,7 @@ final class Session {
             self.outbound = current
             let progress = current.sent
             let total = current.source.byteCount
-            self.sendMetered(frame) { [weak self] error in
+            self.sendMetered(frame, gapScale: current.flow.gapMultiplier) { [weak self] error in
                 guard let self else { return }
                 if let error {
                     // Swallowing this reported a full progress bar for
@@ -1508,7 +1538,7 @@ final class Session {
     /// Ordering is safe: NWConnection delivers queued sends in order, so
     /// the pieces reassemble into the same byte stream the guest would
     /// have seen anyway — it never learns the frame was split.
-    private func sendMetered(_ frame: Data,
+    private func sendMetered(_ frame: Data, gapScale: Double = 1,
                              completion: @escaping @MainActor @Sendable
                                 (NWError?) -> Void) {
         guard pacing.bytes > 0, frame.count > pacing.bytes else {
@@ -1519,7 +1549,7 @@ final class Session {
             return
         }
         bulkFramePartiallySent = true
-        sendPiece(frame, from: frame.startIndex) { [weak self] error in
+        sendPiece(frame, from: frame.startIndex, gap: pacing.gap * gapScale) { [weak self] error in
             guard let self else { completion(error); return }
             // The frame is whole on the wire again, so anything held back
             // can go out — before the next frame starts and closes the
@@ -1529,7 +1559,7 @@ final class Session {
         }
     }
 
-    private func sendPiece(_ frame: Data, from offset: Data.Index,
+    private func sendPiece(_ frame: Data, from offset: Data.Index, gap: Double,
                            completion: @escaping @MainActor @Sendable
                               (NWError?) -> Void) {
         let end = min(offset + pacing.bytes, frame.endIndex)
@@ -1552,8 +1582,8 @@ final class Session {
                 // finish that frame. A control message inserted here would
                 // be consumed as bulk bytes and desynchronise the peer.
                 try? await Task.sleep(
-                    nanoseconds: UInt64(self.pacing.gap * 1_000_000_000))
-                self.sendPiece(frame, from: end, completion: completion)
+                    nanoseconds: UInt64(gap * 1_000_000_000))
+                self.sendPiece(frame, from: end, gap: gap, completion: completion)
             }
         })
     }
