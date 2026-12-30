@@ -91,9 +91,9 @@ Mutate the exact condition the guard claims to detect, prove the mutation built,
 
 <!-- derived-doc v1
 sources: scripts/test-all scripts/test-host scripts/test-native scripts/build-guests scripts/test-docs .github/workflows/ci.yml scripts/docs-source-group tools/docs-gate
-sources-sha1: 9a67f419301533e14b8a6ba3507c1843ad32b04b
+sources-sha1: 969c89d0e22e11001a7667bc9135d24620f97d30
 
-sources-sha1: 9a67f419301533e14b8a6ba3507c1843ad32b04b
+sources-sha1: 969c89d0e22e11001a7667bc9135d24620f97d30
 derive test-stages sha256=f78dc22859b46a2e58f5cfceec0ceaf149bf5b1e89be24a1705af22181842aa5 lines=8
     scripts/docs-source-group build
 rederived: pending
@@ -369,4 +369,5 @@ rederived: 2026-12-26T15:01:08-0500 e4af2f0c sources, sources
 rederived: 2026-12-28T00:33:37-0500 ac902b65 sources, sources
 rederived: 2026-12-29T13:49:16-0500 e4209898 sources, sources
 rederived: 2026-12-29T15:43:46-0500 9a8a95eb sources, sources
+rederived: 2026-12-30T11:05:13-0500 14c9fb68 sources, sources
 -->

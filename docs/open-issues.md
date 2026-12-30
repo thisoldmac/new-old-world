@@ -7,6 +7,43 @@ search:
 
 # Open issues
 
+## Drag observer process lifetime (2026-12-30)
+
+**Emulator verified for repeated launches.** Two short-lived PowerPC
+applications made 43 launches in a private Mac OS 9 clone. The old observer
+missed 24 of 29 armed registrations and attributed 21 samples to the wrong
+application. The revised run had 43 distinct process serial numbers across
+two A5 addresses, 29 distinct armed registration generations, correct names
+on every launch and zero contexts remaining. The final account across all
+applications was 34 installations, five successful removals and 29 confirmed
+process exits. No drag callback fired during this experiment. The Wallstreet
+exceptions remain unexplained.
+
+The registration belongs to a process serial number. The resident reads
+the current process only in the drag observer's event-loop pass. The PPC
+application checks for exited processes at task time and reports the
+generation whose owner disappeared. A late acknowledgement cannot remove
+a new registration. Removal errors keep the slot occupied and count as
+failures. Install the matching application and extension together for exit
+reconciliation. An older application cannot issue acknowledgements.
+
+**Related paths to qualify.** These are code-review findings. None reproduced
+the hardware exception.
+
+- Pending actions deserve the next test. The client supplies a target PSN,
+  but the resident action guard compares A5, request identity and deadline
+  without independently checking the current PSN. Drag mouse-up settlement
+  also uses A5. Test shutdown between submission and dispatch, then launch
+  a successor in the same partition before expiry.
+- Anchor capture indexes by A5. The application checks partition bounds and
+  name, but the AX process reader supplies no age limit. Reopen the same
+  application and verify an old window list cannot survive the new process.
+- Content restoration checks live window membership and hook ownership.
+  Exercise offscreen port reuse separately. Semantic requests and event
+  traces have deadlines but still select a process by A5 within that window.
+- Continuity keyboard delivery additionally checks the front process serial
+  number. Liveness does not keep a per-application registration table.
+
 ## Agent software launch deadline (2026-12-29)
 
 **Hardware verification pending.** On a guest with a large application

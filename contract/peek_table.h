@@ -1559,8 +1559,8 @@ typedef struct {
     NowPeekU32 handler_state;     /* kNowPeekDragObsHandler* */
     NowPeekI32 handler_err;       /* InstallTrackingHandler's OSErr */
     NowPeekU32 handler_installs;  /* registrations the Drag Manager took */
-    NowPeekU32 handler_removes;   /* and gave back, per the pairing rule */
-    NowPeekU32 handler_contexts;  /* distinct A5 worlds currently holding one */
+    NowPeekU32 handler_removes;   /* successful removals, excluding exits */
+    NowPeekU32 handler_contexts;  /* registrations awaiting removal or confirmed exit */
     /* THE RESULT. Every entry into our handler, whatever the message.
        Zero here beside a nonzero `handler_installs` is the registration
        route failing exactly the way the trap route did, and it must be
@@ -1626,7 +1626,7 @@ typedef struct {
        armed. Finder rows with passes > 0 and armed_passes == 0 is the
        predicate; passes == 0 is scheduling, and then the answer is not in
        this plane at all. */
-    NowPeekU32 pump_count;        /* distinct applications seen, uncapped */
+    NowPeekU32 pump_count;        /* occupied pump samples, bounded */
     NowPeekDragObsPump pumps[kNowPeekDragObsPumpCapacity];
 } NowPeekDragObserve;
 
@@ -2251,6 +2251,24 @@ typedef struct {
     NowPeekU32 resident_terminal_ticks;
 } NowPeekActV2Cell;
 
+/* V1 drag ownership. PSN identifies the process, generation identifies
+   one installation. Only the application writes exited_generation, after
+   confirming that exact PSN has gone. The resident owns all other words. */
+enum { kNowDragOwnersV1 = 1 };
+typedef struct {
+    NowPeekU32 high, low;
+} NowDragPSN;
+typedef struct {
+    NowDragPSN psn;
+    NowPeekU32 a5, generation, exited_generation;
+} NowDragOwner;
+typedef struct {
+    NowPeekU32 format, serial, exits, remove_failures, identity_failures;
+    NowPeekI32 last_remove_error;
+    NowDragOwner slots[kNowPeekDragObsContextCapacity];
+    NowDragPSN pumps[kNowPeekDragObsPumpCapacity];
+} NowDragOwners;
+
 typedef struct {
     NowPeekU32 magic;         /* kNowPeekTableMagic */
     NowPeekU16 ext_major;     /* exact match required */
@@ -2525,6 +2543,7 @@ typedef struct {
     NowPeekU32 channel_redials;
     NowPeekU32 channel_wedge_op;
     NowPeekU32 channel_wedge_ticks;
+    NowDragOwners drag_owners;
 } NowPeekTable;
 
 enum {
@@ -2994,8 +3013,12 @@ _Static_assert(offsetof(NowPeekTable, channel_wedge_format)
 _Static_assert(offsetof(NowPeekTable, channel_wedge_ticks)
                    == offsetof(NowPeekTable, channel_wedge_format) + 20,
                "the wedge gauge is the tail of its own block");
-_Static_assert(sizeof(NowPeekTable)
+_Static_assert(offsetof(NowPeekTable, drag_owners)
                    == offsetof(NowPeekTable, channel_wedge_format) + 24,
-               "the wedge counters are the new tail");
+               "drag owners append without moving the wedge counters");
+_Static_assert(sizeof(NowDragOwner) == 20 && sizeof(NowDragOwners) == 248,
+               "drag registration ABI");
+_Static_assert(sizeof(NowPeekTable) == offsetof(NowPeekTable, drag_owners) + 248,
+               "drag owners are the tail");
 
 #endif /* NOW_PEEK_TABLE_H */

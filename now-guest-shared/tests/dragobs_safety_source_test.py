@@ -213,19 +213,35 @@ check("RemoveTrackingHandler(" in OBS_CODE,
       "the plane can register a handler and never give it back")
 arm_pass = body(OBS, "void now_ext_dragobs_gne(NowPeekTable *table,",
                 "/* ---- reading a drag")
-# Stated as the exact guard rather than as mere presence: a call to
-# track_remove behind a condition that is never true reads identical to
-# one that runs, and the ordering check alone let that through.
-check("""        if (gTrackContextCount != 0)
-            track_remove(&cell->drag_observe,
-                         (NowPeekU32)LMGetCurrentA5());
-        return;""" in arm_pass,
-      "the disarm path no longer un-registers whenever a context holds one")
-check(arm_pass.index("track_remove") < arm_pass.index("track_install"),
-      "un-registration moved after the arm branch it is supposed to precede")
-check("gTrackContexts[gTrackContextCount++] = a5;" in OBS_CODE
-      and "gTrackContextCount--;" in OBS_CODE,
-      "the context table stopped tracking what must be un-registered")
+# Match the actual disarm guard. A handler belongs to the current process,
+# regardless of which process is front or previously had its address.
+check("if (GetCurrentProcess(&current) != noErr)" in arm_pass
+      and "psn.high = current.highLongOfPSN;" in arm_pass
+      and "psn.low = current.lowLongOfPSN;" in arm_pass,
+      "the observer lost current process identity")
+check("""    index = drag_owner(owners, psn, obs, &available);
+    if (!armed) {
+        if (index >= 0) {
+            OSErr err;
+            gInside = 1;
+            err = RemoveTrackingHandler(track_upp(), NULL);
+            gInside = 0;
+            drag_removed(owners, index, obs, err);
+        }
+        return;
+    }""" in arm_pass,
+      "disarm must remove only the current registration and preserve its result")
+check("if (index < 0) track_install(obs, owners, psn, a5, available);" in arm_pass
+      and "drag_registered(owners, index, psn, a5, block);" in OBS_CODE,
+      "registration must be unique and recorded by process")
+peek = (ROOT / "now-guest-ppc/src/peek/peek.c").read_text()
+reap = body(peek, "void now_peek_reconcile_drag(", "const NowPeekTable *now_peek_table(")
+check("GetProcessInformation(&psn, &info) == procNotFound &&" in reap
+      and "slot->generation == generation)" in reap
+      and "slot->exited_generation = generation;" in reap
+      and "!maintain_writer(table, now)" in reap
+      and "now_peek_reconcile_drag();" in DRAIN,
+      "only a confirmed exit of this generation may request retirement")
 check("kNowPeekDragObsHandlerNoRoom" in OBS_CODE,
       "a registration that would not fit is dropped instead of recorded, "
       "and a dropped one can never be removed")

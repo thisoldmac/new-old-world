@@ -397,6 +397,7 @@ run_c now-guest-ppc peek_table_test.c \
 # The V14 block's own reader contract: the length gate that keeps a
 # pre-V14 resident from being read past its allocation, and the ring
 # arithmetic the resident and the drain each derive independently.
+run_c now-guest-ppc drag_owners_test.c "-DNOW_PEEK_TABLE_HOST"
 run_c now-guest-ppc drag_observe_block_test.c \
       "-DNOW_PEEK_TABLE_HOST"
 run_c now-guest-ppc peek_validate_test.c     ""  src/peek/peek_validate.c

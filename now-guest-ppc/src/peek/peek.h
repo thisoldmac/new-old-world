@@ -43,6 +43,7 @@ void now_peek_status_line(char *out, long cap);
    system heap; treat it as the extension's to write except for
    arm_request (ours). Re-probes Gestalt each call - cheap (a trap). */
 const NowPeekTable *now_peek_table(void);
+void now_peek_reconcile_drag(void);
 
 /* Renew the writer heartbeat from the event loop, once per pass.
  *

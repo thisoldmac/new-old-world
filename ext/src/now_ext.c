@@ -427,6 +427,7 @@ static NowPeekTable *install_make_table(void *opaque)
     if (table == NULL) return NULL;
     table->ext_major = kNowPeekExtMajor;
     table->ext_minor = kNowPeekExtMinor;
+    table->drag_owners.format = kNowDragOwnersV1;
     /* The anchor region is real, backed memory now (P1), so length
        covers the whole table; the app still trusts an individual slot
        only when the plane is armed and the slot's stamp is fresh. */
