@@ -89,7 +89,10 @@ final class AgentIntegrationSoftwareLaunch {
             selectedIdentity = record.identity
         }
 
-        let inventoryResult = await loadInventory(sessionID: sessionID)
+        // The local client waits 35 seconds for the entire operation.
+        // Pagination must not restart the host's 32-second budget.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(commandTimeout))
+        let inventoryResult = await loadInventory(sessionID: sessionID, deadline: deadline)
         let entries: [SoftwareEntry]
         switch inventoryResult {
         case .success(let value):
@@ -145,7 +148,8 @@ final class AgentIntegrationSoftwareLaunch {
             return .unavailable(.guest)
         }
 
-        let commandOutcome = await runLaunch(path: selected.path)
+        guard .now < deadline else { return catalogTimeout() }
+        let commandOutcome = await runLaunch(path: selected.path, deadline: deadline)
         guard case .result(let result) = commandOutcome else {
             releaseActionOnReturn = false
             return refused(
@@ -157,6 +161,11 @@ final class AgentIntegrationSoftwareLaunch {
                 code: "now-launch-outcome-unknown",
                 message:
                     "The paired guest changed while launch was in progress"))
+        }
+        if result.id == 0, result.error?.code == "expired" {
+            return .unavailable(.init(
+                code: "now-launch-not-sent",
+                message: "Launch timed out in the queue. No command was sent."))
         }
         guard result.ok else {
             return refused(
@@ -172,7 +181,12 @@ final class AgentIntegrationSoftwareLaunch {
             guestMessage: "Launch acknowledged by the paired guest"))
     }
 
-    private func loadInventory(sessionID: UUID) async
+    private func catalogTimeout() -> AgentIntegrationLaunchSoftwareResult {
+        .unavailable(.init(code: "now-software-list-timeout",
+                           message: "Catalog lookup timed out before launch. No command was sent."))
+    }
+
+    private func loadInventory(sessionID: UUID, deadline: ContinuousClock.Instant) async
         -> InventoryResult {
         var entries: [SoftwareEntry] = []
         var cursor: Int?
@@ -180,11 +194,14 @@ final class AgentIntegrationSoftwareLaunch {
         var pages = 0
 
         while true {
-            let page = await softwarePage(cursor: cursor)
+            let page = await softwarePage(cursor: cursor, deadline: deadline)
             guard currentSessionID() == sessionID else {
                 return .failure(.unavailable(.guest))
             }
+            guard .now < deadline else { return .failure(catalogTimeout()) }
             switch page {
+            case .failure(let error) where error.code == "timeout":
+                return .failure(catalogTimeout())
             case .failure:
                 return .failure(.unavailable(.init(
                     code: "now-software-list-unavailable",
@@ -215,23 +232,23 @@ final class AgentIntegrationSoftwareLaunch {
         }
     }
 
-    private func softwarePage(cursor: Int?) async
+    private func softwarePage(cursor: Int?, deadline: ContinuousClock.Instant) async
         -> Result<SoftwareListing, GuestListener.FileFailure> {
         await withCheckedContinuation { continuation in
-            listener.listSoftware(domain: "apps", cursor: cursor) {
+            listener.listSoftware(domain: "apps", cursor: cursor, deadline: deadline) {
                 continuation.resume(returning: $0)
             }
         }
     }
 
-    private func runLaunch(path: String) async -> CommandOutcome {
+    private func runLaunch(path: String, deadline: ContinuousClock.Instant) async -> CommandOutcome {
         await withCheckedContinuation { continuation in
             var settled = false
             var timeoutTask: Task<Void, Never>?
-            listener.runScheduledCommand(
-                "launch", args: ["target": path],
+            let token = listener.runScheduledCommand(
+                "launch", typed: ["target": .text(path)],
                 purpose: .interaction("launch software"),
-                workClass: .humanInteractive) {
+                workClass: .humanInteractive, admitBefore: deadline) {
                 if settled {
                     self.actionInFlight = false
                     return
@@ -241,9 +258,9 @@ final class AgentIntegrationSoftwareLaunch {
                 continuation.resume(returning: .result($0))
             }
             timeoutTask = Task { @MainActor in
-                try? await Task.sleep(
-                    nanoseconds: UInt64(commandTimeout * 1_000_000_000))
+                try? await Task.sleep(until: deadline, clock: .continuous)
                 guard !Task.isCancelled, !settled else { return }
+                if self.listener.workScheduler.cancelQueued(token) { return }
                 settled = true
                 continuation.resume(returning: .timedOut)
             }
